@@ -12,6 +12,10 @@
 
 프로젝트의 컴파일 타깃은 Java 21이다. 개발 환경의 실행 JDK는 달라질 수 있으나, CI와 배포 환경에서는 JDK 21을 사용한다.
 
+## 로컬 인프라
+
+로컬 개발 환경은 Docker Compose로 PostgreSQL, Redis, 단일 Kafka KRaft broker, Kafka UI를 제공한다. 각 저장소 서비스는 named volume을 사용하고, 애플리케이션이 구현되기 전에는 Compose에 Spring Boot 컨테이너를 포함하지 않는다. Kafka는 컨테이너 내부 연결용 `kafka:9092`와 호스트 개발 도구 연결용 `localhost:9092`를 분리한다.
+
 ## 향후 핵심 설계 원칙
 
 아래 원칙은 이후 기능 구현 시 유지한다.

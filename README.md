@@ -17,6 +17,27 @@ Kafka 기반 비동기 이체 처리와 규칙 기반 이상거래 탐지(FDS)�
 http://localhost:8080/actuator/health
 ```
 
+## 로컬 인프라
+
+Docker Desktop을 실행한 뒤 아래 명령으로 PostgreSQL, Redis, Kafka KRaft, Kafka UI를 기동합니다.
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d
+docker compose ps
+```
+
+개발 PC에서 접속하는 주소는 다음과 같습니다.
+
+| Service | Address |
+| --- | --- |
+| PostgreSQL | `localhost:5432` |
+| Redis | `localhost:6379` |
+| Kafka | `localhost:9092` |
+| Kafka UI | `http://localhost:8081` |
+
+정리할 때는 `docker compose down`을 사용합니다. 데이터를 함께 지우려는 경우에만 명시적으로 `docker compose down -v`를 사용합니다.
+
 ## 작업 인수인계
 
 다른 PC 또는 새 Codex 작업에서 이어갈 때는 아래 순서로 읽습니다.
