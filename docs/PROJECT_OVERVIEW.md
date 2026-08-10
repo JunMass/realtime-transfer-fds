@@ -194,8 +194,8 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | --- | --- | --- |
 | 1 | Spring Boot, Java 21, Gradle, 프로필, Actuator | 완료 |
 | 2 | PostgreSQL, Redis, Kafka KRaft, Kafka UI Compose | 완료 |
-| 3 | Flyway, 핵심 Entity, Repository, JPA 테스트 | 다음 단계 |
-| 4 | Account 생성·조회 API | 예정 |
+| 3 | Flyway, 핵심 Entity, Repository, JPA 테스트 | 완료 |
+| 4 | Account 생성·조회 API | 다음 단계 |
 | 5 | TransferCommand Producer·Consumer, manual ack | 예정 |
 | 6 | Settlement, 멱등성, 잠금, 계좌 이체 | 예정 |
 | 7 | TransferCompletedEvent와 AFTER_COMMIT | 예정 |
@@ -212,7 +212,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 
 ## 11. 현재 구현 상태
 
-현재는 1단계와 2단계만 완료했다.
+현재는 1단계부터 3단계 DB 기반 구성까지 완료했다.
 
 - Java 21 toolchain과 Gradle 8.x 기반 Spring Boot 애플리케이션
 - local, test, prod 프로필
@@ -220,8 +220,14 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 - 최소 context-load 테스트
 - PostgreSQL, Redis, Kafka KRaft, Kafka UI Docker Compose
 - named volume, healthcheck, loopback 포트 바인딩
+- Spring Data JPA, PostgreSQL Driver, Flyway 기반 설정
+- Testcontainers PostgreSQL을 사용한 Spring context-load 통합 테스트
+- Flyway V1으로 Account, AccountTransfer, FraudAlert, AuditLog 초기 스키마와 제약조건 구성
+- Account, AccountTransfer, FraudAlert, AuditLog Entity와 문자열 enum 구성
+- 네 핵심 Entity의 Spring Data JPA Repository와 Account 비관적 잠금 조회 구성
+- 실제 PostgreSQL에서 UNIQUE·CHECK·JSONB와 비관적 잠금 조회를 검증하는 Testcontainers 통합 테스트
 
-아직 Account, AccountTransfer, FraudAlert, AuditLog, Flyway, JPA, Kafka Producer/Consumer, Settlement, FDS, Slack은 구현하지 않았다.
+아직 Account API와 Kafka Producer/Consumer, Settlement, FDS, Slack은 구현하지 않았다.
 
 ## 12. 현재 구조의 한계
 

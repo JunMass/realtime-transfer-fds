@@ -26,6 +26,28 @@
 
 로컬 인프라 포트는 `127.0.0.1`에만 바인딩해 같은 네트워크의 다른 장치에 PostgreSQL, Redis, Kafka, Kafka UI가 노출되지 않도록 한다.
 
+## Testcontainers Docker API 호환성
+
+Spring Boot 3.3.13이 관리하는 Testcontainers/docker-java와 Docker Engine 29의 API 호환성을 위해 Gradle `test` 작업에 `api.version=1.44` 시스템 속성을 전달한다. 개발자별 환경 변수에 의존하지 않아 다른 PC에서도 동일한 테스트 설정을 사용하도록 한다.
+
+## 초기 데이터베이스 스키마
+
+금액과 잔액은 `NUMERIC(19, 2)`, 외부 요청 식별자는 PostgreSQL `UUID`, 시간은 `TIMESTAMP WITH TIME ZONE`으로 저장한다. 상태값은 JPA 문자열 enum과 대응할 수 있도록 `VARCHAR`와 CHECK 제약조건을 사용한다. FDS 판단 근거는 구조화된 조회와 확장을 위해 JSONB 객체로 저장한다.
+
+금융·감사 기록이 계좌나 거래 삭제에 따라 연쇄 삭제되지 않도록 FK는 `ON DELETE RESTRICT`를 사용한다. Kafka 중복 처리는 `account_transfer.request_id` UNIQUE, FDS 재처리 중복은 `(fraud_alert.transfer_id, fraud_alert.rule_code)` UNIQUE로 방어한다.
+
+## JPA Entity 매핑
+
+Entity 연관관계는 필요한 방향에서만 참조하는 단방향 `ManyToOne LAZY`로 구성하고 cascade 삭제를 사용하지 않는다. 상태값은 `EnumType.STRING`, 금액은 `BigDecimal`, 시간은 `Instant`, FDS 판단 근거는 Hibernate JSON 타입을 사용해 PostgreSQL JSONB에 매핑한다. Entity는 protected 기본 생성자와 명시적인 정적 팩터리를 사용하고 공개 setter는 제공하지 않는다.
+
+## Repository 조회와 잠금
+
+일반 계좌 조회와 잠금 조회의 의도를 구분하기 위해 `findByIdForUpdate`에만 `PESSIMISTIC_WRITE`를 적용한다. 이 메서드는 활성 트랜잭션 안에서 사용하고, 실제 이체 단계에서는 두 계좌 ID를 정렬한 뒤 같은 순서로 호출한다. requestId와 FDS 규칙 중복은 Repository 사전 조회를 제공하되 최종 동시성 방어는 DB UNIQUE 제약조건에 맡긴다.
+
+## PostgreSQL 통합 테스트
+
+H2로 대체하지 않고 Testcontainers PostgreSQL에서 Flyway, Hibernate schema validate, UNIQUE·CHECK, JSONB와 비관적 잠금 조회를 검증한다. Entity 생성 검증이 잘못된 값을 먼저 차단하는 DB CHECK 테스트는 `JdbcTemplate`로 SQL을 직접 실행해 데이터베이스 제약 자체를 확인한다. 실제 두 트랜잭션의 잠금 대기와 동시성은 Settlement 단계에서 별도로 검증한다.
+
 ## 향후 핵심 설계 원칙
 
 아래 원칙은 이후 기능 구현 시 유지한다.

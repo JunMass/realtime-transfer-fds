@@ -4,7 +4,7 @@
 
 ## 현재 단계
 
-2단계: Docker Compose 기반 로컬 인프라 구성 — 완료
+3단계: DB 기반 구성 — 완료
 
 ## 완료한 작업
 
@@ -24,6 +24,21 @@
 - Spring Boot 3.3.13 공식 지원 범위에 맞춰 Gradle Wrapper를 8.x로 조정
 - Docker Compose 호스트 포트를 `127.0.0.1`로 제한
 - 프로젝트 목적, 최종 아키텍처, 핵심 설계와 단계별 로드맵을 정리한 `PROJECT_OVERVIEW.md` 추가
+- Spring Data JPA, PostgreSQL Driver, Flyway 의존성 및 기본 설정 추가
+- Testcontainers PostgreSQL과 `@ServiceConnection`을 사용한 context-load 통합 테스트 구성
+- Docker Engine 29와 기존 Testcontainers 간 호환성을 위해 테스트 JVM의 Docker API 버전을 `1.44`로 지정
+- Flyway `V1__create_initial_schema.sql`로 Account, AccountTransfer, FraudAlert, AuditLog 테이블 구성
+- 잔액·금액·동일 계좌·상태값 CHECK, requestId 및 FDS 탐지 결과 UNIQUE, FK와 조회 인덱스 구성
+- FraudAlert 판단 근거를 PostgreSQL JSONB 객체로 저장하도록 스키마 구성
+- TransferStatus, FdsStatus, AlertStatus, NotificationStatus 문자열 enum 작성
+- Account, AccountTransfer, FraudAlert, AuditLog Entity와 V1 컬럼 매핑 작성
+- 연관관계를 단방향 LAZY로 구성하고 cascade를 사용하지 않도록 제한
+- FraudAlert의 `evidence`를 Hibernate JSON 타입으로 PostgreSQL JSONB에 매핑
+- Account, AccountTransfer, FraudAlert, AuditLog Spring Data JPA Repository 작성
+- Account 일반 조회와 구분되는 `PESSIMISTIC_WRITE` 전용 조회 메서드 구성
+- requestId 및 `(transferId, ruleCode)` 조회 메서드로 멱등성 확인 기반 구성
+- Testcontainers PostgreSQL에서 UNIQUE·CHECK 제약조건 통합 테스트 작성
+- FraudAlert JSONB 왕복 저장·조회와 Account 비관적 쓰기 잠금 조회 테스트 작성
 
 ## 최근 검증
 
@@ -43,19 +58,32 @@
 - context-load 테스트 1개 성공
 - 로컬 기동 후 `GET /actuator/health` 응답: `UP`
 - 생성된 클래스의 Java major version: `65` (Java 21)
+- 환경 변수 없이 `./gradlew.bat clean test` 성공 (2026-08-10, Testcontainers PostgreSQL 기동 및 JPA/Flyway 초기화 확인)
+- `./gradlew.bat clean test` 성공 (2026-08-10, 빈 Testcontainers PostgreSQL에 Flyway V1 적용 확인)
+- 로컬 애플리케이션 health `UP`, `flyway_schema_history`의 V1 `success=true` 확인
+- 로컬 PostgreSQL에서 `account`, `account_transfer`, `fraud_alert`, `audit_log` 테이블 생성 확인
+- `./gradlew.bat clean test` 성공 (2026-08-10, enum 컴파일 및 기존 Flyway/Testcontainers 테스트 확인)
+- `./gradlew.bat clean test` 성공 (2026-08-10, 네 Entity와 Flyway V1 스키마의 Hibernate validate 확인)
+- `./gradlew.bat clean test` 성공 (2026-08-10, Repository 4개 스캔과 파생 쿼리·잠금 JPQL 생성 확인)
+- Spring Data JPA 로그에서 `Found 4 JPA repository interfaces` 확인
+- `./gradlew.bat clean test` 성공 (2026-08-10, 전체 9개 테스트: 통합 테스트 8개와 context 테스트 1개)
+- account_number·request_id·FraudAlert 복합 UNIQUE와 잔액·금액·동일 계좌 CHECK 검증 성공
+- FraudAlert JSONB 저장·조회와 `PESSIMISTIC_WRITE` lock mode 검증 성공
 
 ## 다음 작업
 
-3단계: DB 기반 구성
+4단계: Account 생성·조회 API
 
-- Spring Data JPA, PostgreSQL Driver, Flyway 의존성 추가
-- Account, AccountTransfer, FraudAlert, AuditLog 스키마와 Entity 구성
-- UNIQUE, CHECK, FK 및 필요한 인덱스 구성
-- Repository와 기본 JPA 통합 테스트 작성
+- Account 생성 요청·응답 DTO와 validation 설계
+- Account 생성·단건 조회 Service와 Controller 구성
+- 계좌번호 중복 오류와 존재하지 않는 계좌 오류 처리
+- API와 Service 테스트 작성
 
 ## 알려진 제약
 
 - 로컬 빌드와 실행은 Temurin JDK 21을 사용한다.
 - Windows 예약 포트 범위와의 충돌을 피하기 위해 Redis 호스트 포트는 `16379`를 사용한다. 컨테이너 내부 포트는 `6379`이다.
 - 로컬 PostgreSQL, Redis, Kafka는 각각 단일 인스턴스이며 고가용성을 제공하지 않는다.
-- 계좌, 이체, Settlement, FDS, Slack, CI/CD 및 배포 기능은 아직 구현하지 않았다.
+- Docker Engine 29의 최소 API 요구사항과 호환되도록 Gradle 테스트 작업에 Docker API `1.44`를 전달한다.
+- 실제 동시 트랜잭션 간 잠금 대기와 두 계좌 잠금 순서 검증은 Settlement 단계에서 구현한다.
+- 계좌 API, 이체, Settlement, FDS, Slack, CI/CD 및 배포 기능은 아직 구현하지 않았다.
