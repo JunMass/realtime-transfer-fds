@@ -32,7 +32,7 @@ docker compose ps
 | Service | Address |
 | --- | --- |
 | PostgreSQL | `localhost:5432` |
-| Redis | `localhost:6379` |
+| Redis | `localhost:16379` |
 | Kafka | `localhost:9092` |
 | Kafka UI | `http://localhost:8081` |
 

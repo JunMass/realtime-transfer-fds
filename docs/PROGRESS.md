@@ -4,7 +4,7 @@
 
 ## 현재 단계
 
-2단계: Docker Compose 기반 로컬 인프라 구성 — 기동 검증 대기
+2단계: Docker Compose 기반 로컬 인프라 구성 — 완료
 
 ## 완료한 작업
 
@@ -19,27 +19,37 @@
 - 다른 PC 작업 인수인계를 위한 `AGENTS.md`, 진행 상태, 설계 결정 문서 추가
 - PostgreSQL, Redis, Kafka KRaft, Kafka UI용 Docker Compose 및 `.env.example` 추가
 - 명시적인 구현 요청이 없으면 가이드와 리뷰만 제공하는 학습 우선 작업 규칙 추가
+- PostgreSQL, Redis, Kafka KRaft, Kafka UI 실제 기동 및 연결 검증 완료
 
 ## 최근 검증
 
 - `./gradlew.bat clean build` 성공
 - `./gradlew.bat build` 성공 (2026-08-10)
 - `git diff --check` 성공 (Docker Compose 및 문서 변경)
-- Docker CLI 미설치로 `docker compose config`와 실제 컨테이너 기동 검증은 보류
+- `docker compose config --quiet` 성공
+- `docker compose up -d --wait --wait-timeout 240` 성공
+- PostgreSQL, Redis, Kafka, Kafka UI healthcheck 모두 `healthy`
+- PostgreSQL `SELECT 1` 성공
+- Redis `PING` 응답: `PONG`
+- Kafka broker API 응답 및 KRaft metadata quorum 확인 (`LeaderId=1`, follower lag 0)
+- Kafka UI health 응답: `UP`, `local` cluster 상태: `online`, broker 1개
+- 호스트 TCP 연결 성공: PostgreSQL `5432`, Redis `16379`, Kafka `9092`, Kafka UI `8081`
 - context-load 테스트 1개 성공
 - 로컬 기동 후 `GET /actuator/health` 응답: `UP`
 - 생성된 클래스의 Java major version: `65` (Java 21)
 
 ## 다음 작업
 
-2단계: Docker Compose 실제 기동 검증
+3단계: DB 기반 구성
 
-- Docker Desktop 실행 후 `docker compose up -d` 실행
-- 모든 서비스의 healthcheck 및 `docker compose ps` 상태 확인
-- PostgreSQL, Redis, Kafka, Kafka UI 접속 확인
+- Spring Data JPA, PostgreSQL Driver, Flyway 의존성 추가
+- Account, AccountTransfer, FraudAlert, AuditLog 스키마와 Entity 구성
+- UNIQUE, CHECK, FK 및 필요한 인덱스 구성
+- Repository와 기본 JPA 통합 테스트 작성
 
 ## 알려진 제약
 
 - 현재 검증 PC에는 JDK 26만 설치되어 있어, Java 21 타깃으로 컴파일·실행했다.
-- 이 PC에는 Docker Desktop/CLI가 설치되어 있지 않아 Compose 정적 검증 및 실제 컨테이너 기동을 아직 실행하지 못했다.
+- Windows 예약 포트 범위와의 충돌을 피하기 위해 Redis 호스트 포트는 `16379`를 사용한다. 컨테이너 내부 포트는 `6379`이다.
+- 로컬 PostgreSQL, Redis, Kafka는 각각 단일 인스턴스이며 고가용성을 제공하지 않는다.
 - 계좌, 이체, Settlement, FDS, Slack, CI/CD 및 배포 기능은 아직 구현하지 않았다.
