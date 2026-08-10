@@ -20,11 +20,16 @@
 - PostgreSQL, Redis, Kafka KRaft, Kafka UI용 Docker Compose 및 `.env.example` 추가
 - 명시적인 구현 요청이 없으면 가이드와 리뷰만 제공하는 학습 우선 작업 규칙 추가
 - PostgreSQL, Redis, Kafka KRaft, Kafka UI 실제 기동 및 연결 검증 완료
+- Temurin JDK 21 설치 및 Java 21 Gradle toolchain 적용
+- Spring Boot 3.3.13 공식 지원 범위에 맞춰 Gradle Wrapper를 8.x로 조정
+- Docker Compose 호스트 포트를 `127.0.0.1`로 제한
 
 ## 최근 검증
 
 - `./gradlew.bat clean build` 성공
 - `./gradlew.bat build` 성공 (2026-08-10)
+- Temurin JDK 21.0.12와 Gradle 8.10.2로 `./gradlew.bat clean build` 성공
+- JDK 21에서 애플리케이션 기동 및 health/liveness/readiness `UP` 확인
 - `git diff --check` 성공 (Docker Compose 및 문서 변경)
 - `docker compose config --quiet` 성공
 - `docker compose up -d --wait --wait-timeout 240` 성공
@@ -33,7 +38,7 @@
 - Redis `PING` 응답: `PONG`
 - Kafka broker API 응답 및 KRaft metadata quorum 확인 (`LeaderId=1`, follower lag 0)
 - Kafka UI health 응답: `UP`, `local` cluster 상태: `online`, broker 1개
-- 호스트 TCP 연결 성공: PostgreSQL `5432`, Redis `16379`, Kafka `9092`, Kafka UI `8081`
+- loopback 호스트 연결 성공: PostgreSQL `15432`, Redis `16379`, Kafka `9092`, Kafka UI `8081`
 - context-load 테스트 1개 성공
 - 로컬 기동 후 `GET /actuator/health` 응답: `UP`
 - 생성된 클래스의 Java major version: `65` (Java 21)
@@ -49,7 +54,7 @@
 
 ## 알려진 제약
 
-- 현재 검증 PC에는 JDK 26만 설치되어 있어, Java 21 타깃으로 컴파일·실행했다.
+- 로컬 빌드와 실행은 Temurin JDK 21을 사용한다.
 - Windows 예약 포트 범위와의 충돌을 피하기 위해 Redis 호스트 포트는 `16379`를 사용한다. 컨테이너 내부 포트는 `6379`이다.
 - 로컬 PostgreSQL, Redis, Kafka는 각각 단일 인스턴스이며 고가용성을 제공하지 않는다.
 - 계좌, 이체, Settlement, FDS, Slack, CI/CD 및 배포 기능은 아직 구현하지 않았다.
