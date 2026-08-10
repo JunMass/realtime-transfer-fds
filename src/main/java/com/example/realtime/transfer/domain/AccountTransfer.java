@@ -1,6 +1,7 @@
 package com.example.realtime.transfer.domain;
 
 import com.example.realtime.account.domain.Account;
+import com.example.realtime.common.domain.MoneyValidator;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -87,7 +88,7 @@ public class AccountTransfer {
         this.requestId = Objects.requireNonNull(requestId, "requestId must not be null");
         this.sourceAccount = Objects.requireNonNull(sourceAccount, "sourceAccount must not be null");
         this.targetAccount = Objects.requireNonNull(targetAccount, "targetAccount must not be null");
-        Objects.requireNonNull(amount, "amount must not be null");
+        MoneyValidator.validate(amount, "amount");
 
         if (sourceAccount == targetAccount
                 || sourceAccount.getId() != null && sourceAccount.getId().equals(targetAccount.getId())) {

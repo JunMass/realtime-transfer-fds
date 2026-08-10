@@ -34,6 +34,8 @@ Spring Boot 3.3.13이 관리하는 Testcontainers/docker-java와 Docker Engine 2
 
 금액과 잔액은 `NUMERIC(19, 2)`, 외부 요청 식별자는 PostgreSQL `UUID`, 시간은 `TIMESTAMP WITH TIME ZONE`으로 저장한다. 상태값은 JPA 문자열 enum과 대응할 수 있도록 `VARCHAR`와 CHECK 제약조건을 사용한다. FDS 판단 근거는 구조화된 조회와 확장을 위해 JSONB 객체로 저장한다.
 
+PostgreSQL `NUMERIC(19, 2)`는 소수 셋째 자리 이하를 오류로 거절하지 않고 반올림하므로, 도메인 생성 시 정수부 최대 17자리와 유효 소수부 최대 2자리를 검증한다. 향후 API DTO에도 동일한 `@Digits(integer = 17, fraction = 2)` 검증을 적용해 입력 경계와 도메인 경계를 함께 보호한다.
+
 금융·감사 기록이 계좌나 거래 삭제에 따라 연쇄 삭제되지 않도록 FK는 `ON DELETE RESTRICT`를 사용한다. Kafka 중복 처리는 `account_transfer.request_id` UNIQUE, FDS 재처리 중복은 `(fraud_alert.transfer_id, fraud_alert.rule_code)` UNIQUE로 방어한다.
 
 ## JPA Entity 매핑
@@ -47,6 +49,8 @@ Entity 연관관계는 필요한 방향에서만 참조하는 단방향 `ManyToO
 ## PostgreSQL 통합 테스트
 
 H2로 대체하지 않고 Testcontainers PostgreSQL에서 Flyway, Hibernate schema validate, UNIQUE·CHECK, JSONB와 비관적 잠금 조회를 검증한다. Entity 생성 검증이 잘못된 값을 먼저 차단하는 DB CHECK 테스트는 `JdbcTemplate`로 SQL을 직접 실행해 데이터베이스 제약 자체를 확인한다. 실제 두 트랜잭션의 잠금 대기와 동시성은 Settlement 단계에서 별도로 검증한다.
+
+테스트 클래스마다 별도 컨테이너를 만들지 않고 Spring 테스트 Bean으로 PostgreSQL Container를 관리해 동일한 Context를 사용하는 테스트가 컨테이너와 커넥션 풀을 공유하도록 한다.
 
 ## 향후 핵심 설계 원칙
 

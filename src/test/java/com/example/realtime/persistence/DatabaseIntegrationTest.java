@@ -6,6 +6,7 @@ import com.example.realtime.fraud.domain.AlertStatus;
 import com.example.realtime.fraud.domain.FraudAlert;
 import com.example.realtime.fraud.domain.NotificationStatus;
 import com.example.realtime.fraud.repository.FraudAlertRepository;
+import com.example.realtime.support.PostgreSqlTestcontainersConfiguration;
 import com.example.realtime.transfer.domain.AccountTransfer;
 import com.example.realtime.transfer.repository.AccountTransferRepository;
 import jakarta.persistence.EntityManager;
@@ -13,14 +14,11 @@ import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
 import java.util.Map;
@@ -29,16 +27,11 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@Testcontainers
 @ActiveProfiles("test")
+@Import(PostgreSqlTestcontainersConfiguration.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @Transactional
 class DatabaseIntegrationTest {
-
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16.4-alpine");
 
     private final AccountRepository accountRepository;
     private final AccountTransferRepository accountTransferRepository;

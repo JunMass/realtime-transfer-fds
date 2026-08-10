@@ -6,10 +6,17 @@ Kafka 기반 비동기 이체 처리와 규칙 기반 이상거래 탐지(FDS)�
 
 ## 시작하기
 
+Gradle 빌드에는 PostgreSQL Testcontainers 테스트가 포함되므로 Docker Desktop을 먼저 실행하고 Docker Engine이 준비될 때까지 기다립니다.
+
 ```powershell
+docker version
+Copy-Item .env.example .env
+docker compose up -d --wait
 .\gradlew.bat build
 .\gradlew.bat bootRun
 ```
+
+`docker version` 출력에 `Client`뿐 아니라 `Server` 정보도 표시되어야 테스트를 실행할 수 있습니다. `build`의 테스트는 Testcontainers PostgreSQL을 사용하고, `bootRun`은 Compose의 로컬 PostgreSQL에 연결합니다.
 
 애플리케이션 기동 후 health endpoint는 다음 주소에서 확인할 수 있습니다.
 

@@ -1,5 +1,6 @@
 package com.example.realtime.account.domain;
 
+import com.example.realtime.common.domain.MoneyValidator;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -12,7 +13,6 @@ import jakarta.persistence.UniqueConstraint;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Objects;
 
 @Entity
 @Table(
@@ -50,7 +50,7 @@ public class Account {
         if (accountNumber.length() > 50) {
             throw new IllegalArgumentException("accountNumber must not exceed 50 characters");
         }
-        Objects.requireNonNull(balance, "balance must not be null");
+        MoneyValidator.validate(balance, "balance");
         if (balance.signum() < 0) {
             throw new IllegalArgumentException("balance must not be negative");
         }
