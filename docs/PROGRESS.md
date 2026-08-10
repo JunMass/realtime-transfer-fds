@@ -16,10 +16,12 @@
 - Actuator health 및 liveness/readiness probe 설정
 - Spring context-load 테스트 작성
 - GitHub 원격 저장소 연결 및 `main` 브랜치 푸시
+- 다른 PC 작업 인수인계를 위한 `AGENTS.md`, 진행 상태, 설계 결정 문서 추가
 
 ## 최근 검증
 
 - `./gradlew.bat clean build` 성공
+- `./gradlew.bat build` 성공 (2026-08-10)
 - context-load 테스트 1개 성공
 - 로컬 기동 후 `GET /actuator/health` 응답: `UP`
 - 생성된 클래스의 Java major version: `65` (Java 21)
