@@ -3,8 +3,9 @@
 이 저장소에서 작업을 시작하기 전에 다음 문서를 순서대로 읽습니다.
 
 1. `README.md`
-2. `docs/PROGRESS.md`
-3. `docs/DECISIONS.md`
+2. `docs/PROJECT_OVERVIEW.md`
+3. `docs/PROGRESS.md`
+4. `docs/DECISIONS.md`
 
 ## 작업 범위
 

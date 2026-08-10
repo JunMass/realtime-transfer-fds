@@ -1,0 +1,259 @@
+# 프로젝트 개요
+
+## 1. 프로젝트 목적
+
+Realtime Transfer FDS는 Kafka 기반 비동기 이체 처리와 규칙 기반 이상거래 탐지(FDS)를 하나의 Spring Boot 애플리케이션에서 구현하는 학습용 백엔드 프로젝트다.
+
+단순 CRUD 예제가 아니라 실제 백엔드 시스템에서 중요한 다음 문제를 단계적으로 학습하고 설명할 수 있는 포트폴리오를 만드는 것이 목적이다.
+
+- 비동기 메시지 처리와 at-least-once 전달
+- 중복 메시지에 대한 멱등성
+- 계좌 이체의 원자성과 데이터 정합성
+- 동시 요청 충돌과 비관적 잠금
+- DB commit과 Kafka offset commit의 순서
+- 트랜잭션 이후 후속 처리와 장애 복구
+- Redis Sliding Window 기반 실시간 이상거래 탐지
+- 감사 가능한 처리 이력과 운영 관측성
+- 테스트, 컨테이너 실행, CI/CD와 단일 EC2 배포
+
+특정 금융기관의 운영 시스템을 그대로 재현하는 것이 아니라, 공개 포트폴리오 범위에서 위 설계 문제를 실행 가능한 코드와 문서로 보여주는 프로젝트다.
+
+## 2. 최종 시스템 요약
+
+최종적으로 클라이언트의 이체 요청을 Kafka 명령으로 발행하고, Settlement Consumer가 PostgreSQL 트랜잭션 안에서 출금과 입금을 처리한다. DB commit이 성공한 뒤 Spring 인프로세스 이벤트로 FDS를 실행하며, Redis Sliding Window 집계 결과가 기준을 넘으면 FraudAlert를 저장하고 Slack으로 알린다.
+
+```mermaid
+flowchart LR
+    Client["Client"] -->|"POST /api/transfers"| API["Transfer API"]
+    API -->|"TransferCommand"| Kafka["Kafka: transfer-command"]
+    Kafka --> Settlement["Settlement Consumer"]
+    Settlement -->|"transaction + pessimistic lock"| PostgreSQL[("PostgreSQL")]
+    Settlement -->|"TransferCompletedEvent"| AfterCommit["AFTER_COMMIT Listener"]
+    AfterCommit --> FDS["Fraud Detection"]
+    FDS -->|"Sliding Window"| Redis[("Redis")]
+    FDS -->|"FraudAlert / FDS status"| PostgreSQL
+    FDS --> Slack["Slack Webhook"]
+    KafkaUI["Kafka UI"] --> Kafka
+```
+
+Settlement와 FDS는 현재 하나의 Spring Boot 애플리케이션 안에 존재하도록 설계한다. 따라서 두 모듈 사이에는 두 번째 Kafka topic을 만들지 않고 Spring 이벤트를 사용한다.
+
+## 3. 주요 처리 흐름
+
+### 3.1 이체 요청
+
+```text
+1. Client가 requestId, 출금 계좌, 입금 계좌, 금액을 전송한다.
+2. API가 요청 형식과 기본 조건을 검증한다.
+3. API가 transfer-command topic에 TransferCommand를 발행한다.
+4. Kafka 발행 성공 후 202 Accepted를 반환한다.
+5. 초기 버전에서는 API가 AccountTransfer를 DB에 먼저 저장하지 않는다.
+```
+
+API의 DB 저장과 Kafka 발행을 동시에 수행하면 dual-write 문제가 생기므로, 초기 버전의 거래 기록은 Settlement Consumer가 명령을 처리할 때 생성한다. API가 Kafka에 발행한 직후 클라이언트가 응답을 받지 못하는 문제는 현재 구조의 한계로 문서화하고, Transactional Outbox는 향후 확장으로 남긴다.
+
+### 3.2 Settlement
+
+```text
+1. Kafka에서 TransferCommand를 수신한다.
+2. requestId로 이미 완료된 요청인지 확인한다.
+3. 중복 완료 요청이면 잔액을 변경하지 않고 성공으로 처리한다.
+4. 두 계좌 ID를 오름차순으로 정렬한다.
+5. 정렬된 순서로 비관적 쓰기 잠금을 획득한다.
+6. 금액과 잔액을 검증한다.
+7. 출금과 입금을 하나의 PostgreSQL 트랜잭션으로 반영한다.
+8. AccountTransfer를 COMPLETED, FDS 상태를 PENDING으로 저장한다.
+9. 트랜잭션 안에서 TransferCompletedEvent를 발행한다.
+10. DB commit 후 AFTER_COMMIT listener가 FDS를 실행한다.
+11. Kafka listener가 정상 반환된 뒤 offset을 acknowledge한다.
+```
+
+출금과 입금은 같은 PostgreSQL 데이터베이스에 있으므로 Redis 분산 락이 아니라 DB 트랜잭션과 비관적 잠금으로 원자성과 동시성을 제어한다.
+
+### 3.3 FDS
+
+Settlement와 FDS는 같은 JVM 안에 있으므로 DB commit 이후 다음 방식으로 연결한다.
+
+```java
+@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+```
+
+FDS는 Redis에서 Sliding Window를 집계하고, 탐지된 규칙별로 FraudAlert를 PostgreSQL에 저장한다. Redis 또는 Slack 장애가 이미 완료된 계좌 이체를 rollback시키면 안 되므로 FDS와 알림은 이체 트랜잭션 밖에서 처리한다.
+
+Spring 인프로세스 이벤트는 내구성 있는 메시지가 아니다. DB commit 직후 JVM이 종료되면 FDS가 실행되지 않을 수 있으므로 AccountTransfer에 FDS 상태를 저장하고 보정 스케줄러가 PENDING 또는 FAILED 거래를 다시 처리한다.
+
+## 4. 핵심 도메인
+
+### Account
+
+- 계좌번호와 잔액을 관리한다.
+- 계좌번호는 UNIQUE다.
+- 잔액은 `BigDecimal`을 사용하고 0 이상이어야 한다.
+- 이체 시 Repository의 비관적 쓰기 잠금으로 조회한다.
+
+### AccountTransfer
+
+- 비즈니스 요청 식별자인 `requestId`를 UNIQUE로 관리한다.
+- 출금 계좌, 입금 계좌, 금액, 이체 상태와 FDS 처리 상태를 저장한다.
+- 이체 상태는 초기에는 `REQUESTED`, `COMPLETED`, `FAILED`만 사용한다.
+- FDS 상태는 `PENDING`, `PROCESSING`, `COMPLETED`, `FAILED`를 사용한다.
+
+### FraudAlert
+
+- 탐지된 거래, 계좌, 규칙 코드, 위험 점수와 판단 근거를 저장한다.
+- 같은 거래와 같은 규칙의 중복 알림을 막기 위해 `(transfer_id, rule_code)` UNIQUE 제약을 사용한다.
+- Slack 알림 상태는 FraudAlert 저장과 분리해 관리한다.
+
+### AuditLog
+
+- Kafka 처리 성공·실패·재시도·DLT 이력을 감사 가능하게 저장한다.
+- 전체 계좌번호, 인증정보, 비밀번호, Webhook URL 같은 민감정보는 기록하지 않는다.
+
+## 5. Kafka 설계
+
+Kafka는 외부 비동기 명령 수신 경계에만 사용한다.
+
+```text
+transfer-command
+transfer-command-dlt
+```
+
+Kafka 메시지는 중복 전달될 수 있는 at-least-once 방식으로 가정한다. Consumer 처리 순서는 DB commit이 offset commit보다 먼저다.
+
+```text
+Kafka 수신
+→ DB transaction
+→ DB commit
+→ listener 정상 반환 및 offset acknowledge
+```
+
+DB commit 후 offset commit 전에 장애가 발생하면 같은 메시지가 재전달된다. 이를 Kafka exactly-once라고 표현하지 않고, `requestId` UNIQUE 제약과 중복 조회로 계좌 잔액 변경이 한 번만 발생하도록 만든다.
+
+재시도 가능한 일시 장애는 제한된 backoff로 재시도하고, 검증 실패·잔액 부족 같은 비즈니스 오류는 불필요하게 재시도하지 않는다. 최대 재시도 횟수를 넘긴 메시지는 DLT로 이동해 requestId와 오류 원인을 추적한다.
+
+## 6. 데이터 정합성과 동시성
+
+### 원자성
+
+출금과 입금이 같은 PostgreSQL에 있으므로 하나의 로컬 DB 트랜잭션으로 처리한다. 두 잔액 변경은 모두 성공하거나 모두 rollback되어야 한다.
+
+### 비관적 잠금
+
+동시에 같은 계좌를 변경하는 요청의 lost update를 막기 위해 `PESSIMISTIC_WRITE`를 사용한다. 두 계좌를 항상 작은 ID부터 잠가 교착상태 가능성을 줄인다.
+
+### 멱등성
+
+- Kafka 중복 명령: `account_transfer.request_id` UNIQUE
+- Redis 중복 집계: `requestId` 또는 `transferId`를 member로 사용
+- FraudAlert 중복 저장: `(transfer_id, rule_code)` UNIQUE
+
+DB 제약조건과 애플리케이션 검증을 함께 사용하며, 애플리케이션의 사전 조회만으로 동시 중복 요청을 막을 수 있다고 가정하지 않는다.
+
+## 7. Redis FDS 규칙
+
+Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다. Sorted Set을 우선 사용하며 오래된 데이터를 제거하고 TTL을 설정한다.
+
+초기 규칙은 다음 세 가지다. 기준값은 코드에 하드코딩하지 않고 설정으로 관리한다.
+
+| Rule code | 기본 규칙 |
+| --- | --- |
+| `HIGH_FREQUENCY` | 최근 5분 동안 이체 5건 이상 |
+| `HIGH_AMOUNT_SUM` | 최근 10분 동안 누적 이체 금액 5,000,000원 이상 |
+| `MANY_DISTINCT_RECIPIENTS` | 최근 10분 동안 서로 다른 수취 계좌 4개 이상 |
+
+같은 거래를 다시 처리해도 횟수, 금액, 수취인 수와 FraudAlert가 중복 증가하지 않도록 멱등성을 보장한다.
+
+## 8. 장애 복구 원칙
+
+- Redis 장애는 완료된 계좌 이체를 rollback시키지 않는다.
+- Slack 장애는 FraudAlert 저장을 rollback시키지 않는다.
+- FDS 실패는 AccountTransfer의 FDS 상태와 실패 원인으로 기록한다.
+- 보정 스케줄러는 `COMPLETED` 거래 중 FDS 상태가 `PENDING` 또는 `FAILED`이고 최대 시도 횟수 미만인 건을 재처리한다.
+- 최대 시도 횟수를 넘긴 건은 운영자가 조회할 수 있어야 한다.
+- 현재 단일 애플리케이션 인스턴스를 전제로 하며 분산 스케줄러 락은 향후 과제로 남긴다.
+
+## 9. 기술 스택
+
+- Java 21
+- Spring Boot 3.3.x
+- Gradle 8.x
+- Spring Web, Validation, Data JPA, Kafka, Data Redis, Actuator
+- PostgreSQL, Flyway
+- Redis
+- Kafka KRaft, Kafka UI
+- JUnit 5, Testcontainers
+- Docker, Docker Compose
+- GitHub Actions
+- Nginx, AWS EC2 단일 인스턴스
+
+현재 단계에서 사용하지 않는 의존성과 코드는 미리 추가하지 않는다. Kubernetes, Elasticsearch, Spark, Flink, 서비스 메시와 초기 마이크로서비스 분리는 현재 범위에 포함하지 않는다.
+
+## 10. 단계별 로드맵
+
+| 단계 | 내용 | 상태 |
+| --- | --- | --- |
+| 1 | Spring Boot, Java 21, Gradle, 프로필, Actuator | 완료 |
+| 2 | PostgreSQL, Redis, Kafka KRaft, Kafka UI Compose | 완료 |
+| 3 | Flyway, 핵심 Entity, Repository, JPA 테스트 | 다음 단계 |
+| 4 | Account 생성·조회 API | 예정 |
+| 5 | TransferCommand Producer·Consumer, manual ack | 예정 |
+| 6 | Settlement, 멱등성, 잠금, 계좌 이체 | 예정 |
+| 7 | TransferCompletedEvent와 AFTER_COMMIT | 예정 |
+| 8 | Redis Sliding Window FDS와 FraudAlert | 예정 |
+| 9 | FDS 보정 스케줄러와 수동 재처리 | 예정 |
+| 10 | Kafka Retry와 DLT | 예정 |
+| 11 | Slack 알림 | 예정 |
+| 12 | Actuator, MDC, Micrometer, 구조화 로그 | 예정 |
+| 13 | GitHub Actions 빌드·테스트·이미지 | 예정 |
+| 14 | Dockerfile, Nginx, EC2 배포 | 예정 |
+| 15 | 상세 README, Mermaid, 장애·운영 문서 | 예정 |
+
+세부 진행 상태와 실제 검증 결과는 [PROGRESS.md](PROGRESS.md)에서 관리한다.
+
+## 11. 현재 구현 상태
+
+현재는 1단계와 2단계만 완료했다.
+
+- Java 21 toolchain과 Gradle 8.x 기반 Spring Boot 애플리케이션
+- local, test, prod 프로필
+- Actuator health/liveness/readiness
+- 최소 context-load 테스트
+- PostgreSQL, Redis, Kafka KRaft, Kafka UI Docker Compose
+- named volume, healthcheck, loopback 포트 바인딩
+
+아직 Account, AccountTransfer, FraudAlert, AuditLog, Flyway, JPA, Kafka Producer/Consumer, Settlement, FDS, Slack은 구현하지 않았다.
+
+## 12. 현재 구조의 한계
+
+- Kafka, PostgreSQL, Redis가 각각 단일 인스턴스다.
+- Spring 인프로세스 이벤트는 내구성이 없다.
+- FDS 보정 스케줄러는 단일 애플리케이션 인스턴스를 전제로 한다.
+- API의 Kafka 발행 성공과 클라이언트 응답 수신 사이에는 요청 유실로 보일 수 있는 구간이 있다.
+- Redis와 PostgreSQL 사이에 분산 트랜잭션이 없다.
+- Slack 알림은 best effort다.
+- 단일 EC2 구성은 고가용성을 제공하지 않는다.
+
+## 13. 향후 확장 방향
+
+현재 코드에 미리 구현하지 않고 Future Work로만 관리한다.
+
+- FDS 별도 서비스 분리
+- Transactional Outbox와 `transfer-completed` topic
+- CDC 또는 Outbox Poller
+- 다중 Kafka broker
+- PostgreSQL 이중화
+- Redis Sentinel 또는 Cluster
+- 다중 애플리케이션 인스턴스와 분산 스케줄러 락
+- 인증·인가와 개인정보 암호화
+- Prometheus, Grafana, Alertmanager
+- 규칙 관리 API와 머신러닝 위험 점수
+
+## 14. 문서 읽는 순서
+
+다른 PC나 새로운 Codex 작업에서는 다음 순서로 문서를 읽는다.
+
+1. `AGENTS.md` — 학습 우선 작업 규칙
+2. `docs/PROJECT_OVERVIEW.md` — 프로젝트 목표와 최종 설계
+3. `docs/PROGRESS.md` — 실제 완료 상태와 다음 작업
+4. `docs/DECISIONS.md` — 지금까지 확정한 설계 결정
+5. `README.md` — 실행 명령과 접속 정보

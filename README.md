@@ -2,7 +2,7 @@
 
 Kafka 기반 비동기 이체 처리와 규칙 기반 이상거래 탐지(FDS)를 목표로 하는 Spring Boot 백엔드 프로젝트입니다.
 
-현재는 1단계인 프로젝트 기반 구성만 완료되었습니다. 계좌, 이체, Kafka Consumer/Producer, PostgreSQL, Redis FDS 기능은 아직 구현하지 않았습니다.
+현재는 1단계 프로젝트 기반과 2단계 Docker Compose 로컬 인프라까지 완료되었습니다. 전체 목표와 최종 설계는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행 상태는 [진행 상태](docs/PROGRESS.md)에서 확인할 수 있습니다.
 
 ## 시작하기
 
@@ -43,7 +43,8 @@ docker compose ps
 다른 PC 또는 새 Codex 작업에서 이어갈 때는 아래 순서로 읽습니다.
 
 1. [AGENTS.md](AGENTS.md)
-2. [현재 진행 상태](docs/PROGRESS.md)
-3. [설계 결정](docs/DECISIONS.md)
+2. [프로젝트 개요](docs/PROJECT_OVERVIEW.md)
+3. [현재 진행 상태](docs/PROGRESS.md)
+4. [설계 결정](docs/DECISIONS.md)
 
 작업을 완료할 때마다 `docs/PROGRESS.md`를 실제 결과로 갱신합니다. 상세 아키텍처와 운영 문서는 기능 구현이 완료되는 단계에서 확장합니다.

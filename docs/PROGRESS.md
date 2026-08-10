@@ -23,6 +23,7 @@
 - Temurin JDK 21 설치 및 Java 21 Gradle toolchain 적용
 - Spring Boot 3.3.13 공식 지원 범위에 맞춰 Gradle Wrapper를 8.x로 조정
 - Docker Compose 호스트 포트를 `127.0.0.1`로 제한
+- 프로젝트 목적, 최종 아키텍처, 핵심 설계와 단계별 로드맵을 정리한 `PROJECT_OVERVIEW.md` 추가
 
 ## 최근 검증
 
