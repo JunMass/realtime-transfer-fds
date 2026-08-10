@@ -18,6 +18,7 @@
 - GitHub 원격 저장소 연결 및 `main` 브랜치 푸시
 - 다른 PC 작업 인수인계를 위한 `AGENTS.md`, 진행 상태, 설계 결정 문서 추가
 - PostgreSQL, Redis, Kafka KRaft, Kafka UI용 Docker Compose 및 `.env.example` 추가
+- 명시적인 구현 요청이 없으면 가이드와 리뷰만 제공하는 학습 우선 작업 규칙 추가
 
 ## 최근 검증
 
