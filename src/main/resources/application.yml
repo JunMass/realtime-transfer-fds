@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: realtime-transfer-fds
+  profiles:
+    default: local
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  endpoints:
+    web:
+      exposure:
+        include: health,info
