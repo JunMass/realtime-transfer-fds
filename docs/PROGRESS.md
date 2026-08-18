@@ -1,10 +1,10 @@
 # 진행 상태
 
-최종 갱신: 2026-08-10
+최종 갱신: 2026-08-18
 
 ## 현재 단계
 
-3단계: DB 기반 구성 — 완료
+4단계: Account 생성·조회 API — 완료
 
 ## 완료한 작업
 
@@ -41,6 +41,17 @@
 - FraudAlert JSONB 왕복 저장·조회와 Account 비관적 쓰기 잠금 조회 테스트 작성
 - DB의 `NUMERIC(19, 2)` 반올림에 의한 금액 변경을 막도록 도메인에서 정수부 17자리·소수부 2자리 검증 추가
 - 두 Spring 테스트 클래스가 하나의 Spring 관리 PostgreSQL Testcontainer와 Context를 공유하도록 테스트 구성 통합
+- Account 생성·단건 조회의 엔드포인트, 요청·응답, validation, HTTP 상태와 오류 형식을 `API_SPEC.md`에 정의
+- `CreateAccountRequest` record에 계좌번호와 초기 잔액 Bean Validation 구성
+- Entity를 직접 노출하지 않도록 `AccountResponse` record와 Entity 변환 팩터리 구성
+- Account 생성 요청의 정상값, 필수값, 길이, 음수, 금액 정밀도 validation 단위 테스트 작성
+- `AccountService`에 계좌 생성·단건 조회 트랜잭션과 응답 변환 구현
+- 계좌번호 앞뒤 공백 정규화와 사전 중복 조회·DB UNIQUE 위반의 이중 방어 구현
+- 중복 계좌번호와 존재하지 않는 계좌를 나타내는 업무 예외 구현
+- `AccountController`에 `POST /api/accounts`, `GET /api/accounts/{accountId}` 구현
+- 공통 오류 응답과 전역 예외 처리로 validation `400`, 미존재 `404`, 중복 `409`, 예상하지 못한 오류 `500` 매핑
+- Mockito 기반 Account Service 단위 테스트로 생성·정규화·중복 이중 방어·조회·미존재 예외 검증
+- MockMvc API 슬라이스 테스트로 생성·조회 응답, Location 헤더, validation, 잘못된 JSON·경로 변수와 `400`·`404`·`409`·`500` 오류 형식 검증
 
 ## 최근 검증
 
@@ -73,15 +84,20 @@
 - FraudAlert JSONB 저장·조회와 `PESSIMISTIC_WRITE` lock mode 검증 성공
 - `./gradlew.bat clean test --rerun-tasks` 성공 (2026-08-10, 단위 테스트 4개 포함 전체 13개, 실패 0개)
 - 공유 테스트 Context 검증: 종료 시 HikariPool 1개만 생성·종료
+- `./gradlew.bat test --tests com.example.realtime.account.dto.CreateAccountRequestTest` 성공 (2026-08-18, DTO validation 테스트 7개)
+- Docker가 필요 없는 DTO·Account·AccountTransfer 단위 테스트 11개 성공 (2026-08-18)
+- `./gradlew.bat clean build` 성공 (2026-08-18, Testcontainers PostgreSQL 포함 전체 20개 테스트, 실패 0개)
+- `./gradlew.bat clean build` 성공 (2026-08-18, Account Service·Controller·전역 예외 처리 추가 후 전체 20개 테스트, 실패 0개)
+- Account Service 테스트 5개와 MockMvc API 테스트 9개 성공 (2026-08-18)
+- `./gradlew.bat clean build` 성공 (2026-08-18, Testcontainers PostgreSQL 포함 7개 테스트 클래스·전체 34개, 실패·오류·건너뜀 0개)
 
 ## 다음 작업
 
-4단계: Account 생성·조회 API
+5단계: Kafka 이체 명령 기반 구성
 
-- Account 생성 요청·응답 DTO와 validation 설계
-- Account 생성·단건 조회 Service와 Controller 구성
-- 계좌번호 중복 오류와 존재하지 않는 계좌 오류 처리
-- API와 Service 테스트 작성
+- TransferCommand 메시지 계약 설계
+- Kafka Producer·Consumer와 manual ack 설계 및 구현
+- 재전달을 고려한 Consumer 처리 경계 테스트
 
 ## 알려진 제약
 
@@ -91,4 +107,4 @@
 - Docker Engine 29의 최소 API 요구사항과 호환되도록 Gradle 테스트 작업에 Docker API `1.44`를 전달한다.
 - 애플리케이션에 입력되는 금액은 정수부 최대 17자리, 유효 소수부 최대 2자리로 제한한다.
 - 실제 동시 트랜잭션 간 잠금 대기와 두 계좌 잠금 순서 검증은 Settlement 단계에서 구현한다.
-- 계좌 API, 이체, Settlement, FDS, Slack, CI/CD 및 배포 기능은 아직 구현하지 않았다.
+- 이체, Settlement, FDS, Slack, CI/CD 및 배포 기능은 아직 구현하지 않았다.

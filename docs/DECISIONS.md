@@ -46,6 +46,16 @@ Entity 연관관계는 필요한 방향에서만 참조하는 단방향 `ManyToO
 
 일반 계좌 조회와 잠금 조회의 의도를 구분하기 위해 `findByIdForUpdate`에만 `PESSIMISTIC_WRITE`를 적용한다. 이 메서드는 활성 트랜잭션 안에서 사용하고, 실제 이체 단계에서는 두 계좌 ID를 정렬한 뒤 같은 순서로 호출한다. requestId와 FDS 규칙 중복은 Repository 사전 조회를 제공하되 최종 동시성 방어는 DB UNIQUE 제약조건에 맡긴다.
 
+## Account API 경계
+
+JPA Entity를 HTTP 요청과 응답에 직접 사용하지 않고 Java record DTO로 API 계약을 분리한다. 계좌 생성 요청은 Bean Validation으로 필수값, 계좌번호 최대 50자, 잔액 0 이상, 정수부 최대 17자리와 소수부 최대 2자리를 검증한다. 응답 DTO는 식별자, 계좌번호, 잔액, 생성·수정 시각만 노출한다.
+
+계좌번호는 앞뒤 공백을 제거한 값을 저장하고 중복 확인에도 같은 값을 사용한다. 생성은 쓰기 트랜잭션, 단건 조회는 읽기 전용 트랜잭션으로 처리하며 일반 조회에는 비관적 잠금을 사용하지 않는다. 중복 계좌번호는 사전 조회로 빠르게 안내하되 동시 요청의 최종 방어는 DB UNIQUE 제약에 맡기고, insert를 `saveAndFlush`로 실행해 제약 위반을 명시적인 업무 예외로 변환한다.
+
+Controller는 HTTP 요청 검증과 상태 코드 조립만 담당하고 업무 처리는 Service에 위임한다. 전역 예외 처리는 입력 오류, 계좌 미존재, 계좌번호 중복과 예상하지 못한 오류를 공통 `code`·`message` 형식으로 변환하며, 내부 예외 정보는 API 응답에 노출하지 않는다.
+
+Account Service의 분기와 Repository 상호작용은 Mockito 단위 테스트로 확인하고, HTTP 계약과 validation·오류 변환은 `@WebMvcTest` MockMvc 슬라이스 테스트로 확인한다. 실제 Repository와 PostgreSQL 제약조건은 기존 Testcontainers 통합 테스트가 담당해 각 계층의 책임을 중복 없이 검증한다.
+
 ## PostgreSQL 통합 테스트
 
 H2로 대체하지 않고 Testcontainers PostgreSQL에서 Flyway, Hibernate schema validate, UNIQUE·CHECK, JSONB와 비관적 잠금 조회를 검증한다. Entity 생성 검증이 잘못된 값을 먼저 차단하는 DB CHECK 테스트는 `JdbcTemplate`로 SQL을 직접 실행해 데이터베이스 제약 자체를 확인한다. 실제 두 트랜잭션의 잠금 대기와 동시성은 Settlement 단계에서 별도로 검증한다.
