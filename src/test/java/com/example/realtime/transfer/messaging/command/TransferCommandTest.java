@@ -1,0 +1,156 @@
+package com.example.realtime.transfer.messaging.command;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.math.BigDecimal;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class TransferCommandTest {
+
+    private static final UUID REQUEST_ID =
+            UUID.fromString("6a8f4bd1-4c37-4b45-87fd-0de43e0bc190");
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void createsValidCommand() {
+        TransferCommand command = command(1L, 2L, new BigDecimal("50000.00"));
+
+        assertThat(command.requestId()).isEqualTo(REQUEST_ID);
+        assertThat(command.sourceAccountId()).isEqualTo(1L);
+        assertThat(command.targetAccountId()).isEqualTo(2L);
+        assertThat(command.amount()).isEqualByComparingTo("50000.00");
+    }
+
+    @Test
+    void serializesToStableJsonPayload() throws Exception {
+        TransferCommand command = command(1L, 2L, new BigDecimal("50000.00"));
+
+        JsonNode json = objectMapper.readTree(objectMapper.writeValueAsBytes(command));
+
+        assertThat(json.size()).isEqualTo(4);
+        assertThat(json.get("requestId").textValue()).isEqualTo(REQUEST_ID.toString());
+        assertThat(json.get("sourceAccountId").longValue()).isEqualTo(1L);
+        assertThat(json.get("targetAccountId").longValue()).isEqualTo(2L);
+        assertThat(json.get("amount").decimalValue()).isEqualByComparingTo("50000.00");
+    }
+
+    @Test
+    void rejectsNullRequestId() {
+        assertThatThrownBy(() -> new TransferCommand(
+                null,
+                1L,
+                2L,
+                new BigDecimal("50000.00")
+        ))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("requestId must not be null");
+    }
+
+    @Test
+    void rejectsNullSourceAccountId() {
+        assertThatThrownBy(() -> new TransferCommand(
+                REQUEST_ID,
+                null,
+                2L,
+                new BigDecimal("50000.00")
+        ))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("sourceAccountId must not be null");
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0L, -1L})
+    void rejectsNonPositiveSourceAccountId(long sourceAccountId) {
+        assertThatThrownBy(() -> command(
+                sourceAccountId,
+                2L,
+                new BigDecimal("50000.00")
+        ))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("sourceAccountId must be positive");
+    }
+
+    @Test
+    void rejectsNullTargetAccountId() {
+        assertThatThrownBy(() -> new TransferCommand(
+                REQUEST_ID,
+                1L,
+                null,
+                new BigDecimal("50000.00")
+        ))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("targetAccountId must not be null");
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0L, -1L})
+    void rejectsNonPositiveTargetAccountId(long targetAccountId) {
+        assertThatThrownBy(() -> command(
+                1L,
+                targetAccountId,
+                new BigDecimal("50000.00")
+        ))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("targetAccountId must be positive");
+    }
+
+    @Test
+    void rejectsSameSourceAndTargetAccount() {
+        assertThatThrownBy(() -> command(
+                1L,
+                1L,
+                new BigDecimal("50000.00")
+        ))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("sourceAccountId and targetAccountId must be different");
+    }
+
+    @Test
+    void rejectsNullAmount() {
+        assertThatThrownBy(() -> command(1L, 2L, null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("amount must not be null");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0.00", "-0.01"})
+    void rejectsNonPositiveAmount(String amount) {
+        assertThatThrownBy(() -> command(1L, 2L, new BigDecimal(amount)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("amount must be positive");
+    }
+
+    @Test
+    void rejectsAmountWithMoreThanTwoEffectiveFractionDigits() {
+        assertThatThrownBy(() -> command(1L, 2L, new BigDecimal("100.001")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("amount must not exceed 2 fraction digits");
+    }
+
+    @Test
+    void rejectsAmountWithMoreThanSeventeenIntegerDigits() {
+        assertThatThrownBy(() -> command(
+                1L,
+                2L,
+                new BigDecimal("100000000000000000.00")
+        ))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("amount must not exceed 17 integer digits");
+    }
+
+    private TransferCommand command(
+            Long sourceAccountId,
+            Long targetAccountId,
+            BigDecimal amount
+    ) {
+        return new TransferCommand(REQUEST_ID, sourceAccountId, targetAccountId, amount);
+    }
+}

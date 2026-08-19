@@ -3,6 +3,9 @@ spring:
     activate:
       on-profile: prod
 
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+
 server:
   port: ${SERVER_PORT:8080}
 

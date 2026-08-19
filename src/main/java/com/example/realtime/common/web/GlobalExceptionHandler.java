@@ -2,6 +2,7 @@ package com.example.realtime.common.web;
 
 import com.example.realtime.account.exception.AccountNotFoundException;
 import com.example.realtime.account.exception.DuplicateAccountNumberException;
+import com.example.realtime.transfer.messaging.exception.KafkaPublishException;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,6 +33,17 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleAccountNotFound(AccountNotFoundException exception) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(ErrorResponse.of("ACCOUNT_NOT_FOUND", exception.getMessage()));
+    }
+
+    @ExceptionHandler(KafkaPublishException.class)
+    public ResponseEntity<ErrorResponse> handleKafkaPublish(KafkaPublishException exception) {
+        log.error("Failed to publish transfer command", exception);
+
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(ErrorResponse.of(
+                        "TRANSFER_REQUEST_UNAVAILABLE",
+                        "이체 요청을 일시적으로 접수할 수 없습니다."
+                ));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

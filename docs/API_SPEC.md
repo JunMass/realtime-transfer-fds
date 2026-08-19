@@ -121,6 +121,51 @@ Location: /api/accounts/1
 }
 ```
 
+## Transfer API
+
+### 이체 요청 접수
+
+`POST /api/transfers`
+
+#### 요청
+
+```json
+{
+  "requestId": "6a8f4bd1-4c37-4b45-87fd-0de43e0bc190",
+  "sourceAccountId": 1,
+  "targetAccountId": 2,
+  "amount": 50000.00
+}
+```
+
+| 필드 | 타입 | 필수 | 제약조건 |
+| --- | --- | --- | --- |
+| `requestId` | UUID string | 예 | 클라이언트 재시도에서도 같은 값을 사용 |
+| `sourceAccountId` | integer | 예 | 1 이상 |
+| `targetAccountId` | integer | 예 | 1 이상, 출금 계좌와 달라야 함 |
+| `amount` | number | 예 | 0 초과, 정수부 최대 17자리, 소수부 최대 2자리 |
+
+#### 성공 응답
+
+Kafka Broker가 이체 명령 저장을 확인하면 `202 Accepted`를 반환한다.
+
+```json
+{
+  "requestId": "6a8f4bd1-4c37-4b45-87fd-0de43e0bc190"
+}
+```
+
+`202 Accepted`는 이체 완료가 아니라 비동기 처리 요청이 접수됐다는 의미다. API는 이 단계에서 계좌 존재 여부를 조회하거나 `AccountTransfer`를 DB에 저장하지 않는다.
+
+#### 오류 응답
+
+| 상황 | HTTP 상태 | 오류 코드 |
+| --- | --- | --- |
+| 필수값 누락 또는 검증 실패 | `400 Bad Request` | `INVALID_REQUEST` |
+| Kafka 발행 실패 또는 제한 시간 초과 | `503 Service Unavailable` | `TRANSFER_REQUEST_UNAVAILABLE` |
+
+Kafka 발행 제한 시간이 지난 뒤 메시지가 뒤늦게 저장될 가능성이 있으므로 클라이언트는 재시도할 때 동일한 `requestId`를 사용해야 한다.
+
 ## 4단계 범위 제외
 
 - 계좌 목록 조회

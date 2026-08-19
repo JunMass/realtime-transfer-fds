@@ -196,8 +196,8 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 2 | PostgreSQL, Redis, Kafka KRaft, Kafka UI Compose | 완료 |
 | 3 | Flyway, 핵심 Entity, Repository, JPA 테스트 | 완료 |
 | 4 | Account 생성·조회 API | 완료 |
-| 5 | TransferCommand Producer·Consumer, manual ack | 다음 단계 |
-| 6 | Settlement, 멱등성, 잠금, 계좌 이체 | 예정 |
+| 5 | TransferCommand Producer·Consumer, manual ack | 완료 |
+| 6 | Settlement, 멱등성, 잠금, 계좌 이체 | 준비 중 |
 | 7 | TransferCompletedEvent와 AFTER_COMMIT | 예정 |
 | 8 | Redis Sliding Window FDS와 FraudAlert | 예정 |
 | 9 | FDS 보정 스케줄러와 수동 재처리 | 예정 |
@@ -212,7 +212,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 
 ## 11. 현재 구현 상태
 
-현재는 1단계부터 4단계 Account 생성·조회 API까지 완료했다.
+현재는 1단계부터 4단계 Account 생성·조회 API까지 완료하고 5단계 이체 요청 API, Kafka Producer·Consumer 경계와 실제 발행·수신 통합 테스트까지 구성했다.
 
 - Java 21 toolchain과 Gradle 8.x 기반 Spring Boot 애플리케이션
 - local, test, prod 프로필
@@ -230,8 +230,15 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 - Account 생성 요청 validation과 Entity를 노출하지 않는 응답 DTO
 - Account 생성·단건 조회 Service와 REST Controller, 공통 오류 처리
 - Account Service 단위 테스트와 MockMvc API 계약 테스트
+- Spring Kafka 의존성, 신뢰성 Producer 기본값과 환경별 bootstrap server 설정
+- `requestId`, 출금·입금 계좌 ID와 금액으로 구성한 TransferCommand와 JSON 계약 테스트
+- Kafka ack 이후 `202 Accepted`를 반환하는 이체 요청 API와 발행 실패 `503` 처리
+- Testcontainers Kafka에 Topic을 명시적으로 생성하고 Producer의 key·JSON payload·타입 헤더를 검증하는 통합 테스트
+- 타입 헤더 없이 `TransferCommand`를 역직렬화하는 `settlement` Consumer Group과 manual immediate ack 구성
+- 처리 경계 성공 후에만 acknowledge하고 실패 시 acknowledge하지 않는 Consumer와 테스트
+- 실제 Kafka 수신과 성공 처리 이후 committed offset 증가를 검증하는 통합 테스트
 
-아직 Kafka Producer/Consumer, Settlement, FDS, Slack은 구현하지 않았다.
+Settlement 구현 전 명령 유실을 막기 위해 애플리케이션 Consumer는 기본 비활성화되어 있다. 실제 Settlement, FDS와 Slack은 아직 구현하지 않았다.
 
 ## 12. 현재 구조의 한계
 

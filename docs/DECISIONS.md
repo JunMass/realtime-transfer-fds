@@ -30,6 +30,42 @@
 
 Spring Boot 3.3.13이 관리하는 Testcontainers/docker-java와 Docker Engine 29의 API 호환성을 위해 Gradle `test` 작업에 `api.version=1.44` 시스템 속성을 전달한다. 개발자별 환경 변수에 의존하지 않아 다른 PC에서도 동일한 테스트 설정을 사용하도록 한다.
 
+## Kafka 클라이언트 기본 설정
+
+Spring Kafka 버전은 Spring Boot dependency management에 맡긴다. Producer는 `acks=all`과 Kafka idempotence를 활성화해 Producer 재시도 과정의 중복 가능성을 줄인다. 이는 Consumer의 중복 처리까지 해결하지 않으므로 비즈니스 멱등성은 계속 `requestId`와 DB UNIQUE 제약조건으로 보장한다.
+
+로컬 Kafka는 `localhost:9092`를 기본값으로 사용하고 운영환경은 `KAFKA_BOOTSTRAP_SERVERS` 환경변수를 필수로 받는다. Topic 이름은 Java 코드에 반복하지 않고 `app.kafka.topics.transfer-command` 사용자 정의 설정에서 관리한다. 메시지 계약과 직렬화, Producer·Consumer 설정은 각 구현 단계에서 추가한다.
+
+## TransferCommand 메시지 계약
+
+이체 명령은 Java record로 만들고 JSON payload에는 `requestId`, `sourceAccountId`, `targetAccountId`, `amount` 네 필드만 포함한다. 재시도 시 같은 비즈니스 요청임을 식별할 수 있도록 `requestId`는 외부 요청에서 전달받은 UUID를 유지하며, 전체 계좌번호나 Entity·상태값은 메시지에 포함하지 않는다.
+
+메시지 생성 시 필수값, 양수 계좌 ID, 서로 다른 출금·입금 계좌, 양수 금액과 정수부 최대 17자리·유효 소수부 최대 2자리를 검증한다. Producer는 출금 계좌 ID의 문자열을 Kafka key로 사용해 같은 출금 계좌의 명령이 같은 partition으로 전달되도록 한다. 입금 계좌까지 포함한 전체 동시성 정합성은 Kafka key에 의존하지 않고 Settlement의 PostgreSQL 비관적 잠금으로 보장한다.
+
+JSON payload를 Java 클래스 경로에 종속시키지 않고 네 필드의 계약으로 다룬다. 실제 Kafka Serializer 헤더와 전송 결과는 Producer 구현 및 통합 테스트 단계에서 별도로 검증한다.
+
+## 이체 요청 API와 Kafka 발행 경계
+
+이체 요청 API는 PostgreSQL에 `AccountTransfer`를 저장하거나 계좌 존재 여부를 조회하지 않고 TransferCommand 발행만 담당한다. DB 저장과 Kafka 발행을 한 요청에서 함께 수행하는 dual-write를 피하고, 실제 계좌 조회·잠금·상태 저장은 Settlement Consumer의 단일 DB 트랜잭션에서 처리한다.
+
+Producer는 String으로 변환한 출금 계좌 ID를 key, TransferCommand JSON을 value로 발행한다. Java 클래스 경로가 포함된 타입 헤더는 비활성화한다. HTTP API는 Broker ack를 최대 5초 기다린 뒤 성공한 경우에만 `202 Accepted`를 반환하며 이 응답은 이체 완료가 아니라 처리 요청 접수를 의미한다.
+
+발행 실패나 시간 초과는 `503 TRANSFER_REQUEST_UNAVAILABLE`로 변환하고 Kafka 같은 내부 기술과 예외 상세를 클라이언트에 노출하지 않는다. 제한 시간 이후 메시지가 뒤늦게 저장될 수 있으므로 클라이언트는 동일한 `requestId`로 재시도해야 하며, 최종 중복 이체 방어는 Settlement의 requestId 조회와 DB UNIQUE 제약조건이 담당한다.
+
+## Kafka Producer 통합 테스트
+
+Producer 통합 테스트는 로컬 Docker Compose Kafka에 의존하지 않고 Testcontainers Kafka와 `@ServiceConnection`을 사용한다. 테스트마다 재현 가능한 Topic 상태를 확보하기 위해 `transfer-command` Topic을 Spring Kafka `NewTopic`으로 명시적으로 생성하며, 실제 Producer가 Broker ack를 받은 뒤 문자열 Consumer로 레코드를 읽는다.
+
+Consumer는 payload를 특정 Java 타입으로 역직렬화하지 않고 raw JSON 문자열로 받아 메시지 key, 네 필드 JSON 계약과 `__TypeId__` 헤더 부재를 검증한다. 이를 통해 Producer와 같은 타입 설정을 공유해 생길 수 있는 거짓 양성을 피한다. 이 테스트용 Consumer는 검증 도구일 뿐 애플리케이션 Consumer 구현이 아니며, offset manual ack와 Settlement 처리는 다음 하위 단계와 6단계에서 분리한다.
+
+## Kafka Consumer와 offset commit 경계
+
+애플리케이션 Consumer는 `settlement` Group에서 Kafka auto commit을 끄고 `MANUAL_IMMEDIATE` ack mode를 사용한다. Producer가 Java 타입 헤더를 보내지 않으므로 Consumer는 제한된 trusted package의 `TransferCommand`를 기본 역직렬화 타입으로 사용하며 타입 헤더를 신뢰하지 않는다.
+
+Kafka Listener는 `TransferCommandHandler`가 정상 반환한 다음에만 `Acknowledgment.acknowledge()`를 호출한다. 6단계에서 Handler 구현에 Spring 트랜잭션을 적용하면 트랜잭션 proxy의 DB commit이 완료된 후 메서드가 반환되므로 DB commit 이후 offset commit 순서를 유지할 수 있다. Handler가 예외를 던지면 acknowledge하지 않아 재전달 가능성을 남긴다.
+
+Settlement가 없는 Consumer가 메시지를 정상 처리한 것처럼 acknowledge하면 이체 명령이 유실되므로 Consumer 활성화 설정의 기본값은 `false`로 둔다. Testcontainers 통합 테스트에서만 테스트 Handler와 함께 활성화해 실제 역직렬화·수신 및 committed offset 증가를 검증하고, 6단계 Settlement 구현과 테스트가 끝난 뒤 기본 활성화 여부를 변경한다. Retry와 DLT 정책은 10단계까지 미리 구현하지 않는다.
+
 ## 초기 데이터베이스 스키마
 
 금액과 잔액은 `NUMERIC(19, 2)`, 외부 요청 식별자는 PostgreSQL `UUID`, 시간은 `TIMESTAMP WITH TIME ZONE`으로 저장한다. 상태값은 JPA 문자열 enum과 대응할 수 있도록 `VARCHAR`와 CHECK 제약조건을 사용한다. FDS 판단 근거는 구조화된 조회와 확장을 위해 JSONB 객체로 저장한다.

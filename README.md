@@ -2,11 +2,11 @@
 
 Kafka 기반 비동기 이체 처리와 규칙 기반 이상거래 탐지(FDS)를 목표로 하는 Spring Boot 백엔드 프로젝트입니다.
 
-현재는 1단계 프로젝트 기반, 2단계 Docker Compose 로컬 인프라, 3단계 DB 기반 구성과 4단계 Account 생성·조회 API를 완료했습니다. 다음은 5단계 Kafka 이체 명령 기반 구성입니다. 전체 목표와 최종 설계는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행 상태는 [진행 상태](docs/PROGRESS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
+현재는 1단계 프로젝트 기반, 2단계 Docker Compose 로컬 인프라, 3단계 DB 기반 구성, 4단계 Account API와 5단계 Kafka 이체 명령 Producer·Consumer 경계까지 완료했습니다. 다음은 6단계 Settlement의 멱등성·계좌 잠금·잔액 변경 구현입니다. 전체 목표와 최종 설계는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행 상태는 [진행 상태](docs/PROGRESS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
 
 ## 시작하기
 
-Gradle 빌드에는 PostgreSQL Testcontainers 테스트가 포함되므로 Docker Desktop을 먼저 실행하고 Docker Engine이 준비될 때까지 기다립니다.
+Gradle 빌드에는 PostgreSQL과 Kafka Testcontainers 테스트가 포함되므로 Docker Desktop을 먼저 실행하고 Docker Engine이 준비될 때까지 기다립니다.
 
 ```powershell
 docker version
@@ -16,7 +16,7 @@ docker compose up -d --wait
 .\gradlew.bat bootRun
 ```
 
-`docker version` 출력에 `Client`뿐 아니라 `Server` 정보도 표시되어야 테스트를 실행할 수 있습니다. `build`의 테스트는 Testcontainers PostgreSQL을 사용하고, `bootRun`은 Compose의 로컬 PostgreSQL에 연결합니다.
+`docker version` 출력에 `Client`뿐 아니라 `Server` 정보도 표시되어야 테스트를 실행할 수 있습니다. `build`의 테스트는 Testcontainers PostgreSQL과 Kafka를 사용하고, `bootRun`은 Compose의 로컬 PostgreSQL과 Kafka에 연결합니다.
 
 애플리케이션 기동 후 health endpoint는 다음 주소에서 확인할 수 있습니다.
 
