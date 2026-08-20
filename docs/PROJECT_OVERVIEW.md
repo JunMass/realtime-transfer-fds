@@ -197,7 +197,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 3 | Flyway, 핵심 Entity, Repository, JPA 테스트 | 완료 |
 | 4 | Account 생성·조회 API | 완료 |
 | 5 | TransferCommand Producer·Consumer, manual ack | 완료 |
-| 6 | Settlement, 멱등성, 잠금, 계좌 이체 | 준비 중 |
+| 6 | Settlement, 멱등성, 잠금, 계좌 이체 | 완료 |
 | 7 | TransferCompletedEvent와 AFTER_COMMIT | 예정 |
 | 8 | Redis Sliding Window FDS와 FraudAlert | 예정 |
 | 9 | FDS 보정 스케줄러와 수동 재처리 | 예정 |
@@ -236,9 +236,16 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 - Testcontainers Kafka에 Topic을 명시적으로 생성하고 Producer의 key·JSON payload·타입 헤더를 검증하는 통합 테스트
 - 타입 헤더 없이 `TransferCommand`를 역직렬화하는 `settlement` Consumer Group과 manual immediate ack 구성
 - 처리 경계 성공 후에만 acknowledge하고 실패 시 acknowledge하지 않는 Consumer와 테스트
-- 실제 Kafka 수신과 성공 처리 이후 committed offset 증가를 검증하는 통합 테스트
+- 실제 Kafka 수신을 SettlementService로 처리해 PostgreSQL 잔액·완료 거래를 반영한 뒤 committed offset이 증가하는지 검증하는 통합 테스트
+- Account가 양수·금액 정밀도·잔액 부족·최대 잔액을 검증하며 출금·입금하도록 도메인 동작 구성
+- AccountTransfer가 `REQUESTED`에서 `COMPLETED`로만 전이하고 완료 시각을 기록하도록 도메인 동작 구성
+- 두 계좌를 ID 오름차순으로 비관적 잠금하고 출금·입금·완료 거래 저장을 하나의 Settlement 트랜잭션으로 연결
+- requestId를 잠금 전후 확인해 동일 완료 명령은 잔액 변경 없이 처리하고 다른 payload 충돌은 거절하도록 구성
+- 계좌 미존재·잔액 부족·입금 실패가 예외로 전파되고 실제 PostgreSQL 트랜잭션에서 잔액과 거래 저장이 함께 rollback되는지 검증
+- 같은 출금 계좌를 사용하는 동시 이체가 비관적 잠금으로 직렬화되어 잔액 손실 없이 완료되는지 검증
+- 반대 방향 동시 이체가 계좌 ID 오름차순 잠금으로 교착상태 없이 완료되고 전체 잔액이 보존되는지 검증
 
-Settlement 구현 전 명령 유실을 막기 위해 애플리케이션 Consumer는 기본 비활성화되어 있다. 실제 Settlement, FDS와 Slack은 아직 구현하지 않았다.
+Testcontainers 환경에서는 실제 Kafka에서 Settlement와 PostgreSQL까지의 정상 경로와 동시 이체 정합성을 검증했다. 실패 재시도와 DLT를 아직 구성하지 않았으므로 로컬·운영 애플리케이션 Consumer는 기본 비활성화되어 있으며, 완료 이벤트, FDS와 Slack은 아직 구현하지 않았다.
 
 ## 12. 현재 구조의 한계
 

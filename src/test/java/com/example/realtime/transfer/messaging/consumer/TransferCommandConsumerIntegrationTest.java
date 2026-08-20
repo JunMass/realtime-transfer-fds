@@ -1,14 +1,22 @@
 package com.example.realtime.transfer.messaging.consumer;
 
+import com.example.realtime.account.domain.Account;
+import com.example.realtime.account.repository.AccountRepository;
 import com.example.realtime.support.KafkaTestcontainersConfiguration;
 import com.example.realtime.support.PostgreSqlTestcontainersConfiguration;
+import com.example.realtime.transfer.domain.AccountTransfer;
+import com.example.realtime.transfer.domain.FdsStatus;
+import com.example.realtime.transfer.domain.TransferStatus;
 import com.example.realtime.transfer.messaging.command.TransferCommand;
 import com.example.realtime.transfer.messaging.producer.TransferCommandProducer;
+import com.example.realtime.transfer.repository.AccountTransferRepository;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,9 +30,8 @@ import org.testcontainers.containers.KafkaContainer;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,28 +56,65 @@ class TransferCommandConsumerIntegrationTest {
     private TransferCommandProducer producer;
 
     @Autowired
-    private BlockingQueue<TransferCommand> receivedCommands;
+    private AccountRepository accountRepository;
+
+    @Autowired
+    private AccountTransferRepository accountTransferRepository;
 
     @Autowired
     private KafkaContainer kafkaContainer;
 
+    @BeforeEach
+    @AfterEach
+    void cleanDatabase() {
+        accountTransferRepository.deleteAll();
+        accountRepository.deleteAll();
+    }
+
     @Test
-    void receivesTransferCommandAndCommitsOffsetAfterSuccessfulHandling() throws Exception {
+    void settlesTransferAndCommitsOffsetAfterDatabaseCommit() throws Exception {
+        Account source = saveAccount("source", "10000.00");
+        Account target = saveAccount("target", "5000.00");
         TransferCommand command = new TransferCommand(
                 UUID.randomUUID(),
-                1L,
-                2L,
-                new BigDecimal("10000.00")
+                source.getId(),
+                target.getId(),
+                new BigDecimal("3000.00")
         );
 
         producer.publish(command);
 
-        TransferCommand received = receivedCommands.poll(10, TimeUnit.SECONDS);
-        assertThat(received).isEqualTo(command);
+        await()
+                .atMost(Duration.ofSeconds(10))
+                .untilAsserted(() -> {
+                    Optional<AccountTransfer> foundTransfer = accountTransferRepository
+                            .findByRequestId(command.requestId());
+                    assertThat(foundTransfer).isPresent();
+                    AccountTransfer transfer = foundTransfer.orElseThrow();
+                    Account updatedSource = accountRepository
+                            .findById(source.getId())
+                            .orElseThrow();
+                    Account updatedTarget = accountRepository
+                            .findById(target.getId())
+                            .orElseThrow();
+
+                    assertThat(transfer.getStatus()).isEqualTo(TransferStatus.COMPLETED);
+                    assertThat(transfer.getFdsStatus()).isEqualTo(FdsStatus.PENDING);
+                    assertThat(transfer.getCompletedAt()).isNotNull();
+                    assertThat(updatedSource.getBalance()).isEqualByComparingTo("7000.00");
+                    assertThat(updatedTarget.getBalance()).isEqualByComparingTo("8000.00");
+                });
 
         await()
                 .atMost(Duration.ofSeconds(10))
                 .untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+    }
+
+    private Account saveAccount(String prefix, String balance) {
+        return accountRepository.saveAndFlush(Account.create(
+                prefix + "-" + UUID.randomUUID(),
+                new BigDecimal(balance)
+        ));
     }
 
     private long committedOffset() throws Exception {
@@ -100,16 +144,5 @@ class TransferCommandConsumerIntegrationTest {
                     .build();
         }
 
-        @Bean
-        BlockingQueue<TransferCommand> receivedCommands() {
-            return new LinkedBlockingQueue<>();
-        }
-
-        @Bean
-        TransferCommandHandler transferCommandHandler(
-                BlockingQueue<TransferCommand> receivedCommands
-        ) {
-            return receivedCommands::add;
-        }
     }
 }

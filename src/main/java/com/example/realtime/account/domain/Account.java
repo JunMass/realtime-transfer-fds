@@ -1,5 +1,6 @@
 package com.example.realtime.account.domain;
 
+import com.example.realtime.account.exception.InsufficientBalanceException;
 import com.example.realtime.common.domain.MoneyValidator;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -61,6 +62,32 @@ public class Account {
 
     public static Account create(String accountNumber, BigDecimal balance) {
         return new Account(accountNumber, balance);
+    }
+
+    public void withdraw(BigDecimal amount) {
+        validatePositiveAmount(amount);
+
+        if (balance.compareTo(amount) < 0) {
+            throw new InsufficientBalanceException();
+        }
+
+        balance = balance.subtract(amount);
+    }
+
+    public void deposit(BigDecimal amount) {
+        validatePositiveAmount(amount);
+
+        BigDecimal newBalance = balance.add(amount);
+        MoneyValidator.validate(newBalance, "balance");
+        balance = newBalance;
+    }
+
+    private static void validatePositiveAmount(BigDecimal amount) {
+        MoneyValidator.validate(amount, "amount");
+
+        if (amount.signum() <= 0) {
+            throw new IllegalArgumentException("amount must be positive");
+        }
     }
 
     @PrePersist

@@ -1,10 +1,10 @@
 # 진행 상태
 
-최종 갱신: 2026-08-19
+최종 갱신: 2026-08-20
 
 ## 현재 단계
 
-5단계: Kafka 이체 명령 기반 구성 — 완료
+6단계: Settlement, 멱등성, 잠금, 계좌 이체 — 6-8 동시성 검증까지 완료
 
 ## 완료한 작업
 
@@ -79,6 +79,41 @@
 - Settlement 미구현 상태에서 명령을 소비해 버리지 않도록 Consumer를 설정 기반으로 기본 비활성화
 - Consumer 단위 테스트로 Handler 호출과 acknowledge 순서, Handler 실패 시 미확인 동작 검증
 - Testcontainers Kafka 통합 테스트로 실제 명령 역직렬화·수신과 성공 처리 이후 committed offset 증가 검증
+- `Account.withdraw()`로 양수·금액 정밀도와 잔액 충분 여부를 검증한 뒤 잔액을 차감하도록 구현
+- `Account.deposit()`으로 양수·금액 정밀도와 계산 결과의 DB 금액 범위를 검증한 뒤 잔액을 증가하도록 구현
+- 잔액 부족을 일반 입력 오류와 구분하는 `InsufficientBalanceException` 추가
+- 출금·입금 실패 시 Entity 잔액이 변경되지 않도록 계산과 검증 이후에만 상태를 대입
+- 정상 출금·전액 출금·입금, 잔액 부족, 잘못된 금액과 최대 잔액 초과 도메인 단위 테스트 추가
+- `AccountTransfer.complete()`로 `REQUESTED` 거래만 `COMPLETED`로 전이하도록 구현
+- 이체 완료 시각을 기록하면서 FDS 상태와 시도 횟수는 `PENDING`·0으로 유지
+- 이미 완료된 거래의 중복 상태 전이를 `InvalidTransferStateException`으로 거절하고 최초 완료 시각 유지
+- 정상 완료, FDS 상태 유지와 중복 완료 거절 도메인 단위 테스트 추가
+- `TransferCommandHandler`를 구현하는 `SettlementService`와 쓰기 트랜잭션 경계 구성
+- 출금·입금 방향과 관계없이 두 계좌 ID를 오름차순으로 `PESSIMISTIC_WRITE` 조회하도록 구현
+- 잠근 계좌를 명령의 출금·입금 역할로 다시 구분해 `withdraw()`와 `deposit()` 호출
+- AccountTransfer를 생성해 `COMPLETED`·FDS `PENDING`으로 저장하도록 정상 이체 흐름 연결
+- 출금 계좌 ID가 작은 경우와 큰 경우의 잠금 순서·잔액 변경 역할·저장 거래를 Mockito 단위 테스트로 검증
+- 실제 SettlementService 추가로 Consumer 통합 테스트에 Handler Bean이 두 개가 된 문제를 테스트용 `@Primary` Handler로 격리
+- Settlement 처리 시작 전 requestId로 기존 AccountTransfer를 조회하도록 구성
+- 동일 requestId·동일 출금·입금 계좌·동일 금액의 `COMPLETED` 거래는 잠금과 잔액 변경 없이 정상 반환
+- 동일 requestId에 계좌나 금액이 다른 명령을 `TransferRequestConflictException`으로 거절
+- 동일 payload라도 기존 상태가 `COMPLETED`가 아니면 상태 예외로 처리
+- 계좌 잠금 대기 중 다른 트랜잭션이 완료할 수 있어 잠금 획득 후 requestId를 다시 조회하도록 구성
+- 애플리케이션 사전·사후 조회와 DB `request_id` UNIQUE 제약의 다중 멱등성 방어 유지
+- 완료 중복, payload 충돌, 미완료 상태와 잠금 대기 중 완료 상황을 Settlement 단위 테스트로 검증
+- 첫 번째·두 번째 계좌 미존재, 잔액 부족과 입금 실패 시 예외를 삼키지 않고 호출 경계로 전파하도록 검증
+- 실패 시 AccountTransfer를 저장하지 않고 후속 잔액 변경을 중단하는 Settlement 단위 테스트 추가
+- Testcontainers PostgreSQL에서 잔액 부족 시 두 계좌가 유지되고 거래가 생성되지 않는 통합 테스트 추가
+- 출금 후 입금 단계에서 최대 잔액 초과가 발생해도 출금까지 rollback되고 거래가 생성되지 않는 실제 트랜잭션 통합 테스트 추가
+- 실패 이력을 같은 Settlement 트랜잭션에 저장하지 않고, Retry·DLT와 별도 실패 기록 경계는 10단계에서 함께 설계하기로 결정
+- Consumer 통합 테스트의 Queue 기반 `@Primary` 가짜 Handler를 제거하고 실제 SettlementService를 연결
+- Testcontainers Kafka에 발행한 TransferCommand가 실제 PostgreSQL 계좌 잔액을 출금·입금하도록 검증
+- 처리된 AccountTransfer가 `COMPLETED`, FDS 상태 `PENDING`, 완료 시각 기록 상태로 저장되는지 검증
+- DB 트랜잭션 반영을 재조회한 뒤 `settlement` Consumer Group의 committed offset이 증가하는지 검증
+- 같은 출금 계좌에서 두 대상 계좌로 동시에 이체해 비관적 잠금 직렬화와 lost update 방지를 검증
+- 반대 방향의 두 이체를 동시에 실행해 계좌 ID 오름차순 잠금이 교착상태 없이 완료되는지 검증
+- 두 동시성 시나리오에서 제한 시간 내 작업 완료, 최종 계좌 잔액, 전체 잔액 보존과 완료 거래 두 건을 확인
+- Retry·DLT가 구현되기 전까지 로컬·운영 Consumer 기본값을 `false`로 유지하기로 결정하고 6단계 완료
 
 ## 최근 검증
 
@@ -128,15 +163,32 @@
 - `./gradlew.bat clean build` 성공 (2026-08-19, Testcontainers PostgreSQL·Kafka 포함 13개 테스트 클래스·전체 78개, 실패·오류·건너뜀 0개)
 - `./gradlew.bat test --tests 'com.example.realtime.transfer.messaging.consumer.*'` 성공 (2026-08-19, Consumer 단위·통합 테스트 3개, 실패 0개)
 - `./gradlew.bat clean build` 성공 (2026-08-19, Testcontainers PostgreSQL·Kafka 포함 15개 테스트 클래스·전체 81개, 실패·오류·건너뜀 0개)
+- `./gradlew.bat test --tests com.example.realtime.account.domain.AccountTest` 성공 (2026-08-20, Account 도메인 테스트 11개, 실패 0개)
+- Docker Desktop 정지 상태에서 첫 전체 빌드의 Testcontainers 테스트가 기동되지 않는 것을 확인하고 Docker Engine 시작
+- `./gradlew.bat clean build` 성공 (2026-08-20, Testcontainers PostgreSQL·Kafka 포함 15개 테스트 클래스·전체 89개, 실패·오류·건너뜀 0개)
+- `./gradlew.bat test --tests com.example.realtime.account.domain.AccountTest --tests com.example.realtime.transfer.domain.AccountTransferTest` 성공 (2026-08-20, 도메인 테스트 15개, 실패 0개)
+- `./gradlew.bat clean build` 성공 (2026-08-20, Testcontainers PostgreSQL·Kafka 포함 15개 테스트 클래스·전체 92개, 실패·오류·건너뜀 0개)
+- `./gradlew.bat test --tests com.example.realtime.transfer.service.SettlementServiceTest` 성공 (2026-08-20, 정상 이체·잠금 순서 테스트 2개, 실패 0개)
+- `./gradlew.bat test --tests com.example.realtime.transfer.messaging.consumer.TransferCommandConsumerIntegrationTest` 성공 (2026-08-20, 실제 Settlement Handler 추가 후 테스트 Handler 격리 검증)
+- `./gradlew.bat clean build` 성공 (2026-08-20, Testcontainers PostgreSQL·Kafka 포함 16개 테스트 클래스·전체 94개, 실패·오류·건너뜀 0개)
+- `./gradlew.bat test --tests com.example.realtime.transfer.service.SettlementServiceTest` 성공 (2026-08-20, 정상 이체·멱등성·충돌 단위 테스트 7개, 실패 0개)
+- `./gradlew.bat compileTestJava` 성공 (2026-08-20, Mockito 제네릭 unchecked 경고 제거 확인)
+- `./gradlew.bat clean build` 성공 (2026-08-20, Testcontainers PostgreSQL·Kafka 포함 16개 테스트 클래스·전체 99개, 실패·오류·건너뜀 0개)
+- `./gradlew.bat test --tests com.example.realtime.transfer.service.SettlementServiceTest --tests com.example.realtime.transfer.service.SettlementIntegrationTest` 성공 (2026-08-20, 실패 분기와 실제 PostgreSQL rollback 테스트 13개, 실패 0개)
+- `./gradlew.bat clean build` 성공 (2026-08-20, Testcontainers PostgreSQL·Kafka 포함 17개 테스트 클래스·전체 105개, 실패·오류·건너뜀 0개)
+- `./gradlew.bat test --tests com.example.realtime.transfer.messaging.consumer.TransferCommandConsumerIntegrationTest` 성공 (2026-08-20, 실제 Kafka→Consumer→Settlement→PostgreSQL과 offset commit 정상 경로 검증 1개)
+- `./gradlew.bat clean build` 성공 (2026-08-20, Testcontainers PostgreSQL·Kafka 포함 17개 테스트 클래스·전체 105개, 실패·오류·건너뜀 0개)
+- `./gradlew.bat test --tests com.example.realtime.transfer.service.SettlementConcurrencyIntegrationTest` 성공 (2026-08-20, 같은 출금 계좌와 반대 방향 동시 이체 테스트 2개, 실패 0개)
+- `./gradlew.bat clean build` 성공 (2026-08-20, Testcontainers PostgreSQL·Kafka 포함 18개 테스트 클래스·전체 107개, 실패·오류·건너뜀 0개)
 
 ## 다음 작업
 
-6-1: Settlement 처리 서비스와 트랜잭션 경계
+7-1: TransferCompletedEvent 계약과 Settlement 발행
 
-- `TransferCommandHandler` 구현체의 트랜잭션 범위 설계
-- `requestId` 기반 중복 명령 처리와 `AccountTransfer` 생성 순서 결정
-- 두 계좌를 ID 오름차순으로 비관적 잠금한 뒤 출금·입금을 반영하는 흐름 구현
-- 성공한 Settlement가 반환된 이후 현재 Consumer의 manual ack가 실행되도록 연결
+- FDS 후속 처리에 필요한 최소 필드로 불변 완료 이벤트 계약 정의
+- 정상 신규 이체가 완료 거래를 저장한 뒤 같은 트랜잭션 안에서 이벤트 발행
+- 중복 완료 명령과 실패한 이체에서는 이벤트가 발행되지 않도록 단위 테스트
+- 실제 `AFTER_COMMIT` Listener와 FDS 연결은 다음 하위 단계에서 구현
 
 ## 알려진 제약
 
@@ -145,8 +197,9 @@
 - 로컬 PostgreSQL, Redis, Kafka는 각각 단일 인스턴스이며 고가용성을 제공하지 않는다.
 - Docker Engine 29의 최소 API 요구사항과 호환되도록 Gradle 테스트 작업에 Docker API `1.44`를 전달한다.
 - 애플리케이션에 입력되는 금액은 정수부 최대 17자리, 유효 소수부 최대 2자리로 제한한다.
-- 실제 동시 트랜잭션 간 잠금 대기와 두 계좌 잠금 순서 검증은 Settlement 단계에서 구현한다.
-- 이체, Settlement, FDS, Slack, CI/CD 및 배포 기능은 아직 구현하지 않았다.
+- Testcontainers의 Kafka 정상 경로는 실제 Settlement까지 연결했지만, 로컬·운영 Consumer는 기본 비활성화 상태다.
+- FDS, Slack, CI/CD 및 배포 기능은 아직 구현하지 않았다.
 - 통합 테스트 Topic은 테스트 Context에서 명시적으로 생성하지만, 로컬·운영 Kafka의 Topic 사전 프로비저닝 방식은 아직 구성하지 않았다.
-- Settlement 구현 전 실제 이체 명령을 버리지 않도록 `app.kafka.consumer.transfer-command.enabled`의 기본값은 `false`이며, 6단계 구현과 검증 후 활성화한다.
+- Retry·DLT 없이 실패 명령을 무한 재처리하지 않도록 `app.kafka.consumer.transfer-command.enabled`의 로컬·운영 기본값은 아직 `false`다.
+- Settlement 실패는 트랜잭션 밖으로 전파해 잔액과 거래 저장을 rollback한다. AccountTransfer·AuditLog 실패 이력은 같은 트랜잭션에 저장하면 함께 rollback되므로 10단계의 별도 기록 경계에서 구현한다.
 - Consumer 재시도 정책과 DLT는 10단계에서 구성한다.

@@ -2,7 +2,7 @@
 
 Kafka 기반 비동기 이체 처리와 규칙 기반 이상거래 탐지(FDS)를 목표로 하는 Spring Boot 백엔드 프로젝트입니다.
 
-현재는 1단계 프로젝트 기반, 2단계 Docker Compose 로컬 인프라, 3단계 DB 기반 구성, 4단계 Account API와 5단계 Kafka 이체 명령 Producer·Consumer 경계까지 완료했습니다. 다음은 6단계 Settlement의 멱등성·계좌 잠금·잔액 변경 구현입니다. 전체 목표와 최종 설계는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행 상태는 [진행 상태](docs/PROGRESS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
+현재는 1단계 프로젝트 기반부터 6단계 Settlement까지 완료했습니다. 정상 이체, requestId 기반 멱등성, 실패 rollback, 실제 Kafka Consumer 정상 경로와 PostgreSQL 동시성까지 검증했습니다. 다음은 완료된 이체를 FDS 후속 처리로 전달하는 `TransferCompletedEvent`와 `AFTER_COMMIT` 경계를 구현하는 단계입니다. 전체 목표와 최종 설계는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행 상태는 [진행 상태](docs/PROGRESS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
 
 ## 시작하기
 

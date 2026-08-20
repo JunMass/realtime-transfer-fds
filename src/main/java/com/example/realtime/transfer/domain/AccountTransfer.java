@@ -2,6 +2,7 @@ package com.example.realtime.transfer.domain;
 
 import com.example.realtime.account.domain.Account;
 import com.example.realtime.common.domain.MoneyValidator;
+import com.example.realtime.transfer.exception.InvalidTransferStateException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -111,6 +112,15 @@ public class AccountTransfer {
             BigDecimal amount
     ) {
         return new AccountTransfer(requestId, sourceAccount, targetAccount, amount);
+    }
+
+    public void complete() {
+        if (status != TransferStatus.REQUESTED) {
+            throw new InvalidTransferStateException();
+        }
+
+        status = TransferStatus.COMPLETED;
+        completedAt = Instant.now();
     }
 
     @PrePersist

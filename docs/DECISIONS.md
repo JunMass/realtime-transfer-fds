@@ -64,7 +64,7 @@ Consumer는 payload를 특정 Java 타입으로 역직렬화하지 않고 raw JS
 
 Kafka Listener는 `TransferCommandHandler`가 정상 반환한 다음에만 `Acknowledgment.acknowledge()`를 호출한다. 6단계에서 Handler 구현에 Spring 트랜잭션을 적용하면 트랜잭션 proxy의 DB commit이 완료된 후 메서드가 반환되므로 DB commit 이후 offset commit 순서를 유지할 수 있다. Handler가 예외를 던지면 acknowledge하지 않아 재전달 가능성을 남긴다.
 
-Settlement가 없는 Consumer가 메시지를 정상 처리한 것처럼 acknowledge하면 이체 명령이 유실되므로 Consumer 활성화 설정의 기본값은 `false`로 둔다. Testcontainers 통합 테스트에서만 테스트 Handler와 함께 활성화해 실제 역직렬화·수신 및 committed offset 증가를 검증하고, 6단계 Settlement 구현과 테스트가 끝난 뒤 기본 활성화 여부를 변경한다. Retry와 DLT 정책은 10단계까지 미리 구현하지 않는다.
+Settlement가 없는 Consumer가 메시지를 정상 처리한 것처럼 acknowledge하면 이체 명령이 유실되므로 Consumer 활성화 설정의 기본값은 `false`로 시작했다. 현재 Testcontainers 통합 테스트에서는 Consumer를 활성화하고 실제 SettlementService로 PostgreSQL 잔액과 완료 거래를 반영한 뒤 committed offset이 증가하는 정상 경로를 검증한다. 로컬·운영 기본값은 Retry와 DLT 정책이 없는 실패 명령의 반복 처리를 피하기 위해 계속 `false`로 유지하며, Retry와 DLT는 10단계까지 미리 구현하지 않는다.
 
 ## 초기 데이터베이스 스키마
 
@@ -92,9 +92,47 @@ Controller는 HTTP 요청 검증과 상태 코드 조립만 담당하고 업무 
 
 Account Service의 분기와 Repository 상호작용은 Mockito 단위 테스트로 확인하고, HTTP 계약과 validation·오류 변환은 `@WebMvcTest` MockMvc 슬라이스 테스트로 확인한다. 실제 Repository와 PostgreSQL 제약조건은 기존 Testcontainers 통합 테스트가 담당해 각 계층의 책임을 중복 없이 검증한다.
 
+## Account 잔액 변경 도메인 규칙
+
+계좌 잔액은 공개 setter나 Service의 직접 계산으로 변경하지 않고 `Account.withdraw()`와 `Account.deposit()`을 통해서만 변경한다. 두 메서드는 공통으로 양수 금액과 `NUMERIC(19, 2)` 정밀도를 검증하며, 출금은 잔액 부족을 별도 비즈니스 예외로 구분한다.
+
+입금은 현재 잔액과 입금액을 더한 임시 결과에 금액 범위 검증을 완료한 뒤에만 Entity 상태에 대입한다. 따라서 최대 잔액 초과나 잘못된 금액으로 예외가 발생해도 기존 잔액을 유지한다. Settlement가 비관적 잠금으로 조회한 영속 Account에 이 도메인 메서드를 호출하면 별도의 `save()` 없이 트랜잭션 commit 시 JPA dirty checking으로 잔액이 반영된다.
+
+## AccountTransfer 완료 상태 전이
+
+새 AccountTransfer는 `REQUESTED`, FDS 상태 `PENDING`, FDS 시도 횟수 0으로 시작한다. 정상 Settlement가 출금과 입금을 반영한 뒤 `complete()`를 호출하면 이체 상태를 `COMPLETED`로 변경하고 완료 시각을 기록하며, FDS 상태는 이후 단계에서 처리할 수 있도록 `PENDING`으로 유지한다.
+
+Entity는 `REQUESTED → COMPLETED` 전이만 허용하고 이미 완료된 Entity의 반복 완료는 상태 전이 예외로 거절한다. Kafka 중복 명령에 대한 멱등성은 Entity 메서드를 반복 호출해서 처리하지 않고 Settlement Service가 requestId로 기존 완료 거래를 조회해 변경 없이 정상 반환하는 방식으로 분리한다.
+
+## Settlement 정상 이체 트랜잭션
+
+SettlementService는 `TransferCommandHandler`를 구현하고 공개 `handle()` 메서드 전체를 하나의 Spring 쓰기 트랜잭션으로 실행한다. 두 계좌는 이체 방향과 무관하게 ID 오름차순으로 `findByIdForUpdate`를 호출해 잠금 순서를 통일하고 교착상태 가능성을 줄인 뒤, 명령의 ID를 기준으로 출금·입금 역할을 다시 매핑한다.
+
+잠긴 영속 Account에는 `withdraw()`와 `deposit()`만 호출하고 별도 `save()`를 사용하지 않으며, 새 AccountTransfer를 생성해 완료 전이한 뒤 저장한다. 잔액 변경이나 거래 저장 중 예외가 발생하면 같은 트랜잭션에서 모두 rollback된다. Testcontainers 통합 테스트에서는 실제 Consumer와 연결했으며, 로컬·운영 Consumer는 Retry·DLT가 추가되기 전까지 기본 비활성화 상태를 유지한다.
+
+## Settlement requestId 멱등성
+
+Settlement는 처리 시작 전 requestId로 기존 거래를 조회하고, 기존 거래가 있으면 출금 계좌·입금 계좌·금액을 모두 비교한다. 동일 payload의 `COMPLETED` 거래는 Kafka 재전달로 간주해 계좌 잠금과 잔액 변경 없이 정상 반환하고, 같은 requestId에 다른 payload가 연결되면 충돌 예외로 거절한다. 동일 payload라도 완료되지 않은 상태를 성공 중복으로 취급하지 않는다.
+
+동시에 조회한 두 트랜잭션이 모두 기존 거래가 없다고 판단할 수 있으므로, 계좌 잠금을 획득한 뒤 requestId를 다시 조회해 잠금 대기 중 먼저 완료된 거래를 확인한다. 서로 다른 계좌를 사용하는 동일 requestId 경쟁처럼 계좌 잠금으로 직렬화되지 않는 경우의 최종 방어는 DB `account_transfer.request_id` UNIQUE 제약에 맡기며, 제약 위반 트랜잭션의 잔액 변경도 함께 rollback된다.
+
+## Settlement 실패와 rollback
+
+계좌 미존재, 잔액 부족, 입금 검증 실패와 저장 실패는 Settlement 트랜잭션 안에서 잡아 정상 반환하지 않고 호출 경계로 전파한다. Spring의 기본 rollback 대상인 런타임 예외가 밖으로 전달되어야 출금·입금과 AccountTransfer 저장이 모두 원자적으로 취소되고, Kafka Consumer도 실패 명령의 offset을 성공으로 acknowledge하지 않는다.
+
+실패한 AccountTransfer나 AuditLog를 같은 트랜잭션 안에 기록하면 원래 변경과 함께 rollback된다. 반대로 예외를 잡고 정상 반환하면 부분 출금이 commit될 위험이 있으므로 현재 단계에서는 실패 이력을 저장하지 않는다. 영구 비즈니스 오류 분류, 별도 트랜잭션의 감사 기록, 재시도와 DLT 이동 및 최종 acknowledge 정책은 10단계에서 하나의 실패 처리 경계로 설계한다.
+
+단위 테스트는 계좌 미존재·잔액 부족·입금 실패 시 후속 호출과 거래 저장이 중단되는지 확인한다. Testcontainers PostgreSQL 통합 테스트는 잔액 부족과 출금 후 입금 실패 모두에서 두 계좌 잔액이 원래 값으로 유지되고 거래가 생성되지 않는지 재조회해 실제 rollback을 검증한다.
+
+## Settlement 동시성 검증
+
+동시성 테스트는 테스트 메서드의 단일 트랜잭션을 사용하지 않고 고정 크기 스레드 풀에서 SettlementService를 동시에 호출해 각 작업이 독립된 Spring 트랜잭션으로 실행되도록 한다. 두 작업은 CountDownLatch로 시작 시점을 맞추고 Future에 제한 시간을 적용해 교착상태가 무한 대기로 숨지 않게 한다.
+
+같은 출금 계좌에서 서로 다른 대상 계좌로 동시에 이체한 결과 출금 잔액이 두 금액을 모두 반영하고 전체 잔액과 완료 거래 두 건이 보존됨을 확인했다. 반대 방향 이체도 두 트랜잭션이 모두 작은 계좌 ID부터 잠그므로 제한 시간 안에 교착상태 없이 끝나며, 최종 잔액 합계가 유지됨을 실제 PostgreSQL에서 검증했다.
+
 ## PostgreSQL 통합 테스트
 
-H2로 대체하지 않고 Testcontainers PostgreSQL에서 Flyway, Hibernate schema validate, UNIQUE·CHECK, JSONB와 비관적 잠금 조회를 검증한다. Entity 생성 검증이 잘못된 값을 먼저 차단하는 DB CHECK 테스트는 `JdbcTemplate`로 SQL을 직접 실행해 데이터베이스 제약 자체를 확인한다. 실제 두 트랜잭션의 잠금 대기와 동시성은 Settlement 단계에서 별도로 검증한다.
+H2로 대체하지 않고 Testcontainers PostgreSQL에서 Flyway, Hibernate schema validate, UNIQUE·CHECK, JSONB와 비관적 잠금 조회를 검증한다. Entity 생성 검증이 잘못된 값을 먼저 차단하는 DB CHECK 테스트는 `JdbcTemplate`로 SQL을 직접 실행해 데이터베이스 제약 자체를 확인한다. 실제 두 트랜잭션의 잠금 직렬화, lost update 방지와 반대 방향 이체의 교착상태 회피도 Settlement 동시성 통합 테스트로 검증한다.
 
 테스트 클래스마다 별도 컨테이너를 만들지 않고 Spring 테스트 Bean으로 PostgreSQL Container를 관리해 동일한 Context를 사용하는 테스트가 컨테이너와 커넥션 풀을 공유하도록 한다.
 
