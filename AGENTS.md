@@ -1,11 +1,11 @@
 # 작업 규칙
 
-이 저장소에서 작업을 시작하기 전에 다음 문서를 순서대로 읽습니다.
+이 저장소에서 작업을 시작하기 전에 `README.md`를 읽고 이 문서의 작업 규칙을 확인한 뒤, 다음 문서를 순서대로 읽습니다.
 
-1. `README.md`
-2. `docs/PROJECT_OVERVIEW.md`
-3. `docs/PROGRESS.md`
-4. `docs/DECISIONS.md`
+1. `docs/PROJECT_OVERVIEW.md`
+2. `docs/PROGRESS.md`
+3. `docs/DECISIONS.md`
+4. `docs/API_SPEC.md`
 
 ## 작업 범위
 

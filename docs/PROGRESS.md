@@ -1,6 +1,6 @@
 # 진행 상태
 
-최종 갱신: 2026-08-20
+최종 갱신: 2026-08-26
 
 ## 현재 단계
 
@@ -21,7 +21,7 @@
 - 명시적인 구현 요청이 없으면 가이드와 리뷰만 제공하는 학습 우선 작업 규칙 추가
 - PostgreSQL, Redis, Kafka KRaft, Kafka UI 실제 기동 및 연결 검증 완료
 - Temurin JDK 21 설치 및 Java 21 Gradle toolchain 적용
-- Spring Boot 3.3.13 공식 지원 범위에 맞춰 Gradle Wrapper를 8.x로 조정
+- Spring Boot 3.3.13과 호환되도록 Gradle Wrapper를 8.x로 조정
 - Docker Compose 호스트 포트를 `127.0.0.1`로 제한
 - 프로젝트 목적, 최종 아키텍처, 핵심 설계와 단계별 로드맵을 정리한 `PROJECT_OVERVIEW.md` 추가
 - Spring Data JPA, PostgreSQL Driver, Flyway 의존성 및 기본 설정 추가
@@ -105,7 +105,7 @@
 - 실패 시 AccountTransfer를 저장하지 않고 후속 잔액 변경을 중단하는 Settlement 단위 테스트 추가
 - Testcontainers PostgreSQL에서 잔액 부족 시 두 계좌가 유지되고 거래가 생성되지 않는 통합 테스트 추가
 - 출금 후 입금 단계에서 최대 잔액 초과가 발생해도 출금까지 rollback되고 거래가 생성되지 않는 실제 트랜잭션 통합 테스트 추가
-- 실패 이력을 같은 Settlement 트랜잭션에 저장하지 않고, Retry·DLT와 별도 실패 기록 경계는 10단계에서 함께 설계하기로 결정
+- 실패 이력을 같은 Settlement 트랜잭션에 저장하지 않고, Retry·DLT와 별도 실패 기록 경계는 8단계에서 함께 설계하기로 결정
 - Consumer 통합 테스트의 Queue 기반 `@Primary` 가짜 Handler를 제거하고 실제 SettlementService를 연결
 - Testcontainers Kafka에 발행한 TransferCommand가 실제 PostgreSQL 계좌 잔액을 출금·입금하도록 검증
 - 처리된 AccountTransfer가 `COMPLETED`, FDS 상태 `PENDING`, 완료 시각 기록 상태로 저장되는지 검증
@@ -114,6 +114,17 @@
 - 반대 방향의 두 이체를 동시에 실행해 계좌 ID 오름차순 잠금이 교착상태 없이 완료되는지 검증
 - 두 동시성 시나리오에서 제한 시간 내 작업 완료, 최종 계좌 잔액, 전체 잔액 보존과 완료 거래 두 건을 확인
 - Retry·DLT가 구현되기 전까지 로컬·운영 Consumer 기본값을 `false`로 유지하기로 결정하고 6단계 완료
+- Gradle Wrapper 8.10.2 배포 파일의 SHA-256 checksum과 Unix 실행 권한을 저장소에 기록
+- Docker Compose와 Spring `local` 프로필이 같은 `.env`의 PostgreSQL·Kafka 접속 변수를 사용하도록 설정 통합
+- `prod` 프로필의 DB와 Kafka 접속 정보를 명시적인 필수 환경변수로 분리하고 프로필 설정 테스트 추가
+- Account 생성 시 실제 계좌번호 UNIQUE 제약 위반만 중복 업무 예외로 변환하고 다른 DB 무결성 오류는 보존
+- PostgreSQL 테이블 잠금으로 동시 계좌 생성 두 건이 사전 조회를 함께 통과하게 한 뒤 실제 UNIQUE 패자를 중복 업무 예외로 변환하는 통합 테스트 추가
+- Kafka 처리·역직렬화 실패 시 offset을 commit하지 않고 이체 전용 listener container만 정지하는 임시 fail-closed 오류 처리 구성
+- 이체 Kafka Listener에 고정 ID와 전용 Listener factory를 부여해 오류 처리 범위를 다른 Listener와 분리
+- Settlement 트랜잭션 timeout을 설정화하고 잠금 대기 timeout 시 잔액과 거래 저장이 rollback되는지 검증
+- 동일 requestId·동일 payload 동시 처리가 한 번만 반영되는지 실제 PostgreSQL에서 검증
+- 겹치지 않는 계좌 쌍의 서로 다른 payload가 동일 requestId로 경쟁할 때 UNIQUE 제약에서 패한 트랜잭션의 잔액까지 rollback되는지 검증
+- PostgreSQL `pg_blocking_pids`로 Settlement가 실제 비관적 row lock을 기다리는 상태를 확인하는 통합 테스트 추가
 
 ## 최근 검증
 
@@ -180,26 +191,45 @@
 - `./gradlew.bat clean build` 성공 (2026-08-20, Testcontainers PostgreSQL·Kafka 포함 17개 테스트 클래스·전체 105개, 실패·오류·건너뜀 0개)
 - `./gradlew.bat test --tests com.example.realtime.transfer.service.SettlementConcurrencyIntegrationTest` 성공 (2026-08-20, 같은 출금 계좌와 반대 방향 동시 이체 테스트 2개, 실패 0개)
 - `./gradlew.bat clean build` 성공 (2026-08-20, Testcontainers PostgreSQL·Kafka 포함 18개 테스트 클래스·전체 107개, 실패·오류·건너뜀 0개)
+- `./gradlew.bat test` 선택 실행 성공 (2026-08-26, 동시 계좌 생성·동일 requestId 경쟁·실제 row lock·Settlement timeout·Kafka fail-closed 핵심 통합 테스트 9개, 실패 0개)
+- `./gradlew.bat clean build --rerun-tasks` 성공 (2026-08-26, Testcontainers PostgreSQL·Kafka 포함 22개 테스트 클래스·전체 117개, 실패·오류·건너뜀 0개)
+- 전체 테스트에서 Kafka 정상 처리 후 offset commit, Handler·역직렬화 실패 시 Consumer 정지와 offset 미커밋 검증 성공
+- 전체 테스트에서 PostgreSQL SQLState `23505` UNIQUE 경쟁 rollback과 잠금 timeout SQLState `57014` 검증 성공
+- `git diff --check` 성공 (2026-08-26, 소스·설정·문서 공백 오류 없음)
+- `docker compose config --quiet`와 `docker compose up -d --wait --wait-timeout 240` 성공 (2026-08-26)
+- Compose PostgreSQL `SELECT 1`, Redis `PING=PONG`, Kafka KRaft `LeaderId=1`·`MaxFollowerLag=0`, Kafka UI health `UP` 확인
+- 공유 `.env`를 읽는 기본 `local` 프로필로 `./gradlew.bat bootRun` 성공, HikariPool 시작·PostgreSQL `15432` 연결·Flyway V1 최신 상태 확인
+- 로컬 애플리케이션 `health`, `liveness`, `readiness` 응답 모두 `UP` 확인 후 애플리케이션 프로세스 종료
+- `./gradlew.bat test --tests com.example.realtime.config.ApplicationProfileConfigurationTest --tests com.example.realtime.transfer.service.SettlementTimeoutIntegrationTest --rerun-tasks` 성공 (2026-08-26, 수정 후 관련 테스트 3개, 실패 0개)
 
 ## 다음 작업
 
+7단계 착수 전 준비
+
+- Spring Boot 3.3.13에서 지원 중인 버전으로의 업그레이드를 기능 변경과 분리해 전체 회귀 테스트
+- GitHub Actions에서 Gradle Wrapper 검증과 `clean build`를 실행하는 최소 CI 구성
+
 7-1: TransferCompletedEvent 계약과 Settlement 발행
 
-- FDS 후속 처리에 필요한 최소 필드로 불변 완료 이벤트 계약 정의
+- `eventId`, `eventVersion`, `transferId`, `requestId`, 계좌 ID, 금액과 `completedAt`을 포함한 불변 완료 이벤트 계약 정의
 - 정상 신규 이체가 완료 거래를 저장한 뒤 같은 트랜잭션 안에서 이벤트 발행
-- 중복 완료 명령과 실패한 이체에서는 이벤트가 발행되지 않도록 단위 테스트
-- 실제 `AFTER_COMMIT` Listener와 FDS 연결은 다음 하위 단계에서 구현
+- 중복 완료 명령과 실패·rollback 이체에서는 이벤트가 발행되지 않도록 테스트
+- 다음 하위 단계에서 실제 `AFTER_COMMIT` 실행, 예외 격리와 별도 Bean의 `REQUIRES_NEW` DB 쓰기 경계를 검증
 
 ## 알려진 제약
 
 - 로컬 빌드와 실행은 Temurin JDK 21을 사용한다.
 - Windows 예약 포트 범위와의 충돌을 피하기 위해 Redis 호스트 포트는 `16379`를 사용한다. 컨테이너 내부 포트는 `6379`이다.
 - 로컬 PostgreSQL, Redis, Kafka는 각각 단일 인스턴스이며 고가용성을 제공하지 않는다.
-- Docker Engine 29의 최소 API 요구사항과 호환되도록 Gradle 테스트 작업에 Docker API `1.44`를 전달한다.
+- Docker Engine 29와 현재 Testcontainers/docker-java 조합의 자동 API 협상 문제를 피하기 위해 Gradle 테스트 작업에 `api.version=1.44`를 고정한다.
 - 애플리케이션에 입력되는 금액은 정수부 최대 17자리, 유효 소수부 최대 2자리로 제한한다.
 - Testcontainers의 Kafka 정상 경로는 실제 Settlement까지 연결했지만, 로컬·운영 Consumer는 기본 비활성화 상태다.
 - FDS, Slack, CI/CD 및 배포 기능은 아직 구현하지 않았다.
 - 통합 테스트 Topic은 테스트 Context에서 명시적으로 생성하지만, 로컬·운영 Kafka의 Topic 사전 프로비저닝 방식은 아직 구성하지 않았다.
 - Retry·DLT 없이 실패 명령을 무한 재처리하지 않도록 `app.kafka.consumer.transfer-command.enabled`의 로컬·운영 기본값은 아직 `false`다.
-- Settlement 실패는 트랜잭션 밖으로 전파해 잔액과 거래 저장을 rollback한다. AccountTransfer·AuditLog 실패 이력은 같은 트랜잭션에 저장하면 함께 rollback되므로 10단계의 별도 기록 경계에서 구현한다.
-- Consumer 재시도 정책과 DLT는 10단계에서 구성한다.
+- Consumer를 명시적으로 활성화한 상태에서 처리 또는 역직렬화가 실패하면 현재 임시 정책은 offset을 넘기지 않고 Consumer를 정지한다. 자동 복구·재시도·DLT는 아직 제공하지 않는다.
+- 임시 fail-closed 정책으로 Consumer가 정지해도 현재 Actuator readiness에는 그 상태가 반영되지 않는다. Consumer 활성화 전 8단계 오류 복구 정책에서 안전한 offset 처리를 구성하고 12단계 관측성에서 readiness를 보완한다.
+- Settlement 실패는 트랜잭션 밖으로 전파해 잔액과 거래 저장을 rollback한다. AccountTransfer·AuditLog 실패 이력은 같은 트랜잭션에 저장하면 함께 rollback되므로 8단계의 별도 기록 경계에서 구현한다.
+- Settlement 트랜잭션 timeout 기본값은 10초이며 배포 환경의 DB 지연 특성에 맞춘 조정과 관측 지표는 12단계에서 보완한다.
+- Consumer 재시도 정책과 DLT는 8단계에서 구성한다.
+- Testcontainers Kafka는 현재 Confluent Platform 7.6.1 이미지를, 로컬 Compose는 Apache Kafka 3.9.0 KRaft 이미지를 사용하므로 배포 이미지 자체의 완전한 동등성은 보장하지 않는다.

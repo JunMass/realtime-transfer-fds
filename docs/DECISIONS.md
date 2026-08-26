@@ -14,7 +14,9 @@
 
 ## Java 버전
 
-프로젝트는 Java 21 toolchain을 사용해 컴파일러와 사용 가능한 JDK API를 Java 21로 고정한다. Spring Boot 3.3.13의 공식 지원 범위에 맞춰 Gradle 8.x를 사용한다.
+프로젝트는 Java 21 toolchain을 사용해 컴파일러와 사용 가능한 JDK API를 Java 21로 고정한다. 현재 Spring Boot 3.3.13과 호환되는 Gradle 8.x를 사용하며, 7단계 착수 전 지원 중인 Spring Boot 버전으로의 업그레이드는 별도 변경에서 회귀 테스트한다.
+
+Gradle Wrapper 배포 파일에는 공식 SHA-256 checksum을 고정해 다른 PC나 CI에서 내려받은 Gradle 바이너리의 무결성을 검증한다. Windows에서는 `gradlew.bat`, Linux와 macOS에서는 실행 권한이 기록된 `gradlew`를 사용한다.
 
 ## 로컬 인프라
 
@@ -25,6 +27,8 @@
 개발 PC에서 실행 중인 PostgreSQL과의 충돌을 피하기 위해 Compose PostgreSQL의 호스트 포트는 `15432`를 사용한다. 컨테이너 내부 포트는 표준 `5432`를 유지한다.
 
 로컬 인프라 포트는 `127.0.0.1`에만 바인딩해 같은 네트워크의 다른 장치에 PostgreSQL, Redis, Kafka, Kafka UI가 노출되지 않도록 한다.
+
+프로젝트 루트의 `.env`를 Docker Compose와 Spring `local` 프로필이 함께 읽는다. PostgreSQL 데이터베이스·사용자·비밀번호·호스트 포트와 Kafka 외부 포트를 한 계약으로 관리해 컨테이너 설정과 애플리케이션 접속 정보가 어긋나지 않게 한다. `prod` 프로필은 저장소 기본 비밀값을 사용하지 않고 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`를 실행 환경에서 명시적으로 받는다.
 
 ## Testcontainers Docker API 호환성
 
@@ -64,7 +68,9 @@ Consumer는 payload를 특정 Java 타입으로 역직렬화하지 않고 raw JS
 
 Kafka Listener는 `TransferCommandHandler`가 정상 반환한 다음에만 `Acknowledgment.acknowledge()`를 호출한다. 6단계에서 Handler 구현에 Spring 트랜잭션을 적용하면 트랜잭션 proxy의 DB commit이 완료된 후 메서드가 반환되므로 DB commit 이후 offset commit 순서를 유지할 수 있다. Handler가 예외를 던지면 acknowledge하지 않아 재전달 가능성을 남긴다.
 
-Settlement가 없는 Consumer가 메시지를 정상 처리한 것처럼 acknowledge하면 이체 명령이 유실되므로 Consumer 활성화 설정의 기본값은 `false`로 시작했다. 현재 Testcontainers 통합 테스트에서는 Consumer를 활성화하고 실제 SettlementService로 PostgreSQL 잔액과 완료 거래를 반영한 뒤 committed offset이 증가하는 정상 경로를 검증한다. 로컬·운영 기본값은 Retry와 DLT 정책이 없는 실패 명령의 반복 처리를 피하기 위해 계속 `false`로 유지하며, Retry와 DLT는 10단계까지 미리 구현하지 않는다.
+Settlement가 없는 Consumer가 메시지를 정상 처리한 것처럼 acknowledge하면 이체 명령이 유실되므로 Consumer 활성화 설정의 기본값은 `false`로 시작했다. 현재 Testcontainers 통합 테스트에서는 Consumer를 활성화하고 실제 SettlementService로 PostgreSQL 잔액과 완료 거래를 반영한 뒤 committed offset이 증가하는 정상 경로를 검증한다. 로컬·운영 기본값은 Retry와 DLT 정책이 없는 실패 명령의 반복 처리를 피하기 위해 계속 `false`로 유지하며, Retry와 DLT는 8단계까지 미리 구현하지 않는다.
+
+Consumer를 명시적으로 활성화한 환경에서 Handler 처리 실패나 JSON 역직렬화 실패가 발생하면 임시 fail-closed 오류 처리기가 listener container를 정지하고 해당 offset을 commit하지 않는다. 역직렬화 오류도 Container 오류 처리 경계까지 전달되도록 key와 value에 `ErrorHandlingDeserializer`를 사용한다. 오류 처리기는 고정 ID를 가진 이체 Consumer 전용 Listener factory에만 적용해 향후 추가될 다른 Listener까지 함께 멈추지 않게 한다. 이는 메시지를 조용히 건너뛰거나 무한 반복하는 것보다 안전한 6단계 임시 정책이며, 8단계에서 오류 분류·제한 재시도·DLT·감사 기록을 포함한 정식 정책으로 교체한다.
 
 ## 초기 데이터베이스 스키마
 
@@ -92,6 +98,8 @@ Controller는 HTTP 요청 검증과 상태 코드 조립만 담당하고 업무 
 
 Account Service의 분기와 Repository 상호작용은 Mockito 단위 테스트로 확인하고, HTTP 계약과 validation·오류 변환은 `@WebMvcTest` MockMvc 슬라이스 테스트로 확인한다. 실제 Repository와 PostgreSQL 제약조건은 기존 Testcontainers 통합 테스트가 담당해 각 계층의 책임을 중복 없이 검증한다.
 
+`saveAndFlush`에서 발생한 모든 `DataIntegrityViolationException`을 계좌번호 중복으로 오인하지 않는다. Hibernate 예외 원인에서 실제 제약 이름이 `uk_account_account_number`인 경우에만 `DuplicateAccountNumberException`으로 변환하고, 잔액 CHECK 등 다른 무결성 위반은 원래 예외로 전파한다. 통합 테스트는 PostgreSQL `SHARE` 테이블 잠금으로 두 동시 요청이 사전 중복 조회를 모두 통과하고 INSERT에서 대기한 상태를 만든 뒤, 실제 UNIQUE 제약에서 진 요청이 이 업무 예외로 변환되는지 검증한다.
+
 ## Account 잔액 변경 도메인 규칙
 
 계좌 잔액은 공개 setter나 Service의 직접 계산으로 변경하지 않고 `Account.withdraw()`와 `Account.deposit()`을 통해서만 변경한다. 두 메서드는 공통으로 양수 금액과 `NUMERIC(19, 2)` 정밀도를 검증하며, 출금은 잔액 부족을 별도 비즈니스 예외로 구분한다.
@@ -110,6 +118,8 @@ SettlementService는 `TransferCommandHandler`를 구현하고 공개 `handle()` 
 
 잠긴 영속 Account에는 `withdraw()`와 `deposit()`만 호출하고 별도 `save()`를 사용하지 않으며, 새 AccountTransfer를 생성해 완료 전이한 뒤 저장한다. 잔액 변경이나 거래 저장 중 예외가 발생하면 같은 트랜잭션에서 모두 rollback된다. Testcontainers 통합 테스트에서는 실제 Consumer와 연결했으며, 로컬·운영 Consumer는 Retry·DLT가 추가되기 전까지 기본 비활성화 상태를 유지한다.
 
+잠금 대기나 비정상적으로 긴 DB 작업이 Consumer 스레드를 무기한 점유하지 않도록 Settlement 트랜잭션 timeout을 설정으로 관리하며 기본값은 10초다. timeout으로 실패한 처리도 정상 완료로 간주하지 않고 전체 rollback한 뒤 Consumer 오류 경계로 전파한다.
+
 ## Settlement requestId 멱등성
 
 Settlement는 처리 시작 전 requestId로 기존 거래를 조회하고, 기존 거래가 있으면 출금 계좌·입금 계좌·금액을 모두 비교한다. 동일 payload의 `COMPLETED` 거래는 Kafka 재전달로 간주해 계좌 잠금과 잔액 변경 없이 정상 반환하고, 같은 requestId에 다른 payload가 연결되면 충돌 예외로 거절한다. 동일 payload라도 완료되지 않은 상태를 성공 중복으로 취급하지 않는다.
@@ -120,7 +130,7 @@ Settlement는 처리 시작 전 requestId로 기존 거래를 조회하고, 기�
 
 계좌 미존재, 잔액 부족, 입금 검증 실패와 저장 실패는 Settlement 트랜잭션 안에서 잡아 정상 반환하지 않고 호출 경계로 전파한다. Spring의 기본 rollback 대상인 런타임 예외가 밖으로 전달되어야 출금·입금과 AccountTransfer 저장이 모두 원자적으로 취소되고, Kafka Consumer도 실패 명령의 offset을 성공으로 acknowledge하지 않는다.
 
-실패한 AccountTransfer나 AuditLog를 같은 트랜잭션 안에 기록하면 원래 변경과 함께 rollback된다. 반대로 예외를 잡고 정상 반환하면 부분 출금이 commit될 위험이 있으므로 현재 단계에서는 실패 이력을 저장하지 않는다. 영구 비즈니스 오류 분류, 별도 트랜잭션의 감사 기록, 재시도와 DLT 이동 및 최종 acknowledge 정책은 10단계에서 하나의 실패 처리 경계로 설계한다.
+실패한 AccountTransfer나 AuditLog를 같은 트랜잭션 안에 기록하면 원래 변경과 함께 rollback된다. 반대로 예외를 잡고 정상 반환하면 부분 출금이 commit될 위험이 있으므로 현재 단계에서는 실패 이력을 저장하지 않는다. 영구 비즈니스 오류 분류, 별도 트랜잭션의 감사 기록, 재시도와 DLT 이동 및 최종 acknowledge 정책은 8단계에서 하나의 실패 처리 경계로 설계한다.
 
 단위 테스트는 계좌 미존재·잔액 부족·입금 실패 시 후속 호출과 거래 저장이 중단되는지 확인한다. Testcontainers PostgreSQL 통합 테스트는 잔액 부족과 출금 후 입금 실패 모두에서 두 계좌 잔액이 원래 값으로 유지되고 거래가 생성되지 않는지 재조회해 실제 rollback을 검증한다.
 
@@ -130,11 +140,15 @@ Settlement는 처리 시작 전 requestId로 기존 거래를 조회하고, 기�
 
 같은 출금 계좌에서 서로 다른 대상 계좌로 동시에 이체한 결과 출금 잔액이 두 금액을 모두 반영하고 전체 잔액과 완료 거래 두 건이 보존됨을 확인했다. 반대 방향 이체도 두 트랜잭션이 모두 작은 계좌 ID부터 잠그므로 제한 시간 안에 교착상태 없이 끝나며, 최종 잔액 합계가 유지됨을 실제 PostgreSQL에서 검증했다.
 
+추가로 동일 requestId·동일 payload를 동시에 처리해 잔액과 거래가 한 번만 반영되는지 확인한다. 서로 겹치지 않는 계좌 쌍이 같은 requestId에 서로 다른 payload로 경쟁하는 경우에는 `account_transfer`의 PostgreSQL `SHARE` 테이블 잠금으로 두 트랜잭션이 INSERT까지 도달했음을 강제한 뒤, DB UNIQUE 제약에서 패한 트랜잭션의 잔액까지 rollback되는지 검증한다. 비관적 잠금 테스트는 단순한 시작 시점 동기화에 그치지 않고 PostgreSQL `pg_blocking_pids`로 한 트랜잭션이 실제 row lock을 기다리는 상태임을 확인한다.
+
 ## PostgreSQL 통합 테스트
 
 H2로 대체하지 않고 Testcontainers PostgreSQL에서 Flyway, Hibernate schema validate, UNIQUE·CHECK, JSONB와 비관적 잠금 조회를 검증한다. Entity 생성 검증이 잘못된 값을 먼저 차단하는 DB CHECK 테스트는 `JdbcTemplate`로 SQL을 직접 실행해 데이터베이스 제약 자체를 확인한다. 실제 두 트랜잭션의 잠금 직렬화, lost update 방지와 반대 방향 이체의 교착상태 회피도 Settlement 동시성 통합 테스트로 검증한다.
 
 테스트 클래스마다 별도 컨테이너를 만들지 않고 Spring 테스트 Bean으로 PostgreSQL Container를 관리해 동일한 Context를 사용하는 테스트가 컨테이너와 커넥션 풀을 공유하도록 한다.
+
+현재 Spring Boot 3.3.13이 관리하는 Testcontainers Kafka 모듈은 통합 테스트에 `confluentinc/cp-kafka:7.6.1`을 사용하고, 로컬 Compose는 Apache Kafka 3.9.0 KRaft를 사용한다. 테스트는 메시지 계약·offset·Consumer와 Settlement 경계를 검증하지만 두 배포 이미지의 완전한 동일성을 보장하지 않으므로, 의존성 업그레이드 시 Apache Kafka Testcontainer 전환을 별도로 검토한다.
 
 ## 향후 핵심 설계 원칙
 

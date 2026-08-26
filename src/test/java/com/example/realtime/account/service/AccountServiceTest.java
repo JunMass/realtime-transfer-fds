@@ -6,6 +6,7 @@ import com.example.realtime.account.dto.CreateAccountRequest;
 import com.example.realtime.account.exception.AccountNotFoundException;
 import com.example.realtime.account.exception.DuplicateAccountNumberException;
 import com.example.realtime.account.repository.AccountRepository;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -15,6 +16,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -73,7 +75,7 @@ class AccountServiceTest {
                 BigDecimal.ZERO
         );
         DataIntegrityViolationException databaseException =
-                new DataIntegrityViolationException("unique constraint violation");
+                dataIntegrityViolation("uk_account_account_number");
         when(accountRepository.existsByAccountNumber("account-001")).thenReturn(false);
         when(accountRepository.saveAndFlush(any(Account.class))).thenThrow(databaseException);
 
@@ -81,6 +83,21 @@ class AccountServiceTest {
                 .isInstanceOf(DuplicateAccountNumberException.class)
                 .hasMessage("이미 존재하는 계좌번호입니다.")
                 .hasCause(databaseException);
+    }
+
+    @Test
+    void propagatesOtherDatabaseIntegrityViolationWithoutConvertingIt() {
+        CreateAccountRequest request = new CreateAccountRequest(
+                "account-001",
+                BigDecimal.ZERO
+        );
+        DataIntegrityViolationException databaseException =
+                dataIntegrityViolation("ck_account_balance_non_negative");
+        when(accountRepository.existsByAccountNumber("account-001")).thenReturn(false);
+        when(accountRepository.saveAndFlush(any(Account.class))).thenThrow(databaseException);
+
+        assertThatThrownBy(() -> accountService.createAccount(request))
+                .isSameAs(databaseException);
     }
 
     @Test
@@ -101,5 +118,14 @@ class AccountServiceTest {
         assertThatThrownBy(() -> accountService.getAccount(1L))
                 .isInstanceOf(AccountNotFoundException.class)
                 .hasMessage("계좌를 찾을 수 없습니다.");
+    }
+
+    private DataIntegrityViolationException dataIntegrityViolation(String constraintName) {
+        ConstraintViolationException constraintViolation = new ConstraintViolationException(
+                "constraint violation",
+                new SQLException("constraint violation"),
+                constraintName
+        );
+        return new DataIntegrityViolationException("database integrity violation", constraintViolation);
     }
 }

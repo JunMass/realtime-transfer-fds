@@ -80,7 +80,9 @@ Settlement와 FDS는 같은 JVM 안에 있으므로 DB commit 이후 다음 방�
 
 FDS는 Redis에서 Sliding Window를 집계하고, 탐지된 규칙별로 FraudAlert를 PostgreSQL에 저장한다. Redis 또는 Slack 장애가 이미 완료된 계좌 이체를 rollback시키면 안 되므로 FDS와 알림은 이체 트랜잭션 밖에서 처리한다.
 
-Spring 인프로세스 이벤트는 내구성 있는 메시지가 아니다. DB commit 직후 JVM이 종료되면 FDS가 실행되지 않을 수 있으므로 AccountTransfer에 FDS 상태를 저장하고 보정 스케줄러가 PENDING 또는 FAILED 거래를 다시 처리한다.
+`AFTER_COMMIT` listener는 기본적으로 발행 스레드에서 실행되므로 후속 처리 예외를 그대로 전파하면 이미 commit된 Settlement를 Kafka 처리 실패로 오인할 수 있다. 완료된 이체의 offset 처리를 FDS 실패와 분리하고, commit 이후 필요한 DB 쓰기는 별도 Bean의 `REQUIRES_NEW` 트랜잭션에서 실행한다.
+
+Spring 인프로세스 이벤트는 내구성 있는 메시지가 아니다. DB commit 직후 JVM이 종료되면 FDS가 실행되지 않을 수 있으므로 AccountTransfer에 FDS 상태와 처리 시각을 저장하고 보정 스케줄러가 `PENDING`, `FAILED`뿐 아니라 처리 제한 시간을 넘긴 `PROCESSING` 거래도 다시 회수한다.
 
 ## 4. 핵심 도메인
 
@@ -102,7 +104,7 @@ Spring 인프로세스 이벤트는 내구성 있는 메시지가 아니다. DB 
 
 - 탐지된 거래, 계좌, 규칙 코드, 위험 점수와 판단 근거를 저장한다.
 - 같은 거래와 같은 규칙의 중복 알림을 막기 위해 `(transfer_id, rule_code)` UNIQUE 제약을 사용한다.
-- Slack 알림 상태는 FraudAlert 저장과 분리해 관리한다.
+- FraudAlert 저장 트랜잭션과 Slack 전송 경계를 분리하고, 전송 결과는 `notificationStatus`에 기록한다.
 
 ### AuditLog
 
@@ -168,14 +170,15 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 - Redis 장애는 완료된 계좌 이체를 rollback시키지 않는다.
 - Slack 장애는 FraudAlert 저장을 rollback시키지 않는다.
 - FDS 실패는 AccountTransfer의 FDS 상태와 실패 원인으로 기록한다.
-- 보정 스케줄러는 `COMPLETED` 거래 중 FDS 상태가 `PENDING` 또는 `FAILED`이고 최대 시도 횟수 미만인 건을 재처리한다.
+- 보정 스케줄러는 `COMPLETED` 거래 중 FDS 상태가 `PENDING`·`FAILED`이거나 processing timeout을 넘긴 `PROCESSING`이고 최대 시도 횟수 미만인 건을 재처리한다.
+- Listener와 스케줄러가 같은 거래를 동시에 처리하지 않도록 조건부 상태 전이로 원자적으로 선점하고, 처리 시작 시각·다음 시도 시각·시도 횟수를 기록한다.
 - 최대 시도 횟수를 넘긴 건은 운영자가 조회할 수 있어야 한다.
 - 현재 단일 애플리케이션 인스턴스를 전제로 하며 분산 스케줄러 락은 향후 과제로 남긴다.
 
 ## 9. 기술 스택
 
 - Java 21
-- Spring Boot 3.3.x
+- Spring Boot 3.3.13(7단계 착수 전 지원 중인 버전으로 별도 업그레이드 검토)
 - Gradle 8.x
 - Spring Web, Validation, Data JPA, Kafka, Data Redis, Actuator
 - PostgreSQL, Flyway
@@ -198,21 +201,22 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 4 | Account 생성·조회 API | 완료 |
 | 5 | TransferCommand Producer·Consumer, manual ack | 완료 |
 | 6 | Settlement, 멱등성, 잠금, 계좌 이체 | 완료 |
-| 7 | TransferCompletedEvent와 AFTER_COMMIT | 예정 |
-| 8 | Redis Sliding Window FDS와 FraudAlert | 예정 |
-| 9 | FDS 보정 스케줄러와 수동 재처리 | 예정 |
-| 10 | Kafka Retry와 DLT | 예정 |
-| 11 | Slack 알림 | 예정 |
-| 12 | Actuator, MDC, Micrometer, 구조화 로그 | 예정 |
-| 13 | GitHub Actions 빌드·테스트·이미지 | 예정 |
-| 14 | Dockerfile, Nginx, EC2 배포 | 예정 |
-| 15 | 상세 README, Mermaid, 장애·운영 문서 | 예정 |
+| 준비 | 현재 6단계 안정화 커밋, 지원 버전 점검, 최소 GitHub Actions build/test | 진행 중 |
+| 7 | 버전 있는 TransferCompletedEvent와 AFTER_COMMIT 트랜잭션·예외 경계 | 예정 |
+| 8 | Kafka Retry·DLT, AuditLog, Topic 프로비저닝과 Consumer 활성화 | 예정 |
+| 9 | Redis Sliding Window FDS, 멱등 집계와 FraudAlert | 예정 |
+| 10 | FDS 원자적 선점·고착 복구·수동 재처리와 이체 결과 조회 | 예정 |
+| 11 | 영속 상태 기반 Slack 알림과 실패 격리 | 예정 |
+| 12 | MDC·구조화 로그·Micrometer·Prometheus/Grafana, 보안과 성능·장애 검증 | 예정 |
+| 13 | Dockerfile, 이미지·의존성 검사와 GitHub Actions 이미지 파이프라인 | 예정 |
+| 14 | Nginx·EC2 배포, secret·rollback·backup/restore | 예정 |
+| 15 | 상세 README, Mermaid, ADR·Runbook·성능 결과와 데모 자료 | 예정 |
 
 세부 진행 상태와 실제 검증 결과는 [PROGRESS.md](PROGRESS.md)에서 관리한다.
 
 ## 11. 현재 구현 상태
 
-현재는 1단계부터 4단계 Account 생성·조회 API까지 완료하고 5단계 이체 요청 API, Kafka Producer·Consumer 경계와 실제 발행·수신 통합 테스트까지 구성했다.
+현재는 1단계 기반 구성부터 6단계 Settlement까지 완료했다. Account API, Kafka 이체 요청 경계, 멱등한 계좌 이체 트랜잭션, 실패 rollback과 실제 PostgreSQL 동시성까지 통합 테스트로 검증했다.
 
 - Java 21 toolchain과 Gradle 8.x 기반 Spring Boot 애플리케이션
 - local, test, prod 프로필
@@ -244,6 +248,12 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 - 계좌 미존재·잔액 부족·입금 실패가 예외로 전파되고 실제 PostgreSQL 트랜잭션에서 잔액과 거래 저장이 함께 rollback되는지 검증
 - 같은 출금 계좌를 사용하는 동시 이체가 비관적 잠금으로 직렬화되어 잔액 손실 없이 완료되는지 검증
 - 반대 방향 동시 이체가 계좌 ID 오름차순 잠금으로 교착상태 없이 완료되고 전체 잔액이 보존되는지 검증
+- 동일 requestId의 동시 중복과 payload 충돌에서 단 한 건만 완료되고 패한 트랜잭션의 잔액이 rollback되는지 검증
+- PostgreSQL의 실제 row lock 대기 상태와 Settlement 트랜잭션 timeout을 통합 테스트로 검증
+- Consumer 실패·역직렬화 오류 시 offset을 넘기지 않고 정지하는 임시 fail-closed 정책 구성
+- 이체 Consumer의 오류 처리 범위를 고정 Listener ID와 전용 factory로 격리
+- 동시 계좌 생성에서 실제 DB UNIQUE 패자만 중복 계좌 업무 예외로 변환되는지 검증
+- 로컬 `.env` 공유 계약, 운영 DB·Kafka 필수 환경변수와 Gradle Wrapper checksum 구성
 
 Testcontainers 환경에서는 실제 Kafka에서 Settlement와 PostgreSQL까지의 정상 경로와 동시 이체 정합성을 검증했다. 실패 재시도와 DLT를 아직 구성하지 않았으므로 로컬·운영 애플리케이션 Consumer는 기본 비활성화되어 있으며, 완료 이벤트, FDS와 Slack은 아직 구현하지 않았다.
 
@@ -253,6 +263,7 @@ Testcontainers 환경에서는 실제 Kafka에서 Settlement와 PostgreSQL까지
 - Spring 인프로세스 이벤트는 내구성이 없다.
 - FDS 보정 스케줄러는 단일 애플리케이션 인스턴스를 전제로 한다.
 - API의 Kafka 발행 성공과 클라이언트 응답 수신 사이에는 요청 유실로 보일 수 있는 구간이 있다.
+- 현재 이체 요청은 `202 Accepted` 이후 처리 결과를 조회하는 API를 제공하지 않는다.
 - Redis와 PostgreSQL 사이에 분산 트랜잭션이 없다.
 - Slack 알림은 best effort다.
 - 단일 EC2 구성은 고가용성을 제공하지 않는다.
@@ -268,16 +279,17 @@ Testcontainers 환경에서는 실제 Kafka에서 Settlement와 PostgreSQL까지
 - PostgreSQL 이중화
 - Redis Sentinel 또는 Cluster
 - 다중 애플리케이션 인스턴스와 분산 스케줄러 락
-- 인증·인가와 개인정보 암호화
-- Prometheus, Grafana, Alertmanager
+- 외부 Identity Provider 연계와 개인정보 컬럼 암호화
+- 다중 환경 Alertmanager 운영
 - 규칙 관리 API와 머신러닝 위험 점수
 
 ## 14. 문서 읽는 순서
 
 다른 PC나 새로운 Codex 작업에서는 다음 순서로 문서를 읽는다.
 
-1. `AGENTS.md` — 학습 우선 작업 규칙
-2. `docs/PROJECT_OVERVIEW.md` — 프로젝트 목표와 최종 설계
-3. `docs/PROGRESS.md` — 실제 완료 상태와 다음 작업
-4. `docs/DECISIONS.md` — 지금까지 확정한 설계 결정
-5. `README.md` — 실행 명령과 접속 정보
+1. `README.md` — 실행 명령과 접속 정보
+2. `AGENTS.md` — 학습 우선 작업 규칙
+3. `docs/PROJECT_OVERVIEW.md` — 프로젝트 목표와 최종 설계
+4. `docs/PROGRESS.md` — 실제 완료 상태와 다음 작업
+5. `docs/DECISIONS.md` — 지금까지 확정한 설계 결정
+6. `docs/API_SPEC.md` — 구현된 HTTP 계약과 현재 범위

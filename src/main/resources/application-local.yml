@@ -2,14 +2,15 @@ spring:
   config:
     activate:
       on-profile: local
+    import: optional:file:.env[.properties]
 
   kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    bootstrap-servers: localhost:${KAFKA_EXTERNAL_PORT:9092}
 
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:15432/realtime_transfer}
-    username: ${DB_USERNAME:realtime_transfer}
-    password: ${DB_PASSWORD:realtime_transfer_local}
+    url: jdbc:postgresql://localhost:${POSTGRES_PORT:15432}/${POSTGRES_DB:realtime_transfer}
+    username: ${POSTGRES_USER:realtime_transfer}
+    password: ${POSTGRES_PASSWORD:realtime_transfer_local}
 
 server:
   port: 8080

@@ -6,6 +6,7 @@ import com.example.realtime.account.dto.CreateAccountRequest;
 import com.example.realtime.account.exception.AccountNotFoundException;
 import com.example.realtime.account.exception.DuplicateAccountNumberException;
 import com.example.realtime.account.repository.AccountRepository;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +15,8 @@ import java.util.Objects;
 
 @Service
 public class AccountService {
+
+    private static final String ACCOUNT_NUMBER_UNIQUE_CONSTRAINT = "uk_account_account_number";
 
     private final AccountRepository accountRepository;
 
@@ -36,7 +39,10 @@ public class AccountService {
             Account savedAccount = accountRepository.saveAndFlush(account);
             return AccountResponse.from(savedAccount);
         } catch (DataIntegrityViolationException exception) {
-            throw new DuplicateAccountNumberException(exception);
+            if (isAccountNumberUniqueConstraintViolation(exception)) {
+                throw new DuplicateAccountNumberException(exception);
+            }
+            throw exception;
         }
     }
 
@@ -50,5 +56,19 @@ public class AccountService {
 
     private String normalizeAccountNumber(String accountNumber) {
         return accountNumber == null ? null : accountNumber.strip();
+    }
+
+    private boolean isAccountNumberUniqueConstraintViolation(Throwable exception) {
+        Throwable cause = exception;
+
+        while (cause != null) {
+            if (cause instanceof ConstraintViolationException constraintViolation
+                    && ACCOUNT_NUMBER_UNIQUE_CONSTRAINT.equals(constraintViolation.getConstraintName())) {
+                return true;
+            }
+            cause = cause.getCause();
+        }
+
+        return false;
     }
 }

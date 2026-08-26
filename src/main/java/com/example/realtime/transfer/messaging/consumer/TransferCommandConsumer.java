@@ -14,6 +14,9 @@ import org.springframework.stereotype.Component;
 )
 public class TransferCommandConsumer {
 
+    static final String LISTENER_ID = "transfer-command-settlement";
+    static final String CONTAINER_FACTORY = "transferCommandKafkaListenerContainerFactory";
+
     private final TransferCommandHandler handler;
 
     public TransferCommandConsumer(TransferCommandHandler handler) {
@@ -21,8 +24,10 @@ public class TransferCommandConsumer {
     }
 
     @KafkaListener(
+            id = LISTENER_ID,
             topics = "${app.kafka.topics.transfer-command}",
-            groupId = "${spring.kafka.consumer.group-id}"
+            groupId = "${spring.kafka.consumer.group-id}",
+            containerFactory = CONTAINER_FACTORY
     )
     public void consume(
             TransferCommand command,

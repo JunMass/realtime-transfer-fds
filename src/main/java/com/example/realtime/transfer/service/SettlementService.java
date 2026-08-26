@@ -28,7 +28,7 @@ public class SettlementService implements TransferCommandHandler {
     }
 
     @Override
-    @Transactional
+    @Transactional(timeoutString = "${app.settlement.transaction-timeout-seconds}")
     public void handle(TransferCommand command) {
         if (isAlreadyCompleted(command)) {
             return;

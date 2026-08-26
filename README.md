@@ -2,21 +2,39 @@
 
 Kafka 기반 비동기 이체 처리와 규칙 기반 이상거래 탐지(FDS)를 목표로 하는 Spring Boot 백엔드 프로젝트입니다.
 
-현재는 1단계 프로젝트 기반부터 6단계 Settlement까지 완료했습니다. 정상 이체, requestId 기반 멱등성, 실패 rollback, 실제 Kafka Consumer 정상 경로와 PostgreSQL 동시성까지 검증했습니다. 다음은 완료된 이체를 FDS 후속 처리로 전달하는 `TransferCompletedEvent`와 `AFTER_COMMIT` 경계를 구현하는 단계입니다. 전체 목표와 최종 설계는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행 상태는 [진행 상태](docs/PROGRESS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
+현재는 1단계 프로젝트 기반부터 6단계 Settlement까지 완료했습니다. 정상 이체, requestId 기반 멱등성, 실패 rollback, 실제 Kafka Consumer 정상 경로와 PostgreSQL 동시성까지 검증했습니다. 다음 개발 단계는 완료된 이체를 후속 처리로 전달하는 `TransferCompletedEvent`와 `AFTER_COMMIT` 경계이며, 착수 전 지원 중인 Spring Boot 버전 점검과 최소 CI를 별도 변경으로 준비합니다. 전체 목표와 최종 설계는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행 상태는 [진행 상태](docs/PROGRESS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
 
 ## 시작하기
 
-Gradle 빌드에는 PostgreSQL과 Kafka Testcontainers 테스트가 포함되므로 Docker Desktop을 먼저 실행하고 Docker Engine이 준비될 때까지 기다립니다.
+다음 도구가 필요합니다.
+
+- JDK 21
+- Docker Desktop과 Docker Engine
+- Docker Engine API 1.44 이상
+
+Gradle 빌드에는 PostgreSQL과 Kafka Testcontainers 테스트가 포함됩니다. 먼저 Docker Desktop을 실행하고 Docker Engine이 준비될 때까지 기다린 뒤 JDK와 Docker API 버전을 확인합니다.
 
 ```powershell
+java -version
 docker version
+.\gradlew.bat clean build
+```
+
+`java -version`에는 21이, `docker version`에는 `Client`와 `Server` 정보가 모두 표시되어야 합니다. Server가 API 1.44 이상을 지원해야 하며, Gradle 테스트는 재현성을 위해 Docker API 1.44를 사용합니다. `build`는 Testcontainers가 격리된 PostgreSQL과 Kafka를 직접 기동하므로 프로젝트의 로컬 Compose 인프라가 먼저 실행 중일 필요는 없습니다.
+
+이 문서의 실행 예시는 Windows PowerShell 기준입니다. Linux와 macOS에서는 `.\gradlew.bat` 대신 `./gradlew`, `Copy-Item .env.example .env` 대신 `cp .env.example .env`를 사용합니다. Gradle 배포 파일은 Wrapper에 기록한 SHA-256 checksum으로 검증합니다.
+
+빌드가 성공하면 로컬 실행용 `.env`와 Compose 인프라를 준비한 뒤 애플리케이션을 실행합니다.
+
+```powershell
 Copy-Item .env.example .env
 docker compose up -d --wait
-.\gradlew.bat build
 .\gradlew.bat bootRun
 ```
 
-`docker version` 출력에 `Client`뿐 아니라 `Server` 정보도 표시되어야 테스트를 실행할 수 있습니다. `build`의 테스트는 Testcontainers PostgreSQL과 Kafka를 사용하고, `bootRun`은 Compose의 로컬 PostgreSQL과 Kafka에 연결합니다.
+Compose와 `local` 프로필은 프로젝트 루트의 같은 `.env` 파일을 읽습니다. 따라서 `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT`, `KAFKA_EXTERNAL_PORT`를 변경하면 컨테이너와 애플리케이션 접속 정보가 함께 바뀝니다. 운영체제 환경변수는 `.env`보다 우선합니다.
+
+Kafka Consumer는 Retry와 DLT를 구현하는 8단계 전까지 기본적으로 비활성화되어 있습니다. 따라서 애플리케이션을 실행하고 이체 요청 API가 `202 Accepted`를 반환해도 로컬 Consumer가 해당 명령을 처리하지 않습니다. 정상 Kafka→Settlement 경로는 Consumer를 테스트 범위에서만 활성화하는 통합 테스트로 검증합니다. 테스트에서 Consumer를 활성화했을 때 처리 또는 역직렬화에 실패하면 현재의 임시 fail-closed 오류 처리기가 offset을 넘기지 않고 Consumer를 정지합니다. 8단계에서는 이를 정식 Retry·DLT 정책으로 교체한 뒤 Consumer를 활성화합니다.
 
 애플리케이션 기동 후 health endpoint는 다음 주소에서 확인할 수 있습니다.
 
@@ -34,7 +52,7 @@ docker compose up -d
 docker compose ps
 ```
 
-개발 PC에서 접속하는 주소는 다음과 같습니다.
+개발 PC에서 사용하는 기본 접속 주소는 다음과 같습니다. `.env`에서 포트를 변경하면 실제 주소도 달라집니다.
 
 | Service | Address |
 | --- | --- |
@@ -45,13 +63,39 @@ docker compose ps
 
 정리할 때는 `docker compose down`을 사용합니다. 데이터를 함께 지우려는 경우에만 명시적으로 `docker compose down -v`를 사용합니다.
 
+## 운영 프로필 환경변수
+
+`prod` 프로필은 비밀값이나 접속 주소의 기본값을 저장소에 두지 않습니다. DB와 Kafka 접속 변수는 모두 필수이며, 애플리케이션 포트와 Settlement timeout은 필요할 때 기본값을 덮어씁니다.
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `DB_URL` | 예 | PostgreSQL JDBC URL |
+| `DB_USERNAME` | 예 | PostgreSQL 사용자 |
+| `DB_PASSWORD` | 예 | PostgreSQL 비밀번호 |
+| `KAFKA_BOOTSTRAP_SERVERS` | 예 | 운영 Kafka bootstrap server 목록 |
+| `SERVER_PORT` | 아니요 | 애플리케이션 포트, 기본값 `8080` |
+| `APP_SETTLEMENT_TRANSACTION_TIMEOUT_SECONDS` | 아니요 | Settlement 트랜잭션 timeout(초), 기본값 `10` |
+
+예시는 다음과 같습니다.
+
+```powershell
+$env:SPRING_PROFILES_ACTIVE = "prod"
+$env:DB_URL = "jdbc:postgresql://db.example:5432/realtime_transfer"
+$env:DB_USERNAME = "realtime_transfer"
+$env:DB_PASSWORD = "<secret>"
+$env:KAFKA_BOOTSTRAP_SERVERS = "kafka.example:9092"
+.\gradlew.bat bootRun
+```
+
 ## 작업 인수인계
 
-다른 PC 또는 새 Codex 작업에서 이어갈 때는 아래 순서로 읽습니다.
+다른 PC 또는 새 Codex 작업에서 이어갈 때는 현재 README를 포함해 아래 순서로 읽습니다.
 
-1. [AGENTS.md](AGENTS.md)
-2. [프로젝트 개요](docs/PROJECT_OVERVIEW.md)
-3. [현재 진행 상태](docs/PROGRESS.md)
-4. [설계 결정](docs/DECISIONS.md)
+1. [README.md](README.md)
+2. [AGENTS.md](AGENTS.md)
+3. [프로젝트 개요](docs/PROJECT_OVERVIEW.md)
+4. [현재 진행 상태](docs/PROGRESS.md)
+5. [설계 결정](docs/DECISIONS.md)
+6. [API 명세](docs/API_SPEC.md)
 
 작업을 완료할 때마다 `docs/PROGRESS.md`를 실제 결과로 갱신합니다. 상세 아키텍처와 운영 문서는 기능 구현이 완료되는 단계에서 확장합니다.
