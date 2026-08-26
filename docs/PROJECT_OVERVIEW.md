@@ -178,8 +178,8 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 ## 9. 기술 스택
 
 - Java 21
-- Spring Boot 3.3.13(7단계 착수 전 지원 중인 버전으로 별도 업그레이드 검토)
-- Gradle 8.x
+- Spring Boot 3.5.16
+- Gradle 8.10.2
 - Spring Web, Validation, Data JPA, Kafka, Data Redis, Actuator
 - PostgreSQL, Flyway
 - Redis
@@ -201,7 +201,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 4 | Account 생성·조회 API | 완료 |
 | 5 | TransferCommand Producer·Consumer, manual ack | 완료 |
 | 6 | Settlement, 멱등성, 잠금, 계좌 이체 | 완료 |
-| 준비 | 현재 6단계 안정화 커밋, 지원 버전 점검, 최소 GitHub Actions build/test | 진행 중 |
+| 준비 | 6단계 안정화, Spring Boot 3.5.16 업그레이드, 최소 GitHub Actions build/test | 완료 |
 | 7 | 버전 있는 TransferCompletedEvent와 AFTER_COMMIT 트랜잭션·예외 경계 | 예정 |
 | 8 | Kafka Retry·DLT, AuditLog, Topic 프로비저닝과 Consumer 활성화 | 예정 |
 | 9 | Redis Sliding Window FDS, 멱등 집계와 FraudAlert | 예정 |
@@ -218,7 +218,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 
 현재는 1단계 기반 구성부터 6단계 Settlement까지 완료했다. Account API, Kafka 이체 요청 경계, 멱등한 계좌 이체 트랜잭션, 실패 rollback과 실제 PostgreSQL 동시성까지 통합 테스트로 검증했다.
 
-- Java 21 toolchain과 Gradle 8.x 기반 Spring Boot 애플리케이션
+- Java 21 toolchain, Spring Boot 3.5.16과 Gradle 8.10.2 기반 애플리케이션
 - local, test, prod 프로필
 - Actuator health/liveness/readiness
 - 최소 context-load 테스트
@@ -254,6 +254,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 - 이체 Consumer의 오류 처리 범위를 고정 Listener ID와 전용 factory로 격리
 - 동시 계좌 생성에서 실제 DB UNIQUE 패자만 중복 계좌 업무 예외로 변환되는지 검증
 - 로컬 `.env` 공유 계약, 운영 DB·Kafka 필수 환경변수와 Gradle Wrapper checksum 구성
+- push·pull request에서 Gradle Wrapper 검증과 전체 빌드를 수행하는 최소 GitHub Actions CI
 
 Testcontainers 환경에서는 실제 Kafka에서 Settlement와 PostgreSQL까지의 정상 경로와 동시 이체 정합성을 검증했다. 실패 재시도와 DLT를 아직 구성하지 않았으므로 로컬·운영 애플리케이션 Consumer는 기본 비활성화되어 있으며, 완료 이벤트, FDS와 Slack은 아직 구현하지 않았다.
 

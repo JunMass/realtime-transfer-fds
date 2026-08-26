@@ -4,11 +4,11 @@
 
 ## 현재 단계
 
-6단계: Settlement, 멱등성, 잠금, 계좌 이체 — 6-8 동시성 검증까지 완료
+6단계: Settlement, 멱등성, 잠금, 계좌 이체 — 6-8 동시성 검증과 7단계 착수 준비 완료
 
 ## 완료한 작업
 
-- Spring Boot 3.3.13 기반 Gradle 프로젝트 구성
+- Spring Boot 3.5.16 기반 Gradle 프로젝트 구성
 - Java 21 컴파일 타깃 설정
 - Gradle Wrapper 추가
 - Web, Validation, Actuator, 테스트 기본 의존성 추가
@@ -21,12 +21,12 @@
 - 명시적인 구현 요청이 없으면 가이드와 리뷰만 제공하는 학습 우선 작업 규칙 추가
 - PostgreSQL, Redis, Kafka KRaft, Kafka UI 실제 기동 및 연결 검증 완료
 - Temurin JDK 21 설치 및 Java 21 Gradle toolchain 적용
-- Spring Boot 3.3.13과 호환되도록 Gradle Wrapper를 8.x로 조정
+- Spring Boot 3.5.16과 호환되는 Gradle Wrapper 8.10.2 구성 유지
 - Docker Compose 호스트 포트를 `127.0.0.1`로 제한
 - 프로젝트 목적, 최종 아키텍처, 핵심 설계와 단계별 로드맵을 정리한 `PROJECT_OVERVIEW.md` 추가
 - Spring Data JPA, PostgreSQL Driver, Flyway 의존성 및 기본 설정 추가
 - Testcontainers PostgreSQL과 `@ServiceConnection`을 사용한 context-load 통합 테스트 구성
-- Docker Engine 29와 기존 Testcontainers 간 호환성을 위해 테스트 JVM의 Docker API 버전을 `1.44`로 지정
+- Docker Engine 29 환경에서 Testcontainers 테스트 재현성을 위해 테스트 JVM의 Docker API 버전을 `1.44`로 지정
 - Flyway `V1__create_initial_schema.sql`로 Account, AccountTransfer, FraudAlert, AuditLog 테이블 구성
 - 잔액·금액·동일 계좌·상태값 CHECK, requestId 및 FDS 탐지 결과 UNIQUE, FK와 조회 인덱스 구성
 - FraudAlert 판단 근거를 PostgreSQL JSONB 객체로 저장하도록 스키마 구성
@@ -125,6 +125,8 @@
 - 동일 requestId·동일 payload 동시 처리가 한 번만 반영되는지 실제 PostgreSQL에서 검증
 - 겹치지 않는 계좌 쌍의 서로 다른 payload가 동일 requestId로 경쟁할 때 UNIQUE 제약에서 패한 트랜잭션의 잔액까지 rollback되는지 검증
 - PostgreSQL `pg_blocking_pids`로 Settlement가 실제 비관적 row lock을 기다리는 상태를 확인하는 통합 테스트 추가
+- 지원 중인 Spring Boot 3.5.16으로 업그레이드하고 기존 Java 21·Gradle 8.10.2 구성 유지
+- `main` push와 pull request에서 Gradle Wrapper 검증 및 `clean build`를 실행하는 최소 GitHub Actions CI 추가
 
 ## 최근 검증
 
@@ -192,7 +194,7 @@
 - `./gradlew.bat test --tests com.example.realtime.transfer.service.SettlementConcurrencyIntegrationTest` 성공 (2026-08-20, 같은 출금 계좌와 반대 방향 동시 이체 테스트 2개, 실패 0개)
 - `./gradlew.bat clean build` 성공 (2026-08-20, Testcontainers PostgreSQL·Kafka 포함 18개 테스트 클래스·전체 107개, 실패·오류·건너뜀 0개)
 - `./gradlew.bat test` 선택 실행 성공 (2026-08-26, 동시 계좌 생성·동일 requestId 경쟁·실제 row lock·Settlement timeout·Kafka fail-closed 핵심 통합 테스트 9개, 실패 0개)
-- `./gradlew.bat clean build --rerun-tasks` 성공 (2026-08-26, Testcontainers PostgreSQL·Kafka 포함 22개 테스트 클래스·전체 117개, 실패·오류·건너뜀 0개)
+- `./gradlew.bat clean build --rerun-tasks` 성공 (2026-08-26, Spring Boot 3.5.16과 Testcontainers PostgreSQL·Kafka 포함 22개 테스트 클래스·전체 117개, 실패·오류·건너뜀 0개)
 - 전체 테스트에서 Kafka 정상 처리 후 offset commit, Handler·역직렬화 실패 시 Consumer 정지와 offset 미커밋 검증 성공
 - 전체 테스트에서 PostgreSQL SQLState `23505` UNIQUE 경쟁 rollback과 잠금 timeout SQLState `57014` 검증 성공
 - `git diff --check` 성공 (2026-08-26, 소스·설정·문서 공백 오류 없음)
@@ -203,11 +205,6 @@
 - `./gradlew.bat test --tests com.example.realtime.config.ApplicationProfileConfigurationTest --tests com.example.realtime.transfer.service.SettlementTimeoutIntegrationTest --rerun-tasks` 성공 (2026-08-26, 수정 후 관련 테스트 3개, 실패 0개)
 
 ## 다음 작업
-
-7단계 착수 전 준비
-
-- Spring Boot 3.3.13에서 지원 중인 버전으로의 업그레이드를 기능 변경과 분리해 전체 회귀 테스트
-- GitHub Actions에서 Gradle Wrapper 검증과 `clean build`를 실행하는 최소 CI 구성
 
 7-1: TransferCompletedEvent 계약과 Settlement 발행
 
@@ -224,7 +221,7 @@
 - Docker Engine 29와 현재 Testcontainers/docker-java 조합의 자동 API 협상 문제를 피하기 위해 Gradle 테스트 작업에 `api.version=1.44`를 고정한다.
 - 애플리케이션에 입력되는 금액은 정수부 최대 17자리, 유효 소수부 최대 2자리로 제한한다.
 - Testcontainers의 Kafka 정상 경로는 실제 Settlement까지 연결했지만, 로컬·운영 Consumer는 기본 비활성화 상태다.
-- FDS, Slack, CI/CD 및 배포 기능은 아직 구현하지 않았다.
+- FDS, Slack, 컨테이너 이미지 파이프라인과 배포 기능은 아직 구현하지 않았다.
 - 통합 테스트 Topic은 테스트 Context에서 명시적으로 생성하지만, 로컬·운영 Kafka의 Topic 사전 프로비저닝 방식은 아직 구성하지 않았다.
 - Retry·DLT 없이 실패 명령을 무한 재처리하지 않도록 `app.kafka.consumer.transfer-command.enabled`의 로컬·운영 기본값은 아직 `false`다.
 - Consumer를 명시적으로 활성화한 상태에서 처리 또는 역직렬화가 실패하면 현재 임시 정책은 offset을 넘기지 않고 Consumer를 정지한다. 자동 복구·재시도·DLT는 아직 제공하지 않는다.

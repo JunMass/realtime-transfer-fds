@@ -14,7 +14,7 @@
 
 ## Java 버전
 
-프로젝트는 Java 21 toolchain을 사용해 컴파일러와 사용 가능한 JDK API를 Java 21로 고정한다. 현재 Spring Boot 3.3.13과 호환되는 Gradle 8.x를 사용하며, 7단계 착수 전 지원 중인 Spring Boot 버전으로의 업그레이드는 별도 변경에서 회귀 테스트한다.
+프로젝트는 Java 21 toolchain을 사용해 컴파일러와 사용 가능한 JDK API를 Java 21로 고정한다. 7단계 착수 전 지원 중인 Spring Boot 3.5.16으로 업그레이드했으며, 호환 범위에 있는 기존 Gradle Wrapper 8.10.2는 유지한다.
 
 Gradle Wrapper 배포 파일에는 공식 SHA-256 checksum을 고정해 다른 PC나 CI에서 내려받은 Gradle 바이너리의 무결성을 검증한다. Windows에서는 `gradlew.bat`, Linux와 macOS에서는 실행 권한이 기록된 `gradlew`를 사용한다.
 
@@ -32,7 +32,7 @@ Gradle Wrapper 배포 파일에는 공식 SHA-256 checksum을 고정해 다른 P
 
 ## Testcontainers Docker API 호환성
 
-Spring Boot 3.3.13이 관리하는 Testcontainers/docker-java와 Docker Engine 29의 API 호환성을 위해 Gradle `test` 작업에 `api.version=1.44` 시스템 속성을 전달한다. 개발자별 환경 변수에 의존하지 않아 다른 PC에서도 동일한 테스트 설정을 사용하도록 한다.
+Spring Boot 3.5.16 업그레이드 후에도 Docker Engine 29 환경에서 재현 가능한 Testcontainers 연결을 위해 Gradle `test` 작업에 `api.version=1.44` 시스템 속성을 전달한다. 개발자별 환경 변수에 의존하지 않아 다른 PC에서도 동일한 테스트 설정을 사용하도록 한다.
 
 ## Kafka 클라이언트 기본 설정
 
@@ -148,7 +148,7 @@ H2로 대체하지 않고 Testcontainers PostgreSQL에서 Flyway, Hibernate sche
 
 테스트 클래스마다 별도 컨테이너를 만들지 않고 Spring 테스트 Bean으로 PostgreSQL Container를 관리해 동일한 Context를 사용하는 테스트가 컨테이너와 커넥션 풀을 공유하도록 한다.
 
-현재 Spring Boot 3.3.13이 관리하는 Testcontainers Kafka 모듈은 통합 테스트에 `confluentinc/cp-kafka:7.6.1`을 사용하고, 로컬 Compose는 Apache Kafka 3.9.0 KRaft를 사용한다. 테스트는 메시지 계약·offset·Consumer와 Settlement 경계를 검증하지만 두 배포 이미지의 완전한 동일성을 보장하지 않으므로, 의존성 업그레이드 시 Apache Kafka Testcontainer 전환을 별도로 검토한다.
+통합 테스트의 KafkaContainer는 코드에서 명시한 `confluentinc/cp-kafka:7.6.1` 이미지를 사용하고, 로컬 Compose는 Apache Kafka 3.9.0 KRaft를 사용한다. 테스트는 메시지 계약·offset·Consumer와 Settlement 경계를 검증하지만 두 배포 이미지의 완전한 동일성을 보장하지 않으므로, 향후 Apache Kafka Testcontainer 전환을 별도로 검토한다.
 
 ## 향후 핵심 설계 원칙
 
