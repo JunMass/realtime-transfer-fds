@@ -149,6 +149,7 @@
 - 통합 테스트가 완료 거래의 `COMPLETED`·FDS `PENDING`, 출금·입금 잔액, committed offset `1`, 후속 서비스 1회 호출을 함께 확인하도록 작성
 - 7-4는 운영 코드 변경 없이 기존 실제 Kafka→Consumer→Settlement→PostgreSQL 테스트의 검증 범위만 확장
 - 7-5에서 실제 PostgreSQL·Kafka Testcontainers 통합 테스트와 전체 회귀 빌드를 실행해 7단계 완료 조건 검증
+- 7단계 구현·테스트 설명, 예상 면접 질문과 코드 기반 답변, 한계·개선 방향 및 1~2분 답변을 `STAGE_7_REVIEW.md`로 정리
 
 ## 최근 검증
 
@@ -234,6 +235,7 @@
 - `./gradlew.bat compileTestJava` 성공 (2026-09-08, 7-4 Kafka Consumer 통합 테스트 변경 컴파일 확인, 39초)
 - `./gradlew.bat test --tests com.example.realtime.transfer.messaging.consumer.TransferCommandConsumerIntegrationTest --rerun-tasks` 성공 (2026-09-09, 후속 처리 예외에도 Settlement 결과와 Kafka offset commit을 유지하는 실제 PostgreSQL·Kafka 통합 테스트 1개, 실패·오류 0개)
 - `./gradlew.bat clean build --rerun-tasks` 성공 (2026-09-09, 7-5 최종 검증, 2분 51초, Testcontainers PostgreSQL·Kafka 포함 24개 테스트 클래스·전체 126개, 실패·오류·건너뜀 0개)
+- `git diff --check` 성공 (2026-09-09, 7단계 복습·면접 가이드와 단계 종료 작업 규칙 문서 검사)
 
 ## 다음 작업
 

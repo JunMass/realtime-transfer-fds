@@ -97,5 +97,6 @@ $env:KAFKA_BOOTSTRAP_SERVERS = "kafka.example:9092"
 4. [현재 진행 상태](docs/PROGRESS.md)
 5. [설계 결정](docs/DECISIONS.md)
 6. [API 명세](docs/API_SPEC.md)
+7. [7단계 복습 및 면접 가이드](docs/STAGE_7_REVIEW.md)
 
 작업을 완료할 때마다 `docs/PROGRESS.md`를 실제 결과로 갱신합니다. 상세 아키텍처와 운영 문서는 기능 구현이 완료되는 단계에서 확장합니다.
