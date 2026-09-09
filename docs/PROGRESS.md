@@ -1,10 +1,18 @@
 # 진행 상태
 
-최종 갱신: 2026-08-26
+최종 갱신: 2026-09-09
 
 ## 현재 단계
 
-6단계: Settlement, 멱등성, 잠금, 계좌 이체 — 6-8 동시성 검증과 7단계 착수 준비 완료
+7단계: TransferCompletedEvent와 AFTER_COMMIT 경계 — 7-5 최종 검증 완료
+
+## 테스트 운영 원칙
+
+- 같은 대단계 안의 소단계에서는 컴파일과 변경 범위의 빠른 단위 테스트만 실행한다.
+- 소단계마다 Docker, Testcontainers 또는 전체 `clean build`를 반복하지 않는다.
+- 하나의 대단계가 끝날 때 PostgreSQL·Kafka Testcontainers 통합 테스트와 전체 `clean build`로 정밀 검증한다.
+- 다음 작업의 안전성에 꼭 필요한 경우에만 최소 범위의 추가 테스트를 실행하며, 시간이 오래 걸리는 검증은 먼저 사용자에게 알린다.
+- 실행한 테스트 명령과 결과는 이 문서의 "최근 검증"에 기록한다.
 
 ## 완료한 작업
 
@@ -127,6 +135,20 @@
 - PostgreSQL `pg_blocking_pids`로 Settlement가 실제 비관적 row lock을 기다리는 상태를 확인하는 통합 테스트 추가
 - 지원 중인 Spring Boot 3.5.16으로 업그레이드하고 기존 Java 21·Gradle 8.10.2 구성 유지
 - `main` push와 pull request에서 Gradle Wrapper 검증 및 `clean build`를 실행하는 최소 GitHub Actions CI 추가
+- `eventId`, `eventVersion=1`, 이체·요청·계좌 ID, 금액과 완료 시각을 담는 불변 `TransferCompletedEvent` 계약 추가
+- 정상 신규 이체를 저장한 뒤 같은 Settlement 트랜잭션 안에서 완료 이벤트를 한 번 발행하도록 구성
+- 완료된 중복 명령과 이벤트 발행 전 실패에서는 완료 이벤트를 발행하지 않도록 단위 테스트 보강
+- `@TransactionalEventListener(AFTER_COMMIT)`로 commit된 완료 이벤트만 수신하는 Listener 추가
+- 트랜잭션 내부 미실행, commit 후 1회 실행과 rollback 후 미실행을 실제 PostgreSQL 통합 테스트로 검증
+- 7-2 Listener는 민감정보 없이 eventId와 transferId만 기록하고 실제 FDS 처리는 뒤 단계로 유지
+- Listener가 별도 Bean인 `TransferPostCommitService`로 후속 처리를 위임하도록 책임 분리
+- `TransferPostCommitService`가 `REQUIRES_NEW` 읽기 전용 트랜잭션에서 commit된 거래를 재조회하고 완료 상태·요청 ID·계좌·금액이 이벤트와 일치하는지 검증하도록 구성
+- 후속 처리의 `RuntimeException`을 Listener에서 안전한 eventId·transferId와 함께 기록하고 밖으로 다시 던지지 않아 이미 commit된 Settlement와 Kafka 처리 결과로 전파되지 않도록 격리
+- 실제 FDS 상태 변경, Redis 집계와 FraudAlert 저장은 이후 단계까지 미리 구현하지 않음
+- 기존 Kafka Consumer 정상 경로 통합 테스트를 `TransferPostCommitService` mock 예외 시나리오로 강화해 후속 처리 실패 시의 전체 처리 경계를 검증하도록 구성
+- 통합 테스트가 완료 거래의 `COMPLETED`·FDS `PENDING`, 출금·입금 잔액, committed offset `1`, 후속 서비스 1회 호출을 함께 확인하도록 작성
+- 7-4는 운영 코드 변경 없이 기존 실제 Kafka→Consumer→Settlement→PostgreSQL 테스트의 검증 범위만 확장
+- 7-5에서 실제 PostgreSQL·Kafka Testcontainers 통합 테스트와 전체 회귀 빌드를 실행해 7단계 완료 조건 검증
 
 ## 최근 검증
 
@@ -203,15 +225,24 @@
 - 공유 `.env`를 읽는 기본 `local` 프로필로 `./gradlew.bat bootRun` 성공, HikariPool 시작·PostgreSQL `15432` 연결·Flyway V1 최신 상태 확인
 - 로컬 애플리케이션 `health`, `liveness`, `readiness` 응답 모두 `UP` 확인 후 애플리케이션 프로세스 종료
 - `./gradlew.bat test --tests com.example.realtime.config.ApplicationProfileConfigurationTest --tests com.example.realtime.transfer.service.SettlementTimeoutIntegrationTest --rerun-tasks` 성공 (2026-08-26, 수정 후 관련 테스트 3개, 실패 0개)
+- `./gradlew.bat test --tests com.example.realtime.transfer.service.SettlementServiceTest --rerun-tasks` 성공 (2026-08-26, 7-1 이벤트 발행 포함 단위 테스트 11개, 실패 0개)
+- `./gradlew.bat clean build --rerun-tasks` 성공 (2026-08-26, 7-1 완료 후 Testcontainers PostgreSQL·Kafka 포함 22개 테스트 클래스·전체 117개, 실패·오류·건너뜀 0개)
+- `./gradlew.bat test --tests com.example.realtime.transfer.service.SettlementIntegrationTest --rerun-tasks` 성공 (2026-08-26, AFTER_COMMIT commit·rollback 경계 포함 통합 테스트 4개, 실패 0개)
+- `./gradlew.bat clean build --rerun-tasks` 성공 (2026-08-26, 7-2 완료 후 Testcontainers PostgreSQL·Kafka 포함 22개 테스트 클래스·전체 119개, 실패·오류·건너뜀 0개)
+- `./gradlew.bat test --tests com.example.realtime.transfer.event.TransferCompletedEventListenerTest --tests com.example.realtime.transfer.service.TransferPostCommitServiceTest --tests com.example.realtime.transfer.service.SettlementIntegrationTest --rerun-tasks` 성공 (2026-09-08, 7-3 위임·새 트랜잭션 선언·commit/rollback·예외 격리 관련 11개, 실패 0개)
+- `./gradlew.bat clean build --rerun-tasks` 성공 (2026-09-08, 7-3 완료 후 Testcontainers PostgreSQL·Kafka 포함 24개 테스트 클래스·전체 126개, 실패·오류·건너뜀 0개)
+- `./gradlew.bat compileTestJava` 성공 (2026-09-08, 7-4 Kafka Consumer 통합 테스트 변경 컴파일 확인, 39초)
+- `./gradlew.bat test --tests com.example.realtime.transfer.messaging.consumer.TransferCommandConsumerIntegrationTest --rerun-tasks` 성공 (2026-09-09, 후속 처리 예외에도 Settlement 결과와 Kafka offset commit을 유지하는 실제 PostgreSQL·Kafka 통합 테스트 1개, 실패·오류 0개)
+- `./gradlew.bat clean build --rerun-tasks` 성공 (2026-09-09, 7-5 최종 검증, 2분 51초, Testcontainers PostgreSQL·Kafka 포함 24개 테스트 클래스·전체 126개, 실패·오류·건너뜀 0개)
 
 ## 다음 작업
 
-7-1: TransferCompletedEvent 계약과 Settlement 발행
+8-1: Kafka Retry·DLT 오류 분류와 정책 설계
 
-- `eventId`, `eventVersion`, `transferId`, `requestId`, 계좌 ID, 금액과 `completedAt`을 포함한 불변 완료 이벤트 계약 정의
-- 정상 신규 이체가 완료 거래를 저장한 뒤 같은 트랜잭션 안에서 이벤트 발행
-- 중복 완료 명령과 실패·rollback 이체에서는 이벤트가 발행되지 않도록 테스트
-- 다음 하위 단계에서 실제 `AFTER_COMMIT` 실행, 예외 격리와 별도 Bean의 `REQUIRES_NEW` DB 쓰기 경계를 검증
+- 재시도 가능한 인프라 오류와 재시도하지 않을 비즈니스 오류 분류
+- 재시도 횟수·BackOff와 DLT 이동 조건 결정
+- 실패 AuditLog 저장과 Kafka offset 처리 경계 설계
+- 오류 처리 정책이 확정되기 전에는 로컬·운영 Consumer 기본 비활성화 유지
 
 ## 알려진 제약
 
@@ -221,7 +252,7 @@
 - Docker Engine 29와 현재 Testcontainers/docker-java 조합의 자동 API 협상 문제를 피하기 위해 Gradle 테스트 작업에 `api.version=1.44`를 고정한다.
 - 애플리케이션에 입력되는 금액은 정수부 최대 17자리, 유효 소수부 최대 2자리로 제한한다.
 - Testcontainers의 Kafka 정상 경로는 실제 Settlement까지 연결했지만, 로컬·운영 Consumer는 기본 비활성화 상태다.
-- FDS, Slack, 컨테이너 이미지 파이프라인과 배포 기능은 아직 구현하지 않았다.
+- `AFTER_COMMIT` Listener는 별도 새 트랜잭션에서 commit된 거래와 이벤트의 일치 여부만 검증한다. 실제 FDS 상태 쓰기, Redis 집계, FraudAlert, Slack, 컨테이너 이미지 파이프라인과 배포 기능은 아직 구현하지 않았다.
 - 통합 테스트 Topic은 테스트 Context에서 명시적으로 생성하지만, 로컬·운영 Kafka의 Topic 사전 프로비저닝 방식은 아직 구성하지 않았다.
 - Retry·DLT 없이 실패 명령을 무한 재처리하지 않도록 `app.kafka.consumer.transfer-command.enabled`의 로컬·운영 기본값은 아직 `false`다.
 - Consumer를 명시적으로 활성화한 상태에서 처리 또는 역직렬화가 실패하면 현재 임시 정책은 offset을 넘기지 않고 Consumer를 정지한다. 자동 복구·재시도·DLT는 아직 제공하지 않는다.

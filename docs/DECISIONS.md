@@ -116,9 +116,23 @@ Entity는 `REQUESTED → COMPLETED` 전이만 허용하고 이미 완료된 Enti
 
 SettlementService는 `TransferCommandHandler`를 구현하고 공개 `handle()` 메서드 전체를 하나의 Spring 쓰기 트랜잭션으로 실행한다. 두 계좌는 이체 방향과 무관하게 ID 오름차순으로 `findByIdForUpdate`를 호출해 잠금 순서를 통일하고 교착상태 가능성을 줄인 뒤, 명령의 ID를 기준으로 출금·입금 역할을 다시 매핑한다.
 
-잠긴 영속 Account에는 `withdraw()`와 `deposit()`만 호출하고 별도 `save()`를 사용하지 않으며, 새 AccountTransfer를 생성해 완료 전이한 뒤 저장한다. 잔액 변경이나 거래 저장 중 예외가 발생하면 같은 트랜잭션에서 모두 rollback된다. Testcontainers 통합 테스트에서는 실제 Consumer와 연결했으며, 로컬·운영 Consumer는 Retry·DLT가 추가되기 전까지 기본 비활성화 상태를 유지한다.
+잠긴 영속 Account에는 `withdraw()`와 `deposit()`만 호출하고 별도 `save()`를 사용하지 않으며, 새 AccountTransfer를 생성해 완료 전이한 뒤 `saveAndFlush()`한다. 잔액 변경이나 거래 저장 중 예외가 발생하면 같은 트랜잭션에서 모두 rollback된다. Testcontainers 통합 테스트에서는 실제 Consumer와 연결했으며, 로컬·운영 Consumer는 Retry·DLT가 추가되기 전까지 기본 비활성화 상태를 유지한다.
 
 잠금 대기나 비정상적으로 긴 DB 작업이 Consumer 스레드를 무기한 점유하지 않도록 Settlement 트랜잭션 timeout을 설정으로 관리하며 기본값은 10초다. timeout으로 실패한 처리도 정상 완료로 간주하지 않고 전체 rollback한 뒤 Consumer 오류 경계로 전파한다.
+
+## TransferCompletedEvent 계약과 발행 경계
+
+완료 이벤트는 JPA Entity를 직접 전달하지 않고 `eventId`, `eventVersion=1`, `transferId`, `requestId`, 두 계좌 ID, 금액과 완료 시각만 담는 불변 record로 정의한다. 정상 신규 이체는 완료 거래를 `saveAndFlush()`한 뒤 같은 Settlement 트랜잭션 안에서 이벤트를 한 번 발행하며, 완료된 중복 명령과 발행 이전 실패에서는 이벤트를 발행하지 않는다.
+
+`ApplicationEventPublisher.publishEvent()` 호출 자체는 DB commit 완료를 의미하지 않는다. Listener는 `@TransactionalEventListener(phase = AFTER_COMMIT)`를 사용하고 트랜잭션 밖 발행에는 실행되지 않는 기본 `fallbackExecution=false`를 유지한다. 따라서 Settlement 트랜잭션 안에서는 실행되지 않고 commit 성공 후에만 실행되며 rollback 시에는 실행되지 않는다.
+
+7-3에서는 Listener가 별도 Bean인 `TransferPostCommitService`로 위임한다. 서비스의 공개 진입점은 `REQUIRES_NEW`, `readOnly=true` 트랜잭션을 시작하고 commit된 AccountTransfer를 ID로 재조회한다. 거래가 완료 상태이고 완료 시각이 있으며 요청 ID·두 계좌 ID·금액이 이벤트와 같은지 확인하므로, 새 트랜잭션 경계만 선언한 의미 없는 placeholder가 아니라 이후 FDS가 사용할 commit 결과를 검증하는 역할을 갖는다.
+
+후속 처리에서 `RuntimeException`이 발생하면 Listener는 안전한 eventId와 transferId만 문맥으로 기록하고 예외를 다시 던지지 않는다. `AFTER_COMMIT` Listener가 기본적으로 Kafka Consumer와 같은 스레드에서 실행되더라도 이미 commit된 Settlement를 후속 처리 실패로 오인하지 않게 하기 위한 경계다.
+
+7-4에서는 별도의 유사 테스트를 늘리지 않고 기존 실제 Kafka Consumer 정상 경로 테스트를 후속 처리 실패 시나리오로 강화한다. `TransferPostCommitService` mock이 예외를 던지게 한 뒤에도 AccountTransfer가 `COMPLETED`·FDS `PENDING`이고 출금·입금 잔액이 반영되며, `settlement` Consumer Group의 committed offset이 `1`이고 후속 서비스가 정확히 한 번 호출되는지 한 흐름에서 확인한다. 운영 코드는 바꾸지 않는다. 7-5에서 이 통합 테스트와 전체 회귀 빌드가 모두 통과한 뒤 7단계를 완료로 판단했다.
+
+현재 후속 처리는 읽기와 이벤트 일치 검증만 수행하며 FDS 상태를 변경하지 않는다. Redis 규칙·FraudAlert 저장과 FDS 처리 상태 전이는 해당 기능 단계에서 구현하고, 그때 필요한 PostgreSQL 쓰기는 Settlement 트랜잭션에 기대지 않고 별도의 새 쓰기 트랜잭션으로 실행한다. Redis와 PostgreSQL 작업을 하나의 원자적 트랜잭션이라고 간주하지 않는다.
 
 ## Settlement requestId 멱등성
 

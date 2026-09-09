@@ -80,7 +80,7 @@ Settlement와 FDS는 같은 JVM 안에 있으므로 DB commit 이후 다음 방�
 
 FDS는 Redis에서 Sliding Window를 집계하고, 탐지된 규칙별로 FraudAlert를 PostgreSQL에 저장한다. Redis 또는 Slack 장애가 이미 완료된 계좌 이체를 rollback시키면 안 되므로 FDS와 알림은 이체 트랜잭션 밖에서 처리한다.
 
-`AFTER_COMMIT` listener는 기본적으로 발행 스레드에서 실행되므로 후속 처리 예외를 그대로 전파하면 이미 commit된 Settlement를 Kafka 처리 실패로 오인할 수 있다. 완료된 이체의 offset 처리를 FDS 실패와 분리하고, commit 이후 필요한 DB 쓰기는 별도 Bean의 `REQUIRES_NEW` 트랜잭션에서 실행한다.
+`AFTER_COMMIT` listener는 기본적으로 발행 스레드에서 실행되므로 후속 처리 예외를 그대로 전파하면 이미 commit된 Settlement를 Kafka 처리 실패로 오인할 수 있다. Listener는 별도 Bean인 `TransferPostCommitService`에 위임하고 후속 처리 예외를 경계에서 격리한다. 현재 서비스는 `REQUIRES_NEW` 읽기 전용 트랜잭션으로 commit된 거래를 재조회해 이벤트와 일치하는지 확인하며, 향후 FraudAlert와 FDS 상태처럼 commit 이후 필요한 DB 쓰기도 Settlement와 분리된 새 트랜잭션에서 실행한다.
 
 Spring 인프로세스 이벤트는 내구성 있는 메시지가 아니다. DB commit 직후 JVM이 종료되면 FDS가 실행되지 않을 수 있으므로 AccountTransfer에 FDS 상태와 처리 시각을 저장하고 보정 스케줄러가 `PENDING`, `FAILED`뿐 아니라 처리 제한 시간을 넘긴 `PROCESSING` 거래도 다시 회수한다.
 
@@ -202,7 +202,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 5 | TransferCommand Producer·Consumer, manual ack | 완료 |
 | 6 | Settlement, 멱등성, 잠금, 계좌 이체 | 완료 |
 | 준비 | 6단계 안정화, Spring Boot 3.5.16 업그레이드, 최소 GitHub Actions build/test | 완료 |
-| 7 | 버전 있는 TransferCompletedEvent와 AFTER_COMMIT 트랜잭션·예외 경계 | 예정 |
+| 7 | 버전 있는 TransferCompletedEvent와 AFTER_COMMIT 트랜잭션·예외 경계 | 완료 |
 | 8 | Kafka Retry·DLT, AuditLog, Topic 프로비저닝과 Consumer 활성화 | 예정 |
 | 9 | Redis Sliding Window FDS, 멱등 집계와 FraudAlert | 예정 |
 | 10 | FDS 원자적 선점·고착 복구·수동 재처리와 이체 결과 조회 | 예정 |
@@ -216,7 +216,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 
 ## 11. 현재 구현 상태
 
-현재는 1단계 기반 구성부터 6단계 Settlement까지 완료했다. Account API, Kafka 이체 요청 경계, 멱등한 계좌 이체 트랜잭션, 실패 rollback과 실제 PostgreSQL 동시성까지 통합 테스트로 검증했다.
+현재는 1단계 기반 구성부터 7단계 거래 완료 이벤트 경계까지 완료했다. Account API, Kafka 이체 요청 경계, 멱등한 계좌 이체 트랜잭션, 실패 rollback과 실제 PostgreSQL 동시성을 검증했으며, 완료 이벤트 발행과 `AFTER_COMMIT` 실행, 새 트랜잭션의 commit 결과 검증과 예외 격리 경계까지 구성했다. 후속 처리 실패가 발생하는 실제 Kafka Consumer 통합 테스트와 전체 회귀 빌드도 통과했다.
 
 - Java 21 toolchain, Spring Boot 3.5.16과 Gradle 8.10.2 기반 애플리케이션
 - local, test, prod 프로필
@@ -255,8 +255,13 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 - 동시 계좌 생성에서 실제 DB UNIQUE 패자만 중복 계좌 업무 예외로 변환되는지 검증
 - 로컬 `.env` 공유 계약, 운영 DB·Kafka 필수 환경변수와 Gradle Wrapper checksum 구성
 - push·pull request에서 Gradle Wrapper 검증과 전체 빌드를 수행하는 최소 GitHub Actions CI
+- 버전 있는 `TransferCompletedEvent` 계약과 정상 신규 Settlement 저장 후 이벤트 1회 발행
+- DB commit 성공 후에만 완료 이벤트를 수신하고 rollback에서는 실행되지 않는 `AFTER_COMMIT` Listener
+- `REQUIRES_NEW` 읽기 전용 트랜잭션으로 commit된 거래를 재조회하고 이벤트와 일치하는지 확인하는 `TransferPostCommitService`
+- 후속 처리 런타임 예외를 Listener 경계에서 기록하고 이미 완료된 Settlement로 전파하지 않는 예외 격리
+- 후속 처리 mock 예외에도 완료 거래·FDS `PENDING`·잔액·offset commit과 후속 서비스 1회 호출을 확인하도록 강화한 Kafka Consumer 통합 테스트 시나리오
 
-Testcontainers 환경에서는 실제 Kafka에서 Settlement와 PostgreSQL까지의 정상 경로와 동시 이체 정합성을 검증했다. 실패 재시도와 DLT를 아직 구성하지 않았으므로 로컬·운영 애플리케이션 Consumer는 기본 비활성화되어 있으며, 완료 이벤트, FDS와 Slack은 아직 구현하지 않았다.
+Testcontainers 환경에서는 실제 Kafka에서 Settlement와 PostgreSQL까지의 정상 경로, 동시 이체 정합성과 후속 처리 실패 시의 Settlement·offset 격리를 검증했다. 실패 재시도와 DLT를 아직 구성하지 않았으므로 로컬·운영 애플리케이션 Consumer는 기본 비활성화되어 있으며, `AFTER_COMMIT` 후속 처리는 현재 commit된 거래와 이벤트의 일치 여부까지만 확인한다. 실제 FDS와 Slack은 아직 구현하지 않았다.
 
 ## 12. 현재 구조의 한계
 

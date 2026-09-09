@@ -7,9 +7,11 @@ import com.example.realtime.support.PostgreSqlTestcontainersConfiguration;
 import com.example.realtime.transfer.domain.AccountTransfer;
 import com.example.realtime.transfer.domain.FdsStatus;
 import com.example.realtime.transfer.domain.TransferStatus;
+import com.example.realtime.transfer.event.TransferCompletedEvent;
 import com.example.realtime.transfer.messaging.command.TransferCommand;
 import com.example.realtime.transfer.messaging.producer.TransferCommandProducer;
 import com.example.realtime.transfer.repository.AccountTransferRepository;
+import com.example.realtime.transfer.service.TransferPostCommitService;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -25,6 +27,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.containers.KafkaContainer;
 
 import java.math.BigDecimal;
@@ -36,6 +39,10 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 @ActiveProfiles("test")
 @Import({
@@ -64,6 +71,9 @@ class TransferCommandConsumerIntegrationTest {
     @Autowired
     private KafkaContainer kafkaContainer;
 
+    @MockitoBean
+    private TransferPostCommitService postCommitService;
+
     @BeforeEach
     @AfterEach
     void cleanDatabase() {
@@ -72,7 +82,7 @@ class TransferCommandConsumerIntegrationTest {
     }
 
     @Test
-    void settlesTransferAndCommitsOffsetAfterDatabaseCommit() throws Exception {
+    void settlesTransferAndCommitsOffsetWhenPostCommitProcessingFails() throws Exception {
         Account source = saveAccount("source", "10000.00");
         Account target = saveAccount("target", "5000.00");
         TransferCommand command = new TransferCommand(
@@ -81,6 +91,9 @@ class TransferCommandConsumerIntegrationTest {
                 target.getId(),
                 new BigDecimal("3000.00")
         );
+        doThrow(new IllegalStateException("simulated post-commit failure"))
+                .when(postCommitService)
+                .process(any(TransferCompletedEvent.class));
 
         producer.publish(command);
 
@@ -108,6 +121,8 @@ class TransferCommandConsumerIntegrationTest {
         await()
                 .atMost(Duration.ofSeconds(10))
                 .untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+        verify(postCommitService, times(1))
+                .process(any(TransferCompletedEvent.class));
     }
 
     private Account saveAccount(String prefix, String balance) {

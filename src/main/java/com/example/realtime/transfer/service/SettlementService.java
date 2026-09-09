@@ -5,26 +5,34 @@ import com.example.realtime.account.exception.AccountNotFoundException;
 import com.example.realtime.account.repository.AccountRepository;
 import com.example.realtime.transfer.domain.AccountTransfer;
 import com.example.realtime.transfer.domain.TransferStatus;
+import com.example.realtime.transfer.event.TransferCompletedEvent;
 import com.example.realtime.transfer.exception.InvalidTransferStateException;
 import com.example.realtime.transfer.exception.TransferRequestConflictException;
 import com.example.realtime.transfer.messaging.command.TransferCommand;
 import com.example.realtime.transfer.messaging.consumer.TransferCommandHandler;
 import com.example.realtime.transfer.repository.AccountTransferRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Objects;
+import java.util.UUID;
 
 @Service
 public class SettlementService implements TransferCommandHandler {
 
     private final AccountRepository accountRepository;
     private final AccountTransferRepository accountTransferRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     public SettlementService(
             AccountRepository accountRepository,
-            AccountTransferRepository accountTransferRepository
+            AccountTransferRepository accountTransferRepository,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.accountRepository = accountRepository;
         this.accountTransferRepository = accountTransferRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
@@ -72,7 +80,8 @@ public class SettlementService implements TransferCommandHandler {
         );
         transfer.complete();
 
-        accountTransferRepository.save(transfer);
+        AccountTransfer savedTransfer = accountTransferRepository.saveAndFlush(transfer);
+        eventPublisher.publishEvent(toCompletedEvent(savedTransfer));
     }
 
     private boolean isAlreadyCompleted(TransferCommand command) {
@@ -110,5 +119,23 @@ public class SettlementService implements TransferCommandHandler {
     private Account findByIdForUpdate(long accountId) {
         return accountRepository.findByIdForUpdate(accountId)
                 .orElseThrow(AccountNotFoundException::new);
+    }
+
+    private TransferCompletedEvent toCompletedEvent(AccountTransfer transfer) {
+        long transferId = Objects.requireNonNull(
+                transfer.getId(),
+                "completed transfer id must not be null"
+        );
+
+        return new TransferCompletedEvent(
+                UUID.randomUUID(),
+                TransferCompletedEvent.CURRENT_VERSION,
+                transferId,
+                transfer.getRequestId(),
+                transfer.getSourceAccount().getId(),
+                transfer.getTargetAccount().getId(),
+                transfer.getAmount(),
+                transfer.getCompletedAt()
+        );
     }
 }

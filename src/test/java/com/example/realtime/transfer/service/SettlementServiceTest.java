@@ -7,6 +7,7 @@ import com.example.realtime.account.repository.AccountRepository;
 import com.example.realtime.transfer.domain.AccountTransfer;
 import com.example.realtime.transfer.domain.FdsStatus;
 import com.example.realtime.transfer.domain.TransferStatus;
+import com.example.realtime.transfer.event.TransferCompletedEvent;
 import com.example.realtime.transfer.exception.InvalidTransferStateException;
 import com.example.realtime.transfer.exception.TransferRequestConflictException;
 import com.example.realtime.transfer.messaging.command.TransferCommand;
@@ -18,6 +19,8 @@ import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.util.Optional;
@@ -38,11 +41,16 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class SettlementServiceTest {
 
+    private static final long TRANSFER_ID = 100L;
+
     @Mock
     private AccountRepository accountRepository;
 
     @Mock
     private AccountTransferRepository accountTransferRepository;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     @Mock
     private Account sourceAccount;
@@ -64,6 +72,7 @@ class SettlementServiceTest {
                 .thenReturn(Optional.of(sourceAccount));
         when(accountRepository.findByIdForUpdate(2L))
                 .thenReturn(Optional.of(targetAccount));
+        stubSavedTransferId();
 
         settlementService.handle(command);
 
@@ -75,9 +84,14 @@ class SettlementServiceTest {
         verify(accountTransferRepository, times(2))
                 .findByRequestId(command.requestId());
 
-        ArgumentCaptor<AccountTransfer> transferCaptor =
-                ArgumentCaptor.forClass(AccountTransfer.class);
-        verify(accountTransferRepository).save(transferCaptor.capture());
+        ArgumentCaptor<AccountTransfer> transferCaptor = ArgumentCaptor.forClass(AccountTransfer.class);
+        ArgumentCaptor<TransferCompletedEvent> eventCaptor =
+                ArgumentCaptor.forClass(TransferCompletedEvent.class);
+        InOrder saveAndPublishOrder = inOrder(accountTransferRepository, eventPublisher);
+        saveAndPublishOrder.verify(accountTransferRepository)
+                .saveAndFlush(transferCaptor.capture());
+        saveAndPublishOrder.verify(eventPublisher).publishEvent(eventCaptor.capture());
+
         AccountTransfer savedTransfer = transferCaptor.getValue();
         assertThat(savedTransfer.getRequestId()).isEqualTo(command.requestId());
         assertThat(savedTransfer.getSourceAccount()).isSameAs(sourceAccount);
@@ -86,6 +100,16 @@ class SettlementServiceTest {
         assertThat(savedTransfer.getStatus()).isEqualTo(TransferStatus.COMPLETED);
         assertThat(savedTransfer.getFdsStatus()).isEqualTo(FdsStatus.PENDING);
         assertThat(savedTransfer.getCompletedAt()).isNotNull();
+
+        TransferCompletedEvent event = eventCaptor.getValue();
+        assertThat(event.eventId()).isNotNull();
+        assertThat(event.eventVersion()).isEqualTo(TransferCompletedEvent.CURRENT_VERSION);
+        assertThat(event.transferId()).isEqualTo(TRANSFER_ID);
+        assertThat(event.requestId()).isEqualTo(command.requestId());
+        assertThat(event.sourceAccountId()).isEqualTo(command.sourceAccountId());
+        assertThat(event.targetAccountId()).isEqualTo(command.targetAccountId());
+        assertThat(event.amount()).isEqualByComparingTo(command.amount());
+        assertThat(event.completedAt()).isEqualTo(savedTransfer.getCompletedAt());
     }
 
     @Test
@@ -99,6 +123,7 @@ class SettlementServiceTest {
                 .thenReturn(Optional.of(targetAccount));
         when(accountRepository.findByIdForUpdate(20L))
                 .thenReturn(Optional.of(sourceAccount));
+        stubSavedTransferId();
 
         settlementService.handle(command);
 
@@ -128,7 +153,8 @@ class SettlementServiceTest {
         verifyNoInteractions(accountRepository);
         verify(sourceAccount, never()).withdraw(any(BigDecimal.class));
         verify(targetAccount, never()).deposit(any(BigDecimal.class));
-        verify(accountTransferRepository, never()).save(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
@@ -149,7 +175,7 @@ class SettlementServiceTest {
                 .hasMessage("동일한 요청 식별자에 다른 이체 정보가 존재합니다.");
 
         verifyNoInteractions(accountRepository);
-        verify(accountTransferRepository, never()).save(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
     }
 
     @Test
@@ -171,7 +197,7 @@ class SettlementServiceTest {
                 .isInstanceOf(TransferRequestConflictException.class);
 
         verifyNoInteractions(accountRepository);
-        verify(accountTransferRepository, never()).save(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
     }
 
     @Test
@@ -192,7 +218,7 @@ class SettlementServiceTest {
                 .isInstanceOf(InvalidTransferStateException.class);
 
         verifyNoInteractions(accountRepository);
-        verify(accountTransferRepository, never()).save(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
     }
 
     @Test
@@ -221,7 +247,8 @@ class SettlementServiceTest {
         lockOrder.verify(accountRepository).findByIdForUpdate(2L);
         verify(sourceAccount, never()).withdraw(any(BigDecimal.class));
         verify(targetAccount, never()).deposit(any(BigDecimal.class));
-        verify(accountTransferRepository, never()).save(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
@@ -238,7 +265,7 @@ class SettlementServiceTest {
 
         verify(accountRepository, never()).findByIdForUpdate(2L);
         verifyNoInteractions(sourceAccount, targetAccount);
-        verify(accountTransferRepository, never()).save(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
     }
 
     @Test
@@ -256,7 +283,7 @@ class SettlementServiceTest {
 
         verify(sourceAccount, never()).withdraw(any(BigDecimal.class));
         verify(targetAccount, never()).deposit(any(BigDecimal.class));
-        verify(accountTransferRepository, never()).save(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
     }
 
     @Test
@@ -271,7 +298,7 @@ class SettlementServiceTest {
                 .hasMessage("잔액이 부족합니다.");
 
         verify(targetAccount, never()).deposit(any(BigDecimal.class));
-        verify(accountTransferRepository, never()).save(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
     }
 
     @Test
@@ -286,7 +313,17 @@ class SettlementServiceTest {
                 .isSameAs(depositFailure);
 
         verify(sourceAccount).withdraw(command.amount());
-        verify(accountTransferRepository, never()).save(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
+        verifyNoInteractions(eventPublisher);
+    }
+
+    private void stubSavedTransferId() {
+        when(accountTransferRepository.saveAndFlush(any(AccountTransfer.class)))
+                .thenAnswer(invocation -> {
+                    AccountTransfer transfer = invocation.getArgument(0);
+                    ReflectionTestUtils.setField(transfer, "id", TRANSFER_ID);
+                    return transfer;
+                });
     }
 
     private void prepareLockedAccounts(TransferCommand command) {
