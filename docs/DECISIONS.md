@@ -4,6 +4,8 @@
 
 프로젝트의 현재 상태는 `docs/PROGRESS.md`에서 관리한다. 다른 PC나 새 Codex 작업은 `AGENTS.md`에 정의된 순서로 문서를 읽고, 작업 완료 시 실제 검증 결과와 다음 작업을 갱신한다.
 
+이 문서는 확정된 선택과 현재 동작을 기록한다. 이후 단계의 미결정 항목과 완료 기준은 [프로젝트 개요 10절](PROJECT_OVERVIEW.md)에 두고, 해당 단계에서 정책이 확정되면 선택 이유와 함께 이 문서에 반영한다. 문서 검토만으로 현재 단계를 완료하거나 미래 기능을 구현한 것으로 표시하지 않는다.
+
 ## 학습 중심 협업
 
 기본 동작은 구현이 아니라 가이드 제공이다. 사용자가 파일 변경을 명시적으로 요청하지 않으면 설계 이유, 구현 순서, 선택지와 trade-off를 설명하고 코드는 수정하지 않는다. 명시적인 구현 요청이 있을 때만 현재 단계에 맞춰 최소 범위를 변경한다.
@@ -36,9 +38,15 @@ Spring Boot 3.5.16 업그레이드 후에도 Docker Engine 29 환경에서 재�
 
 ## Kafka 클라이언트 기본 설정
 
+### Kafka를 선택한 이유와 비용
+
+동기 HTTP 요청 안에서 이체 트랜잭션을 처리하는 구조도 가능하다. 이 프로젝트는 요청 접수와 실제 처리를 분리하고, 큐를 통한 부하 흡수와 장애 후 재전달·멱등 처리를 학습하기 위해 Kafka를 선택했다. 그 대가로 처리 완료 지연, 결과 조회, 중복 전달과 실패 추적·운영 복잡성이 생긴다. Kafka를 사용한다는 사실만으로 동기 방식보다 빠르거나 고가용성이라고 주장하지 않는다. 요청 접수 시간과 완료 시간, 특정 계좌 집중 부하·장애 복구는 12단계에서 측정한다.
+
+### Producer와 접속 설정
+
 Spring Kafka 버전은 Spring Boot dependency management에 맡긴다. Producer는 `acks=all`과 Kafka idempotence를 활성화해 Producer 재시도 과정의 중복 가능성을 줄인다. 이는 Consumer의 중복 처리까지 해결하지 않으므로 비즈니스 멱등성은 계속 `requestId`와 DB UNIQUE 제약조건으로 보장한다.
 
-로컬 Kafka는 `localhost:9092`를 기본값으로 사용하고 운영환경은 `KAFKA_BOOTSTRAP_SERVERS` 환경변수를 필수로 받는다. Topic 이름은 Java 코드에 반복하지 않고 `app.kafka.topics.transfer-command` 사용자 정의 설정에서 관리한다. 메시지 계약과 직렬화, Producer·Consumer 설정은 각 구현 단계에서 추가한다.
+로컬 Kafka는 `localhost:9092`를 기본값으로 사용하고 운영환경은 `KAFKA_BOOTSTRAP_SERVERS` 환경변수를 필수로 받는다. Topic 이름은 Java 코드에 반복하지 않고 `app.kafka.topics.transfer-command` 사용자 정의 설정에서 관리한다. 현재 메시지 계약과 직렬화, Producer·Consumer 설정은 아래 절에 기록한다.
 
 ## TransferCommand 메시지 계약
 
@@ -46,7 +54,7 @@ Spring Kafka 버전은 Spring Boot dependency management에 맡긴다. Producer�
 
 메시지 생성 시 필수값, 양수 계좌 ID, 서로 다른 출금·입금 계좌, 양수 금액과 정수부 최대 17자리·유효 소수부 최대 2자리를 검증한다. Producer는 출금 계좌 ID의 문자열을 Kafka key로 사용해 같은 출금 계좌의 명령이 같은 partition으로 전달되도록 한다. 입금 계좌까지 포함한 전체 동시성 정합성은 Kafka key에 의존하지 않고 Settlement의 PostgreSQL 비관적 잠금으로 보장한다.
 
-JSON payload를 Java 클래스 경로에 종속시키지 않고 네 필드의 계약으로 다룬다. 실제 Kafka Serializer 헤더와 전송 결과는 Producer 구현 및 통합 테스트 단계에서 별도로 검증한다.
+JSON payload를 Java 클래스 경로에 종속시키지 않고 네 필드의 계약으로 다룬다. 실제 Kafka Serializer 헤더와 전송 결과는 Producer 통합 테스트로 검증했다.
 
 ## 이체 요청 API와 Kafka 발행 경계
 
@@ -60,13 +68,13 @@ Producer는 String으로 변환한 출금 계좌 ID를 key, TransferCommand JSON
 
 Producer 통합 테스트는 로컬 Docker Compose Kafka에 의존하지 않고 Testcontainers Kafka와 `@ServiceConnection`을 사용한다. 테스트마다 재현 가능한 Topic 상태를 확보하기 위해 `transfer-command` Topic을 Spring Kafka `NewTopic`으로 명시적으로 생성하며, 실제 Producer가 Broker ack를 받은 뒤 문자열 Consumer로 레코드를 읽는다.
 
-Consumer는 payload를 특정 Java 타입으로 역직렬화하지 않고 raw JSON 문자열로 받아 메시지 key, 네 필드 JSON 계약과 `__TypeId__` 헤더 부재를 검증한다. 이를 통해 Producer와 같은 타입 설정을 공유해 생길 수 있는 거짓 양성을 피한다. 이 테스트용 Consumer는 검증 도구일 뿐 애플리케이션 Consumer 구현이 아니며, offset manual ack와 Settlement 처리는 다음 하위 단계와 6단계에서 분리한다.
+Consumer는 payload를 특정 Java 타입으로 역직렬화하지 않고 raw JSON 문자열로 받아 메시지 key, 네 필드 JSON 계약과 `__TypeId__` 헤더 부재를 검증한다. 이를 통해 Producer와 같은 타입 설정을 공유해 생길 수 있는 거짓 양성을 피한다. 이 테스트용 Consumer는 검증 도구이며, 애플리케이션 Consumer의 manual ack와 Settlement 처리는 별도 Consumer 통합 테스트에서 검증한다.
 
 ## Kafka Consumer와 offset commit 경계
 
 애플리케이션 Consumer는 `settlement` Group에서 Kafka auto commit을 끄고 `MANUAL_IMMEDIATE` ack mode를 사용한다. Producer가 Java 타입 헤더를 보내지 않으므로 Consumer는 제한된 trusted package의 `TransferCommand`를 기본 역직렬화 타입으로 사용하며 타입 헤더를 신뢰하지 않는다.
 
-Kafka Listener는 `TransferCommandHandler`가 정상 반환한 다음에만 `Acknowledgment.acknowledge()`를 호출한다. 6단계에서 Handler 구현에 Spring 트랜잭션을 적용하면 트랜잭션 proxy의 DB commit이 완료된 후 메서드가 반환되므로 DB commit 이후 offset commit 순서를 유지할 수 있다. Handler가 예외를 던지면 acknowledge하지 않아 재전달 가능성을 남긴다.
+Kafka Listener는 `TransferCommandHandler`가 정상 반환한 다음에만 `Acknowledgment.acknowledge()`를 호출한다. 현재 구현인 SettlementService는 Spring 트랜잭션 proxy의 DB commit과 동기 후속 콜백 처리가 끝난 뒤 반환한다. 그 다음 Listener 내부에서 ACK하고 Listener가 반환하므로 DB commit 이후 offset commit 순서를 유지한다. Handler가 예외를 던지면 acknowledge하지 않아 재전달 가능성을 남긴다.
 
 Settlement가 없는 Consumer가 메시지를 정상 처리한 것처럼 acknowledge하면 이체 명령이 유실되므로 Consumer 활성화 설정의 기본값은 `false`로 시작했다. 현재 Testcontainers 통합 테스트에서는 Consumer를 활성화하고 실제 SettlementService로 PostgreSQL 잔액과 완료 거래를 반영한 뒤 committed offset이 증가하는 정상 경로를 검증한다. 로컬·운영 기본값은 Retry와 DLT 정책이 없는 실패 명령의 반복 처리를 피하기 위해 계속 `false`로 유지하며, Retry와 DLT는 8단계까지 미리 구현하지 않는다.
 
@@ -76,7 +84,7 @@ Consumer를 명시적으로 활성화한 환경에서 Handler 처리 실패나 J
 
 금액과 잔액은 `NUMERIC(19, 2)`, 외부 요청 식별자는 PostgreSQL `UUID`, 시간은 `TIMESTAMP WITH TIME ZONE`으로 저장한다. 상태값은 JPA 문자열 enum과 대응할 수 있도록 `VARCHAR`와 CHECK 제약조건을 사용한다. FDS 판단 근거는 구조화된 조회와 확장을 위해 JSONB 객체로 저장한다.
 
-PostgreSQL `NUMERIC(19, 2)`는 소수 셋째 자리 이하를 오류로 거절하지 않고 반올림하므로, 도메인 생성 시 정수부 최대 17자리와 유효 소수부 최대 2자리를 검증한다. 향후 API DTO에도 동일한 `@Digits(integer = 17, fraction = 2)` 검증을 적용해 입력 경계와 도메인 경계를 함께 보호한다.
+PostgreSQL `NUMERIC(19, 2)`는 소수 셋째 자리 이하를 오류로 거절하지 않고 반올림하므로, 도메인 생성 시 정수부 최대 17자리와 유효 소수부 최대 2자리를 검증한다. 현재 Account·Transfer 요청 DTO에도 `@Digits(integer = 17, fraction = 2)` 검증을 적용해 입력 경계와 도메인 경계를 함께 보호한다.
 
 금융·감사 기록이 계좌나 거래 삭제에 따라 연쇄 삭제되지 않도록 FK는 `ON DELETE RESTRICT`를 사용한다. Kafka 중복 처리는 `account_transfer.request_id` UNIQUE, FDS 재처리 중복은 `(fraud_alert.transfer_id, fraud_alert.rule_code)` UNIQUE로 방어한다.
 
@@ -128,9 +136,19 @@ SettlementService는 `TransferCommandHandler`를 구현하고 공개 `handle()` 
 
 7-3에서는 Listener가 별도 Bean인 `TransferPostCommitService`로 위임한다. 서비스의 공개 진입점은 `REQUIRES_NEW`, `readOnly=true` 트랜잭션을 시작하고 commit된 AccountTransfer를 ID로 재조회한다. 거래가 완료 상태이고 완료 시각이 있으며 요청 ID·두 계좌 ID·금액이 이벤트와 같은지 확인하므로, 새 트랜잭션 경계만 선언한 의미 없는 placeholder가 아니라 이후 FDS가 사용할 commit 결과를 검증하는 역할을 갖는다.
 
-후속 처리에서 `RuntimeException`이 발생하면 Listener는 안전한 eventId와 transferId만 문맥으로 기록하고 예외를 다시 던지지 않는다. `AFTER_COMMIT` Listener가 기본적으로 Kafka Consumer와 같은 스레드에서 실행되더라도 이미 commit된 Settlement를 후속 처리 실패로 오인하지 않게 하기 위한 경계다.
+후속 처리에서 `RuntimeException`이 발생하면 Listener는 eventId와 transferId를 문맥으로 추가하고 예외를 기록한 뒤 다시 던지지 않는다. 서비스 트랜잭션 밖에서 잡으므로 새 트랜잭션의 rollback이 먼저 끝난다. 이 catch의 목적은 업무 식별자를 포함한 실패 기록과 애플리케이션 차원의 후속 실패 처리 책임을 명시하는 것이다. 현재는 실패 상태를 저장하거나 재시도하지 않는다.
+
+2026-09-11 정정: 현재 Spring의 일반 트랜잭션 경로에서 `@TransactionalEventListener(AFTER_COMMIT)`는 `TransactionSynchronization.afterCompletion(STATUS_COMMITTED)`으로 실행된다. 그 호출 경계는 예외를 잡아 로그로 기록한다. 직접 등록한 `TransactionSynchronization.afterCommit()`의 예외 전파와 혼동해, Listener catch가 없으면 반드시 Consumer까지 예외가 전파되어 ACK가 실패한다고 설명하지 않는다. 동기 Listener의 지연이 ACK와 다음 메시지 처리를 늦추는 문제는 별도로 남는다.
+
+확인 근거는 프로젝트가 사용하는 Spring Boot 3.5.16의 기본 Spring Framework 6.2.19 소스다.
+
+- [Spring Boot 3.5.16 버전 정의](https://github.com/spring-projects/spring-boot/blob/v3.5.16/gradle.properties): `springFrameworkVersion=6.2.19`
+- [TransactionalApplicationListenerSynchronization](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-tx/src/main/java/org/springframework/transaction/event/TransactionalApplicationListenerSynchronization.java): 일반 트랜잭션용 `PlatformSynchronization.afterCompletion`에서 AFTER_COMMIT 이벤트 실행
+- [TransactionSynchronizationUtils](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-tx/src/main/java/org/springframework/transaction/support/TransactionSynchronizationUtils.java): `invokeAfterCompletion`에서 콜백 예외를 잡아 기록
 
 7-4에서는 별도의 유사 테스트를 늘리지 않고 기존 실제 Kafka Consumer 정상 경로 테스트를 후속 처리 실패 시나리오로 강화한다. `TransferPostCommitService` mock이 예외를 던지게 한 뒤에도 AccountTransfer가 `COMPLETED`·FDS `PENDING`이고 출금·입금 잔액이 반영되며, `settlement` Consumer Group의 committed offset이 `1`이고 후속 서비스가 정확히 한 번 호출되는지 한 흐름에서 확인한다. 운영 코드는 바꾸지 않는다. 7-5에서 이 통합 테스트와 전체 회귀 빌드가 모두 통과한 뒤 7단계를 완료로 판단했다.
+
+이 테스트는 현재 구성의 최종 결과를 검증한다. catch를 제거한 비교 실험이 아니므로 catch가 ACK 유지의 필수 조건임을 입증하지 않는다. 위 정정은 구현 실패나 기존 테스트 실패를 뜻하지 않으며, 테스트가 보장하는 사실과 설계 이유의 인과 설명을 구분하기 위한 것이다.
 
 현재 후속 처리는 읽기와 이벤트 일치 검증만 수행하며 FDS 상태를 변경하지 않는다. Redis 규칙·FraudAlert 저장과 FDS 처리 상태 전이는 해당 기능 단계에서 구현하고, 그때 필요한 PostgreSQL 쓰기는 Settlement 트랜잭션에 기대지 않고 별도의 새 쓰기 트랜잭션으로 실행한다. Redis와 PostgreSQL 작업을 하나의 원자적 트랜잭션이라고 간주하지 않는다.
 

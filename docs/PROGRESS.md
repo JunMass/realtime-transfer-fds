@@ -1,10 +1,20 @@
 # 진행 상태
 
-최종 갱신: 2026-09-09
+최종 갱신: 2026-09-11
 
 ## 현재 단계
 
 7단계: TransferCompletedEvent와 AFTER_COMMIT 경계 — 7-5 최종 검증 완료
+
+## 다른 PC·새 작업을 위한 인수인계
+
+- 2026-09-11 작업은 문서 정리다. 애플리케이션·설정·테스트 코드는 변경하지 않았고, 8단계 구현도 시작하지 않았다.
+- 다음 작업은 **8-1 Kafka Retry·DLT 오류 분류와 정책 설계**다. 아래 결정 항목부터 다루며, 기능 구현은 사용자의 명시적 요청과 현재 단계 범위에 맞춘다.
+- 목적은 이체 완료 후 규칙 기반 사후 탐지·알림이다. 사전 차단이나 실제 금융기관 수준의 탐지 성능을 보장한다고 소개하지 않는다.
+- [프로젝트 개요 10.1~10.8절](PROJECT_OVERVIEW.md)에 8~15단계의 미결정 항목과 완료 증거를 정리했다. 미래 정책·API·성능 수치가 이미 확정되거나 구현된 것은 아니다.
+- 7단계 문서의 예외 전파 설명을 정정했다. AFTER_COMMIT 이벤트의 afterCompletion 경로는 Spring도 예외를 잡는다. catch가 ACK 유지의 필수 조건이라는 주장은 하지 않으며, [설계 결정](DECISIONS.md)의 버전별 공식 소스와 [7단계 복습](STAGE_7_REVIEW.md)을 따른다.
+- 최신 전체 코드 검증은 **2026-09-09의 126개 테스트 통과 기록**이다. 이번 문서 정리의 검증과 구분한다. 로컬·운영 Consumer 기본 비활성화와 FDS 미구현 상태도 유지한다.
+- 변경 문서가 담긴 커밋을 가져온 뒤 `git status --short`와 `git log -1 --oneline`으로 자신의 작업 상태·기준 커밋을 확인한다. 기존 변경과 `.env`는 보존한다.
 
 ## 테스트 운영 원칙
 
@@ -143,13 +153,15 @@
 - 7-2 Listener는 민감정보 없이 eventId와 transferId만 기록하고 실제 FDS 처리는 뒤 단계로 유지
 - Listener가 별도 Bean인 `TransferPostCommitService`로 후속 처리를 위임하도록 책임 분리
 - `TransferPostCommitService`가 `REQUIRES_NEW` 읽기 전용 트랜잭션에서 commit된 거래를 재조회하고 완료 상태·요청 ID·계좌·금액이 이벤트와 일치하는지 검증하도록 구성
-- 후속 처리의 `RuntimeException`을 Listener에서 안전한 eventId·transferId와 함께 기록하고 밖으로 다시 던지지 않아 이미 commit된 Settlement와 Kafka 처리 결과로 전파되지 않도록 격리
+- 후속 처리의 `RuntimeException`을 Listener에서 eventId·transferId와 함께 기록하고 밖으로 다시 던지지 않도록 구성; 현재 구성의 Settlement·Kafka 처리 결과는 통합 테스트로 검증
 - 실제 FDS 상태 변경, Redis 집계와 FraudAlert 저장은 이후 단계까지 미리 구현하지 않음
 - 기존 Kafka Consumer 정상 경로 통합 테스트를 `TransferPostCommitService` mock 예외 시나리오로 강화해 후속 처리 실패 시의 전체 처리 경계를 검증하도록 구성
 - 통합 테스트가 완료 거래의 `COMPLETED`·FDS `PENDING`, 출금·입금 잔액, committed offset `1`, 후속 서비스 1회 호출을 함께 확인하도록 작성
 - 7-4는 운영 코드 변경 없이 기존 실제 Kafka→Consumer→Settlement→PostgreSQL 테스트의 검증 범위만 확장
 - 7-5에서 실제 PostgreSQL·Kafka Testcontainers 통합 테스트와 전체 회귀 빌드를 실행해 7단계 완료 조건 검증
 - 7단계 구현·테스트 설명, 예상 면접 질문과 코드 기반 답변, 한계·개선 방향 및 1~2분 답변을 `STAGE_7_REVIEW.md`로 정리
+- 2026-09-11 문서 정리: 사후 탐지 범위, Kafka 선택 이유·비용, ACK 호출 순서와 AFTER_COMMIT 예외 설명 정정
+- 8~15단계의 실패 처리·결과 조회·FDS 시간/복구·알림·보안·성능·배포·포트폴리오 완료 기준을 프로젝트 개요에 추가하고 문서별 책임과 인수인계 경로 정리
 
 ## 최근 검증
 
@@ -236,15 +248,40 @@
 - `./gradlew.bat test --tests com.example.realtime.transfer.messaging.consumer.TransferCommandConsumerIntegrationTest --rerun-tasks` 성공 (2026-09-09, 후속 처리 예외에도 Settlement 결과와 Kafka offset commit을 유지하는 실제 PostgreSQL·Kafka 통합 테스트 1개, 실패·오류 0개)
 - `./gradlew.bat clean build --rerun-tasks` 성공 (2026-09-09, 7-5 최종 검증, 2분 51초, Testcontainers PostgreSQL·Kafka 포함 24개 테스트 클래스·전체 126개, 실패·오류·건너뜀 0개)
 - `git diff --check` 성공 (2026-09-09, 7단계 복습·면접 가이드와 단계 종료 작업 규칙 문서 검사)
+- `git diff --check` 성공 (2026-09-11, 문서 7개 변경의 공백 오류 검사)
+- PowerShell에서 `Get-Content -Raw -Encoding UTF8`와 정규식으로 Markdown 상대 링크를 추출하고 `Test-Path -LiteralPath`로 검사 성공 (2026-09-11, 문서 7개·내부 파일 링크 29개, 누락 0개)
+- `git diff --stat`와 변경 내용 검토 완료 (2026-09-11, Markdown 문서만 변경, 현재 단계 7 완료·다음 작업 8-1·기존 테스트 기록 유지 확인)
+- 문서만 변경하여 컴파일·단위 테스트·Docker·Testcontainers·전체 빌드는 실행하지 않음 (2026-09-11)
+- `./gradlew.bat --version` 실패 (2026-09-11, 후속 1~7단계 코드 리뷰 환경에 JAVA_HOME과 PATH의 java가 없어 Gradle 시작 불가). Docker CLI도 현재 환경에서 발견하지 못해 코드 테스트·Testcontainers 재실행은 수행하지 못함; 프로젝트 테스트 실패로 판정하지 않음.
+- `git diff --check` 성공 (2026-09-11, 후속 리뷰 기록 포함). 애플리케이션·설정·테스트 코드는 변경하지 않음.
+
+## 1~7단계 후속 리뷰 — 2026-09-11
+
+코드·설정·기존 테스트와 공식 라이브러리 동작을 대조한 정적 리뷰다. 아래 항목은 이 환경에서 런타임 재현하거나 수정하지 않았다. 기존 126개 테스트 성공 기록을 이번 재검증 결과로 사용하지 않는다. 현재 단계와 다음 작업은 유지하며, 보완 구현 시에는 별도의 명시적 요청에 따라 범위를 정한다.
+
+| 보완 항목 | 확인한 근거와 후속 검증 |
+| --- | --- |
+| 계좌 ID의 소수 입력 | CreateTransferRequest와 TransferCommand의 Long 필드 이전에 Jackson의 기본 float→integer 변환이 적용될 수 있음. JSON의 `targetAccountId: 2.9`를 2로 처리하지 않고 거부하는 HTTP·Kafka 역직렬화 검증 필요. [Jackson 2.21.4 기본값](https://github.com/FasterXML/jackson-databind/blob/jackson-databind-2.21.4/src/main/java/com/fasterxml/jackson/databind/DeserializationFeature.java) 참고. |
+| Producer 전체 대기 시간 | TransferCommandProducer의 timeout은 send가 반환한 Future의 get에만 적용됨. metadata·buffer 대기는 Kafka max.block.ms의 별도 한도이며 현재 명시 설정 없음. broker 미접속 상태에서 전체 호출 시간을 검증하고 시간 제한의 의미를 정할 것. [Kafka 3.9 Producer 설정](https://kafka.apache.org/39/configuration/producer-configs/) 참고. |
+| HTTP 오류의 500 변환 | GlobalExceptionHandler의 Exception catch-all이 별도 처리하지 않는 MVC 예외까지 500으로 변환함. 지원하지 않는 메서드·Content-Type·존재하지 않는 경로에 대한 405·415·404 응답 검증 필요. |
+| 공유 .env의 해석 차이 | application-local.yml은 .env를 Java properties로 읽지만 Compose는 dotenv 문법으로 읽음. 따옴표로 감싼 값과 인라인 주석 등에서 값이 달라질 수 있음. 실제 파일을 읽는 검증과 공통 문법 제한 또는 로딩 방식 정리 필요. 기존 프로필 테스트는 withPropertyValues로 값을 주입하므로 이 차이를 검증하지 않음. |
+
+추가 검증 공백: 7단계의 실제 새 트랜잭션·DB 재조회 성공을 관측하는 통합 검증, DB commit 이후 ACK 이전 중단과 Kafka 재전달을 연결한 검증이 필요하다. 현재 테스트의 annotation 확인·호출 횟수 확인·Settlement 직접 중복 호출 검증과 구분한다. Retry·DLT·FDS·보안의 향후 구현 항목은 이번 1~7단계 결함으로 세지 않았다.
 
 ## 다음 작업
 
 8-1: Kafka Retry·DLT 오류 분류와 정책 설계
 
-- 재시도 가능한 인프라 오류와 재시도하지 않을 비즈니스 오류 분류
-- 재시도 횟수·BackOff와 DLT 이동 조건 결정
-- 실패 AuditLog 저장과 Kafka offset 처리 경계 설계
+- 재시도 가능한 인프라 오류, 재시도하지 않을 업무 오류와 역직렬화 오류 분류
+- 최초 시도 포함 횟수·BackOff·총 처리 시간·순서 보장 범위, 재시도하지 않는 오류와 소진 오류의 최종 처리 결정
+- DLT 발행·실패 AuditLog 저장·offset commit 순서와 각 실패/중단 조합의 재전달·중복 정책 설계
+- requestId가 없는 메시지의 추적 식별자·원문 보관·로그 민감정보 정책 결정
+- 계좌 FK 제약을 고려한 실패 기록의 저장 위치, 확정 실패 후 같은 requestId 재요청의 의미와 10단계 결과 조회가 사용할 상태·저장 근거 결정
+- Topic 프로비저닝·Consumer 활성화 조건, DLT 재처리 절차와 최소 운영 확인 수단 결정
+- 결정 내용과 대안·근거를 `DECISIONS.md`에 기록하고, 8단계 전체 완료 시 검증할 잔액·실패 기록·offset 시나리오를 정리
 - 오류 처리 정책이 확정되기 전에는 로컬·운영 Consumer 기본 비활성화 유지
+
+8-1에서 정책을 정해도 Retry·DLT 구현 완료나 새 조회 API 제공으로 표시하지 않는다. 9~15단계의 결정 항목은 [프로젝트 개요](PROJECT_OVERVIEW.md)에 보존하며 지금 선행 구현하지 않는다.
 
 ## 알려진 제약
 
@@ -262,4 +299,5 @@
 - Settlement 실패는 트랜잭션 밖으로 전파해 잔액과 거래 저장을 rollback한다. AccountTransfer·AuditLog 실패 이력은 같은 트랜잭션에 저장하면 함께 rollback되므로 8단계의 별도 기록 경계에서 구현한다.
 - Settlement 트랜잭션 timeout 기본값은 10초이며 배포 환경의 DB 지연 특성에 맞춘 조정과 관측 지표는 12단계에서 보완한다.
 - Consumer 재시도 정책과 DLT는 8단계에서 구성한다.
+- 실패 조회의 의미, FDS 시간 기준·Redis 자료 유실 시 복구 범위, Slack 전달·중복 정책과 공개 배포 보안 모델은 해당 단계에서 결정해야 한다.
 - Testcontainers Kafka는 현재 Confluent Platform 7.6.1 이미지를, 로컬 Compose는 Apache Kafka 3.9.0 KRaft 이미지를 사용하므로 배포 이미지 자체의 완전한 동등성은 보장하지 않는다.

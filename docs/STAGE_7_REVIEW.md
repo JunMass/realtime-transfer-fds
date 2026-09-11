@@ -2,6 +2,7 @@
 
 - 완료일: 2026-09-09
 - 기준 커밋: `e33afd2` (`feat: complete post-commit transfer event flow`)
+- 문서 정정: 2026-09-11 — AFTER_COMMIT 콜백의 예외 전파 설명과 테스트 보장 범위를 수정했다. 기준 커밋과 아래 테스트 수·시간은 당시 구현·실행 기록이며 이번 문서 정정에서 재실행하지 않았다.
 
 ## 1. 7단계 목표와 결과
 
@@ -145,19 +146,15 @@ Entity를 이벤트로 직접 넘기지 않은 이유는 다음과 같다.
 
 Listener는 `TransferPostCommitService` 호출 바깥에서 `RuntimeException`을 잡는다. 이 위치가 중요한 이유는 후속 서비스의 새 트랜잭션이 먼저 rollback된 다음 예외를 격리할 수 있기 때문이다. 후속 트랜잭션 내부에서 예외를 삼키면 미래에 부분 변경이 commit될 위험이 있다.
 
-로그에는 전체 계좌번호나 민감한 payload 대신 `eventId`와 `transferId`만 남긴다.
+로그 메시지에는 `eventId`와 `transferId`를 업무 문맥으로 넣고 예외도 함께 기록한다. 향후 외부 연동 예외에 민감정보가 포함될 수 있으므로 로그 전체의 안전성은 12단계에서 별도로 검증한다.
 
 ### 3.4 7-4: Kafka ACK와 offset 경계
 
 [TransferCommandConsumer.java](../src/main/java/com/example/realtime/transfer/messaging/consumer/TransferCommandConsumer.java)는 Handler가 정상 반환한 뒤에만 `acknowledgment.acknowledge()`를 호출한다.
 
-후속 처리 예외를 Listener에서 격리하지 않으면 다음 문제가 생길 수 있다.
+현재 Spring의 `@TransactionalEventListener(AFTER_COMMIT)`는 일반 트랜잭션의 `afterCompletion` 콜백 경로에서 실행되며, 프레임워크가 그 경로의 예외를 잡아 기록한다. 따라서 Listener catch가 없으면 반드시 예외가 Consumer까지 전파되어 ACK가 실패한다는 설명은 맞지 않는다. 직접 등록하는 `TransactionSynchronization.afterCommit()`과 구분해야 한다. 버전과 공식 소스 근거는 [설계 결정의 이벤트 경계 절](DECISIONS.md)에 정리했다.
 
-1. Settlement DB commit은 이미 성공한다.
-2. 동기 `AFTER_COMMIT` Listener가 예외를 던진다.
-3. Consumer 입장에서는 Handler가 실패한 것처럼 보인다.
-4. ACK되지 않은 명령이 다시 전달된다.
-5. 실제 이체는 멱등성으로 막더라도 FDS 처리 경계가 불명확해진다.
+명시적인 catch는 후속 서비스의 rollback 이후 업무 식별자를 포함해 실패를 기록하고, 애플리케이션이 후속 실패 처리 책임을 갖도록 한다. 후속 처리가 느리면 같은 Consumer 스레드의 ACK와 다음 메시지 처리가 지연되는 문제는 이 catch로 해결되지 않는다.
 
 [TransferCommandConsumerIntegrationTest.java](../src/test/java/com/example/realtime/transfer/messaging/consumer/TransferCommandConsumerIntegrationTest.java)는 실제 Kafka와 PostgreSQL을 사용하고 `TransferPostCommitService`만 mock으로 실패시킨다. 그 결과 다음을 한 흐름에서 검증한다.
 
@@ -167,6 +164,8 @@ Listener는 `TransferPostCommitService` 호출 바깥에서 `RuntimeException`�
 - 입금 잔액 `5000 → 8000`
 - 후속 서비스 1회 호출
 - `settlement` Consumer Group committed offset `1`
+
+이 결과는 현재 구성에서 후속 처리 실패에도 거래·잔액·offset이 유지됨을 입증한다. catch를 제거한 비교 실험은 수행하지 않았으므로, catch가 없으면 ACK가 실패한다는 인과관계의 증거로 사용하지 않는다.
 
 Consumer 자체에 광범위한 `try-catch`를 추가하지 않은 것도 중요하다. Consumer가 모든 예외를 삼키면 진짜 Settlement 실패까지 ACK할 수 있기 때문이다. Settlement 실패는 계속 전파하고, commit 이후 후속 처리 실패만 Listener 경계에서 분리한다.
 
@@ -268,7 +267,8 @@ DB commit 직후 Listener 실행 전에 JVM이 종료되면 이벤트가 사라�
 
 개선 방향:
 
-- 8단계에서 Kafka 실패 분류·Retry·DLT와 별도 AuditLog 저장 경계 구성
+- 8단계에서 Kafka 명령 처리 실패·Retry·DLT의 별도 AuditLog 저장 경계 구성
+- 9~10단계에서 FDS 실패 상태·사유 기록과 보정·수동 재처리 구성; Kafka 실패 감사와 책임 구분
 - 12단계에서 실패 횟수·처리 지연·PENDING 적체량 지표 추가
 
 ### 6.4 실제 FDS 미구현
@@ -329,7 +329,7 @@ DB commit 직후 Listener 실행 전에 JVM이 종료되면 이벤트가 사라�
 
 모범 답변:
 
-> 새 트랜잭션을 가진 서비스 밖에서 잡아야 서비스 트랜잭션이 먼저 정상적으로 rollback될 수 있습니다. Listener 경계에서 예외를 격리하면 이미 commit된 Settlement가 Kafka 처리 실패로 오인되는 것도 막을 수 있습니다. Consumer 전체에서 예외를 삼키지 않기 때문에 진짜 Settlement 실패는 계속 ACK되지 않습니다.
+> 새 트랜잭션을 가진 서비스 밖에서 잡아 서비스 트랜잭션의 rollback 이후 업무 식별자와 함께 실패를 기록하고, 후속 실패 처리 책임을 명시했습니다. 현재 AFTER_COMMIT 이벤트는 Spring의 afterCompletion 경로에서 실행되고 그 경로도 예외를 잡기 때문에, 이 catch가 없으면 반드시 Kafka ACK가 실패한다고 설명하지는 않습니다. Consumer 전체에서 예외를 삼키지 않으므로 진짜 Settlement 실패는 계속 ACK되지 않습니다.
 
 ### 질문 6. 후속 처리 실패에도 Kafka ACK를 하는 것이 안전한가요?
 

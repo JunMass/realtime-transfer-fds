@@ -1,6 +1,6 @@
 # Realtime Transfer FDS
 
-Kafka 기반 비동기 이체 처리와 규칙 기반 이상거래 탐지(FDS)를 목표로 하는 Spring Boot 백엔드 프로젝트입니다.
+Kafka 기반 비동기 이체 처리와 이체 완료 후 규칙 기반 이상거래 탐지(FDS)를 목표로 하는 Spring Boot 백엔드 프로젝트입니다. 사후 탐지와 알림을 다루며, 이체 실행 전 차단이나 실제 금융기관 수준의 탐지 정확도를 보장하는 프로젝트는 아닙니다.
 
 현재는 1단계 프로젝트 기반부터 7단계 거래 완료 이벤트 경계까지 완료했습니다. `TransferCompletedEvent`, `AFTER_COMMIT` Listener와 별도 `REQUIRES_NEW` 후속 처리 경계를 구성했고, 후속 처리 예외가 발생해도 실제 Kafka Consumer 경로의 Settlement 결과와 offset commit이 유지되는지 PostgreSQL·Kafka Testcontainers로 검증했습니다. 다음 작업은 8-1 Kafka Retry·DLT 오류 분류와 정책 설계입니다. 전체 목표와 최종 설계는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행 상태는 [진행 상태](docs/PROGRESS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
 
@@ -99,4 +99,14 @@ $env:KAFKA_BOOTSTRAP_SERVERS = "kafka.example:9092"
 6. [API 명세](docs/API_SPEC.md)
 7. [7단계 복습 및 면접 가이드](docs/STAGE_7_REVIEW.md)
 
-작업을 완료할 때마다 `docs/PROGRESS.md`를 실제 결과로 갱신합니다. 상세 아키텍처와 운영 문서는 기능 구현이 완료되는 단계에서 확장합니다.
+문서의 역할은 다음과 같이 구분합니다.
+
+| 문서 | 확인할 내용 |
+| --- | --- |
+| `PROGRESS.md` | 실제 완료 상태, 다음 작업, 최근 검증과 인수인계 요약 |
+| `PROJECT_OVERVIEW.md` 10.1~10.8절 | 8~15단계에서 결정할 사항과 완료 증거; 아직 구현되거나 확정된 정책이 아님 |
+| `DECISIONS.md` | 확정된 설계, 선택 이유와 기술 설명의 근거 |
+| `API_SPEC.md` | 현재 확정된 HTTP 계약; 미래 API는 해당 단계에서 확정 |
+| `STAGE_7_REVIEW.md` | 7단계 코드·테스트의 보장 범위와 면접 설명; 2026-09-11 예외 전파 설명 정정 포함 |
+
+작업을 완료할 때마다 `docs/PROGRESS.md`를 실제 결과로 갱신합니다. 다른 PC에서는 변경 문서가 포함된 커밋을 가져온 뒤 `git status --short`와 `git log -1 --oneline`으로 작업 상태와 기준 커밋을 확인합니다. 로컬 문서 변경만으로 다른 PC에 자동 동기화되지는 않습니다. `.env`와 컨테이너 데이터도 Git으로 전달되지 않으므로 해당 PC에서 별도로 준비합니다. 기존 `.env`가 있으면 복사 명령으로 덮어쓰지 않고 필요한 값만 확인합니다.
