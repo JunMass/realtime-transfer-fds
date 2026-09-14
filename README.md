@@ -97,7 +97,25 @@ $env:KAFKA_BOOTSTRAP_SERVERS = "kafka.example:9092"
 4. [현재 진행 상태](docs/PROGRESS.md)
 5. [설계 결정](docs/DECISIONS.md)
 6. [API 명세](docs/API_SPEC.md)
-7. [7단계 복습 및 면접 가이드](docs/STAGE_7_REVIEW.md)
+7. 아래 표에서 복습할 단계의 면접 가이드
+
+## 단계별 복습 및 면접 질문
+
+각 가이드에는 예상 질문과 코드 기반 답변, 선택 이유와 한계, 테스트 근거, 1~2분 설명 예시가 있습니다. 먼저 질문만 보고 답한 뒤 모범 답변과 연결된 코드를 확인합니다. 테스트 근거는 기존 코드·실행 기록이며, 문서 작성 때 재실행한 결과와 구분합니다.
+
+| 단계 | 가이드 | 주요 질문 주제 |
+| --- | --- | --- |
+| 1 | [프로젝트 기반](docs/STAGE_1_REVIEW.md) | Java·Gradle 버전, 프로필, Actuator, 테스트 범위 |
+| 2 | [로컬 인프라](docs/STAGE_2_REVIEW.md) | Compose, Kafka 접속 주소, volume, healthcheck, `.env` |
+| 3 | [스키마와 JPA](docs/STAGE_3_REVIEW.md) | Flyway, 금액 정밀도, DB 제약, Entity 매핑, PostgreSQL 테스트 |
+| 4 | [Account API](docs/STAGE_4_REVIEW.md) | DTO 검증, 계층 책임, 중복 계좌 경쟁, HTTP 오류 |
+| 5 | [Kafka 명령 경계](docs/STAGE_5_REVIEW.md) | `202`, 메시지 key, 발행 timeout, manual ack, 오류 처리 |
+| 6 | [Settlement](docs/STAGE_6_REVIEW.md) | 원자성, 잠금 순서, 멱등성, rollback, 동시성 검증 |
+| 7 | [완료 이벤트 경계](docs/STAGE_7_REVIEW.md) | `AFTER_COMMIT`, `REQUIRES_NEW`, 후속 실패와 복구 한계 |
+
+1~6단계 가이드는 2026-09-13 기준 코드로 작성한 복습 자료이며, 단계 이후 안정화와 7단계에서 추가된 부분을 구분합니다. 재현·수정이 남은 항목은 [진행 상태의 후속 리뷰](docs/PROGRESS.md)를 함께 확인합니다.
+
+## 문서 역할과 동기화
 
 문서의 역할은 다음과 같이 구분합니다.
 
@@ -107,6 +125,6 @@ $env:KAFKA_BOOTSTRAP_SERVERS = "kafka.example:9092"
 | `PROJECT_OVERVIEW.md` 10.1~10.8절 | 8~15단계에서 결정할 사항과 완료 증거; 아직 구현되거나 확정된 정책이 아님 |
 | `DECISIONS.md` | 확정된 설계, 선택 이유와 기술 설명의 근거 |
 | `API_SPEC.md` | 현재 확정된 HTTP 계약; 미래 API는 해당 단계에서 확정 |
-| `STAGE_7_REVIEW.md` | 7단계 코드·테스트의 보장 범위와 면접 설명; 2026-09-11 예외 전파 설명 정정 포함 |
+| `STAGE_1_REVIEW.md`~`STAGE_7_REVIEW.md` | 단계별 질문·답변, 코드·테스트 근거와 한계; 7단계 예외 전파 설명 정정 포함 |
 
 작업을 완료할 때마다 `docs/PROGRESS.md`를 실제 결과로 갱신합니다. 다른 PC에서는 변경 문서가 포함된 커밋을 가져온 뒤 `git status --short`와 `git log -1 --oneline`으로 작업 상태와 기준 커밋을 확인합니다. 로컬 문서 변경만으로 다른 PC에 자동 동기화되지는 않습니다. `.env`와 컨테이너 데이터도 Git으로 전달되지 않으므로 해당 PC에서 별도로 준비합니다. 기존 `.env`가 있으면 복사 명령으로 덮어쓰지 않고 필요한 값만 확인합니다.
