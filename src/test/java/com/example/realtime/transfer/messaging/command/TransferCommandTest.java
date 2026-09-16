@@ -5,6 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
+import org.springframework.kafka.support.serializer.JsonDeserializer;
+import org.springframework.kafka.support.serializer.SerializationUtils;
+import org.apache.kafka.common.header.internals.RecordHeaders;
+import java.nio.charset.StandardCharsets;
 
 import java.math.BigDecimal;
 import java.util.UUID;
@@ -144,6 +149,31 @@ class TransferCommandTest {
         ))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("amount must not exceed 17 integer digits");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2.9", "2.0", "2e0", "\"2\"", "9223372036854775808"})
+    void kafkaDeserializerRejectsNonIntegerIds(String id) {
+        try (var deserializer = new ErrorHandlingDeserializer<>(new JsonDeserializer<>(TransferCommand.class, false))) {
+            for (String field : new String[]{"sourceAccountId", "targetAccountId"}) {
+                String json = "{\"requestId\":\"" + REQUEST_ID
+                        + "\",\"sourceAccountId\":1,\"targetAccountId\":9,\"amount\":100}";
+                json = json.replaceAll("\"" + field + "\":[19]", "\"" + field + "\":" + id);
+                var headers = new RecordHeaders();
+                assertThat(deserializer.deserialize("transfer-command", headers, json.getBytes(StandardCharsets.UTF_8)))
+                        .isNull();
+                assertThat(headers.lastHeader(SerializationUtils.VALUE_DESERIALIZER_EXCEPTION_HEADER)).isNotNull();
+            }
+        }
+    }
+
+    @Test
+    void kafkaDeserializerAcceptsIntegerIds() throws Exception {
+        TransferCommand expected = command(1L, 2L, new BigDecimal("100.00"));
+        try (var deserializer = new JsonDeserializer<>(TransferCommand.class, false)) {
+            assertThat(deserializer.deserialize("transfer-command", objectMapper.writeValueAsBytes(expected)))
+                    .isEqualTo(expected);
+        }
     }
 
     private TransferCommand command(

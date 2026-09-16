@@ -12,6 +12,7 @@ import com.example.realtime.transfer.messaging.command.TransferCommand;
 import com.example.realtime.transfer.messaging.producer.TransferCommandProducer;
 import com.example.realtime.transfer.repository.AccountTransferRepository;
 import com.example.realtime.transfer.service.TransferPostCommitService;
+import com.example.realtime.transfer.service.SettlementService;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -26,8 +27,11 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.kafka.config.TopicBuilder;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.testcontainers.containers.KafkaContainer;
 
 import java.math.BigDecimal;
@@ -41,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -73,6 +78,15 @@ class TransferCommandConsumerIntegrationTest {
 
     @MockitoBean
     private TransferPostCommitService postCommitService;
+
+    @MockitoSpyBean
+    private TransferCommandConsumer consumer;
+
+    @Autowired
+    private SettlementService settlementService;
+
+    @Autowired
+    private KafkaListenerEndpointRegistry listenerRegistry;
 
     @BeforeEach
     @AfterEach
@@ -123,6 +137,44 @@ class TransferCommandConsumerIntegrationTest {
                 .untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
         verify(postCommitService, times(1))
                 .process(any(TransferCompletedEvent.class));
+
+        // A second record commits in PostgreSQL, but its first ACK is interrupted.
+        TransferCommand replay = new TransferCommand(UUID.randomUUID(), source.getId(),
+                target.getId(), new BigDecimal("1000.00"));
+        AtomicBoolean interruptOnce = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            TransferCommand received = invocation.getArgument(0);
+            if (received.requestId().equals(replay.requestId()) && interruptOnce.getAndSet(false)) {
+                new TransferCommandConsumer(settlementService).consume(received, () -> {
+                    throw new IllegalStateException("simulated interruption before offset commit");
+                });
+            } else {
+                invocation.callRealMethod();
+            }
+            return null;
+        }).when(consumer).consume(any(TransferCommand.class), any());
+
+        producer.publish(replay);
+        var container = listenerRegistry.getListenerContainer(TransferCommandConsumer.LISTENER_ID);
+        assertThat(container).isNotNull();
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
+            assertThat(container.isRunning()).isFalse();
+            assertThat(accountTransferRepository.findByRequestId(replay.requestId())).isPresent();
+        });
+        assertThat(committedOffset()).isEqualTo(1L);
+        assertThat(accountRepository.findById(source.getId()).orElseThrow().getBalance())
+                .isEqualByComparingTo("6000.00");
+
+        container.start();
+        await().atMost(Duration.ofSeconds(20))
+                .untilAsserted(() -> assertThat(committedOffset()).isEqualTo(2L));
+        verify(consumer, times(2)).consume(org.mockito.ArgumentMatchers.eq(replay), any());
+        assertThat(accountTransferRepository.count()).isEqualTo(2L);
+        assertThat(accountRepository.findById(source.getId()).orElseThrow().getBalance())
+                .isEqualByComparingTo("6000.00");
+        assertThat(accountRepository.findById(target.getId()).orElseThrow().getBalance())
+                .isEqualByComparingTo("9000.00");
+        verify(postCommitService, times(2)).process(any(TransferCompletedEvent.class));
     }
 
     private Account saveAccount(String prefix, String balance) {

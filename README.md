@@ -34,6 +34,8 @@ docker compose up -d --wait
 
 Compose와 `local` 프로필은 프로젝트 루트의 같은 `.env` 파일을 읽습니다. 따라서 `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT`, `KAFKA_EXTERNAL_PORT`를 변경하면 컨테이너와 애플리케이션 접속 정보가 함께 바뀝니다. 운영체제 환경변수는 `.env`보다 우선합니다.
 
+공유 `.env`는 `.env.example`처럼 따옴표 없는 `KEY=value` 형식만 사용합니다. 값에는 영문·숫자와 `_ . / : @ % + , = ! ? -`를 사용할 수 있습니다. 빈 줄과 줄 전체 `#` 주석은 허용하지만 공백·따옴표·인라인 주석·`$` 치환·역슬래시·중복 키는 허용하지 않습니다. Spring은 두 환경에서 다르게 해석될 문법을 발견하면 값 자체를 출력하지 않고 시작을 중단합니다. 이 제한은 로컬 공유 파일에만 적용하며 운영 비밀번호의 문자 제한은 아닙니다.
+
 Kafka Consumer는 Retry와 DLT를 구현하는 8단계 전까지 기본적으로 비활성화되어 있습니다. 따라서 애플리케이션을 실행하고 이체 요청 API가 `202 Accepted`를 반환해도 로컬 Consumer가 해당 명령을 처리하지 않습니다. 정상 Kafka→Settlement 경로는 Consumer를 테스트 범위에서만 활성화하는 통합 테스트로 검증합니다. 테스트에서 Consumer를 활성화했을 때 처리 또는 역직렬화에 실패하면 현재의 임시 fail-closed 오류 처리기가 offset을 넘기지 않고 Consumer를 정지합니다. 8단계에서는 이를 정식 Retry·DLT 정책으로 교체한 뒤 Consumer를 활성화합니다.
 
 애플리케이션 기동 후 health endpoint는 다음 주소에서 확인할 수 있습니다.
@@ -113,7 +115,7 @@ $env:KAFKA_BOOTSTRAP_SERVERS = "kafka.example:9092"
 | 6 | [Settlement](docs/STAGE_6_REVIEW.md) | 원자성, 잠금 순서, 멱등성, rollback, 동시성 검증 |
 | 7 | [완료 이벤트 경계](docs/STAGE_7_REVIEW.md) | `AFTER_COMMIT`, `REQUIRES_NEW`, 후속 실패와 복구 한계 |
 
-1~6단계 가이드는 2026-09-13 기준 코드로 작성한 복습 자료이며, 단계 이후 안정화와 7단계에서 추가된 부분을 구분합니다. 재현·수정이 남은 항목은 [진행 상태의 후속 리뷰](docs/PROGRESS.md)를 함께 확인합니다.
+1~6단계 가이드는 2026-09-13 기준 코드로 작성한 복습 자료이며, 단계 이후 안정화와 7단계에서 추가된 부분을 구분합니다. 이후 후속 리뷰 항목의 수정·검증 상태는 [진행 상태의 후속 리뷰 보완](docs/PROGRESS.md)을 함께 확인합니다.
 
 ## 문서 역할과 동기화
 

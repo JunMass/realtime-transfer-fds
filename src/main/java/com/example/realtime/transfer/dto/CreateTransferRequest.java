@@ -1,6 +1,8 @@
 package com.example.realtime.transfer.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.example.realtime.common.json.StrictLongDeserializer;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -16,10 +18,12 @@ public record CreateTransferRequest(
 
         @NotNull(message = "출금 계좌 ID는 필수입니다.")
         @Positive(message = "출금 계좌 ID는 1 이상의 정수여야 합니다.")
+        @JsonDeserialize(using = StrictLongDeserializer.class)
         Long sourceAccountId,
 
         @NotNull(message = "입금 계좌 ID는 필수입니다.")
         @Positive(message = "입금 계좌 ID는 1 이상의 정수여야 합니다.")
+        @JsonDeserialize(using = StrictLongDeserializer.class)
         Long targetAccountId,
 
         @NotNull(message = "이체 금액은 필수입니다.")

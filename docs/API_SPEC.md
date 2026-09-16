@@ -10,6 +10,8 @@
 - 시간은 UTC 기준 ISO 8601 문자열로 표현한다.
 - 금액은 JSON number로 표현하며 정수부 최대 17자리, 소수부 최대 2자리로 제한한다.
 - 오류 응답은 `code`와 `message`를 포함한다.
+- 존재하지 않는 경로는 `404 NOT_FOUND`, 지원하지 않는 메서드는 `405 METHOD_NOT_ALLOWED`(`Allow` 헤더 유지), 지원하지 않는 요청 Content-Type은 `415 UNSUPPORTED_MEDIA_TYPE`를 반환한다. 내부 오류 500으로 바꾸지 않는다.
+- 이체 요청의 계좌 ID는 Long 범위의 양수 JSON 정수다. `2.9`, `2.0`, `2e0`, 문자열 `"2"`는 자동 변환하지 않고 `400 INVALID_REQUEST`로 거부한다.
 - 아직 인증과 인가를 적용하지 않는다.
 
 ## Account API

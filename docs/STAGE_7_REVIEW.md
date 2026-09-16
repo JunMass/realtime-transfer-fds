@@ -215,10 +215,13 @@ Consumer 자체에 광범위한 `try-catch`를 추가하지 않은 것도 중요
 - rollback이면 둘 다 실행되지 않고 잔액과 거래가 원복되는지 확인한다.
 - 후속 처리 예외에도 Settlement 호출이 정상 반환하고 완료 거래와 잔액이 유지되는지 확인한다.
 - FDS를 수행하지 않았으므로 `fdsStatus=PENDING`인지 확인한다.
+- 2026-09-16 보완 테스트는 Settlement와 후속 처리의 PostgreSQL `txid_current()`가 다른지, 후속 트랜잭션이 실제 read-only인지와 실제 후속 검증이 정상 반환했는지를 함께 확인한다. 검증 결과는 Listener 바깥에서 assert한다. 실행 결과는 [진행 상태](PROGRESS.md)의 후속 리뷰 보완 기록을 따른다.
 
 ### 4.3 실제 Kafka·PostgreSQL 통합 테스트
 
 `TransferCommandConsumerIntegrationTest`는 실제 메시지 발행·수신과 DB 반영, Consumer Group offset을 함께 확인한다. 후속 서비스는 의도적으로 mock 실패시키므로 이 테스트가 `REQUIRES_NEW` 자체를 증명하는 것은 아니다. 새 트랜잭션 선언과 실제 commit 이후 재조회는 앞선 단위·PostgreSQL 테스트가 나누어 담당한다.
+
+2026-09-16에는 같은 시나리오에서 추가 레코드의 DB commit 후 ACK 직전에 예외를 주입하도록 보완했다. offset이 그대로인 상태에서 Consumer를 재시작해 실제 Kafka 재전달을 받고, 이미 완료된 requestId의 잔액·거래·이벤트가 중복 반영되지 않은 채 offset이 진행하는지 확인한다. 이는 제어된 ACK 실패·컨테이너 재시작 검증이며 JVM 강제 종료나 내구성 있는 FDS 이벤트 전달을 입증하는 것은 아니다.
 
 즉, 테스트 책임은 다음과 같이 분리했다.
 

@@ -1,6 +1,6 @@
 # 진행 상태
 
-최종 갱신: 2026-09-13
+최종 갱신: 2026-09-16
 
 ## 현재 단계
 
@@ -10,11 +10,12 @@
 
 - 2026-09-11 작업은 문서 정리다. 애플리케이션·설정·테스트 코드는 변경하지 않았고, 8단계 구현도 시작하지 않았다.
 - 2026-09-13에는 사용자의 요청으로 1~6단계 복습·면접 가이드를 추가했다. [README의 단계별 가이드](../README.md)에서 질문·답변과 근거 코드로 이동한다. 기존 단계 완료 기록과 아래 후속 리뷰의 미해결 상태는 유지한다.
+- 2026-09-16 후속 리뷰 보완: 정수 계좌 ID 역직렬화, MVC 404·405·415 보존, Producer metadata/buffer 대기 한도, 공유 `.env` 공통 문법 검증을 추가했다. 새 DB 트랜잭션과 commit 후 ACK 실패·Kafka 재전달 테스트도 보강했다. 아래 보완 기록에서 최종 검증 결과를 확인한다. 8단계는 시작하지 않았다.
 - 다음 작업은 **8-1 Kafka Retry·DLT 오류 분류와 정책 설계**다. 아래 결정 항목부터 다루며, 기능 구현은 사용자의 명시적 요청과 현재 단계 범위에 맞춘다.
 - 목적은 이체 완료 후 규칙 기반 사후 탐지·알림이다. 사전 차단이나 실제 금융기관 수준의 탐지 성능을 보장한다고 소개하지 않는다.
 - [프로젝트 개요 10.1~10.8절](PROJECT_OVERVIEW.md)에 8~15단계의 미결정 항목과 완료 증거를 정리했다. 미래 정책·API·성능 수치가 이미 확정되거나 구현된 것은 아니다.
 - 7단계 문서의 예외 전파 설명을 정정했다. AFTER_COMMIT 이벤트의 afterCompletion 경로는 Spring도 예외를 잡는다. catch가 ACK 유지의 필수 조건이라는 주장은 하지 않으며, [설계 결정](DECISIONS.md)의 버전별 공식 소스와 [7단계 복습](STAGE_7_REVIEW.md)을 따른다.
-- 최신 전체 코드 검증은 **2026-09-09의 126개 테스트 통과 기록**이다. 이번 문서 정리의 검증과 구분한다. 로컬·운영 Consumer 기본 비활성화와 FDS 미구현 상태도 유지한다.
+- 최신 전체 코드 검증은 **2026-09-16의 26개 클래스·152개 테스트 통과**다(`clean build`, 2분 23초). 이전 문서 정리와 별도로 후속 리뷰 수정 후 실행했다. 로컬·운영 Consumer 기본 비활성화와 FDS 미구현 상태도 유지한다.
 - 변경 문서가 담긴 커밋을 가져온 뒤 `git status --short`와 `git log -1 --oneline`으로 자신의 작업 상태·기준 커밋을 확인한다. 기존 변경과 `.env`는 보존한다.
 
 ## 테스트 운영 원칙
@@ -264,6 +265,8 @@
 
 코드·설정·기존 테스트와 공식 라이브러리 동작을 대조한 정적 리뷰다. 아래 항목은 이 환경에서 런타임 재현하거나 수정하지 않았다. 기존 126개 테스트 성공 기록을 이번 재검증 결과로 사용하지 않는다. 현재 단계와 다음 작업은 유지하며, 보완 구현 시에는 별도의 명시적 요청에 따라 범위를 정한다.
 
+위 설명과 아래 표는 9월 11일 당시 기록이다. 9월 16일 사용자 요청에 따른 수정 상태는 다음 보완 절에서 관리한다.
+
 | 보완 항목 | 확인한 근거와 후속 검증 |
 | --- | --- |
 | 계좌 ID의 소수 입력 | CreateTransferRequest와 TransferCommand의 Long 필드 이전에 Jackson의 기본 float→integer 변환이 적용될 수 있음. JSON의 `targetAccountId: 2.9`를 2로 처리하지 않고 거부하는 HTTP·Kafka 역직렬화 검증 필요. [Jackson 2.21.4 기본값](https://github.com/FasterXML/jackson-databind/blob/jackson-databind-2.21.4/src/main/java/com/fasterxml/jackson/databind/DeserializationFeature.java) 참고. |
@@ -272,6 +275,26 @@
 | 공유 .env의 해석 차이 | application-local.yml은 .env를 Java properties로 읽지만 Compose는 dotenv 문법으로 읽음. 따옴표로 감싼 값과 인라인 주석 등에서 값이 달라질 수 있음. 실제 파일을 읽는 검증과 공통 문법 제한 또는 로딩 방식 정리 필요. 기존 프로필 테스트는 withPropertyValues로 값을 주입하므로 이 차이를 검증하지 않음. |
 
 추가 검증 공백: 7단계의 실제 새 트랜잭션·DB 재조회 성공을 관측하는 통합 검증, DB commit 이후 ACK 이전 중단과 Kafka 재전달을 연결한 검증이 필요하다. 현재 테스트의 annotation 확인·호출 횟수 확인·Settlement 직접 중복 호출 검증과 구분한다. Retry·DLT·FDS·보안의 향후 구현 항목은 이번 1~7단계 결함으로 세지 않았다.
+
+## 후속 리뷰 보완 — 2026-09-16
+
+- HTTP DTO·Kafka 명령의 두 계좌 ID에 `StrictLongDeserializer` 적용. 소수·지수·문자열·Long 범위 초과를 거부하고 HTTP 400 및 Kafka 역직렬화 오류 헤더를 검증한다.
+- MVC의 잘못된 경로·메서드·Content-Type에 404·405·415와 공통 오류 형식을 유지한다. 405의 `Allow` 헤더도 유지한다. 알 수 없는 내부 오류의 500 처리에는 변화가 없다.
+- Producer `max.block.ms=1000`으로 metadata/buffer 대기를 제한한다. 기존 ACK 대기 5초와 합한 Kafka 대기 예산은 6초이며 절대 HTTP SLA는 아니다. 실제 Kafka 클라이언트를 응답 없는 loopback 포트에 연결하는 테스트를 추가했다. timeout 뒤 전달 여부는 여전히 불확실하므로 동일 requestId 재요청 정책을 유지한다.
+- `.env`를 Java properties로 해석하지 않고, `SharedEnvPropertySourceLoader`가 문서화한 공통 문법만 허용한다. 실제 파일 기반 Spring ConfigData 테스트와 같은 합성 fixture의 Compose 값 비교를 추가했다. 사용자의 `.env`는 변경하거나 출력하지 않았다.
+- PostgreSQL 실제 `txid_current()` 값 차이와 `transaction_read_only=on`, 실제 후속 서비스의 재조회·검증 정상 반환을 함께 관측하는 테스트를 추가했다. Listener 바깥에서 결과를 assert하므로 예외 격리 때문에 실패가 통과로 보이지 않는다.
+- 실제 Kafka 통합 시나리오에서 DB commit 후 ACK 직전에 예외를 주입하고 offset 미진행을 확인한다. Consumer를 재시작해 같은 레코드가 재전달된 뒤 잔액·거래 건수·이벤트 호출이 중복되지 않고 offset만 진행하는지 확인한다. OS 프로세스 강제 종료 실험이나 FDS 복구 보장을 뜻하지 않는다.
+- Consumer 기본 비활성화와 임시 fail-closed 정책은 유지한다. Retry·DLT·FDS·미래 API는 추가하지 않는다.
+
+검증 진행 기록:
+
+- 최초 sandbox Gradle 실행은 배포 파일 다운로드 권한 문제로 시작하지 못했다. 사용자 캐시 접근이 가능한 권한으로 실행했다.
+- 관련 빠른 테스트 52개 중 51개 통과, 신규 실제 `.env` 로딩 테스트 1개 실패. 확장자 힌트를 `.sharedenv`로 수정한 뒤 해당 클래스 10개 테스트 통과.
+- `docker compose config --quiet` 성공. Docker Desktop 시작 후 `docker info`에서 Engine 29.6.2 확인.
+- `docker compose --env-file src/test/resources/config/shared.env config --format json` 결과의 DB·사용자·비밀번호를 같은 fixture의 Spring 기대값과 비교해 일치 확인. 실제 비밀값은 사용하지 않았다.
+- PostgreSQL·Kafka 포함 `./gradlew.bat clean build` 성공: 2분 23초, 26개 클래스·152개 테스트, 실패·오류·건너뜀 0개. 신규 PostgreSQL 트랜잭션 관측과 Kafka ACK 실패·재전달 시나리오도 통과했다.
+- 전체 빌드 후 입력 테스트에서 동일 계좌 검증으로 잘못 통과할 가능성을 제거했다. `./gradlew.bat test --tests '*TransferControllerTest' --tests '*TransferCommandTest'` 재실행 성공: 43초, 2개 클래스·33개 테스트, 실패 0개. 현재 `build/test-results`에는 이 마지막 선택 실행 결과가 남는다.
+- `git diff --check`, 신규 파일 포함 끝 공백 검사, 변경 문서 상대 링크 검사 성공. 테스트 컨테이너는 자동 정리되어 `docker ps`에 실행 중 컨테이너가 없다. Docker Desktop 엔진은 켜둔 상태다. 커밋·푸시는 이번 요청 범위에 포함하지 않아 수행하지 않았다.
 
 ## 다음 작업
 

@@ -32,6 +32,8 @@ Gradle Wrapper 배포 파일에는 공식 SHA-256 checksum을 고정해 다른 P
 
 프로젝트 루트의 `.env`를 Docker Compose와 Spring `local` 프로필이 함께 읽는다. PostgreSQL 데이터베이스·사용자·비밀번호·호스트 포트와 Kafka 외부 포트를 한 계약으로 관리해 컨테이너 설정과 애플리케이션 접속 정보가 어긋나지 않게 한다. `prod` 프로필은 저장소 기본 비밀값을 사용하지 않고 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`를 실행 환경에서 명시적으로 받는다.
 
+로컬 `.env`는 `SharedEnvPropertySourceLoader`와 `.sharedenv` 확장자 힌트로 읽는다. 별도의 dotenv 라이브러리 대신 Compose와 동일한 의미를 갖는 작은 공통 문법만 허용한다. 따옴표 없는 `KEY=value`, ASCII 영문·숫자와 `_ . / : @ % + , = ! ? -`, 빈 값·빈 줄·줄 전체 주석만 허용한다. 공백·인라인 주석·따옴표·치환·escape·중복 키는 값 노출 없이 줄 번호와 함께 시작 오류로 처리한다. 운영환경 변수의 문자 집합은 제한하지 않는다.
+
 ## Testcontainers Docker API 호환성
 
 Spring Boot 3.5.16 업그레이드 후에도 Docker Engine 29 환경에서 재현 가능한 Testcontainers 연결을 위해 Gradle `test` 작업에 `api.version=1.44` 시스템 속성을 전달한다. 개발자별 환경 변수에 의존하지 않아 다른 PC에서도 동일한 테스트 설정을 사용하도록 한다.
@@ -56,11 +58,15 @@ Spring Kafka 버전은 Spring Boot dependency management에 맡긴다. Producer�
 
 JSON payload를 Java 클래스 경로에 종속시키지 않고 네 필드의 계약으로 다룬다. 실제 Kafka Serializer 헤더와 전송 결과는 Producer 통합 테스트로 검증했다.
 
+HTTP DTO와 Kafka 명령의 두 계좌 ID에는 공통 `StrictLongDeserializer`를 적용한다. 양수 검증 전에 `2.9`가 `2`로 잘리는 일을 막기 위해 JSON 정수 토큰과 Long 범위만 허용한다. `2.0`, `2e0`, 문자열 `"2"`도 거부하며, HTTP에서는 400, Kafka에서는 기존 ErrorHandlingDeserializer와 fail-closed 정책으로 처리한다. Spring MVC ObjectMapper 설정만 변경하면 Kafka의 독립 mapper에 적용되지 않으므로 필드 계약으로 고정한다.
+
 ## 이체 요청 API와 Kafka 발행 경계
 
 이체 요청 API는 PostgreSQL에 `AccountTransfer`를 저장하거나 계좌 존재 여부를 조회하지 않고 TransferCommand 발행만 담당한다. DB 저장과 Kafka 발행을 한 요청에서 함께 수행하는 dual-write를 피하고, 실제 계좌 조회·잠금·상태 저장은 Settlement Consumer의 단일 DB 트랜잭션에서 처리한다.
 
 Producer는 String으로 변환한 출금 계좌 ID를 key, TransferCommand JSON을 value로 발행한다. Java 클래스 경로가 포함된 타입 헤더는 비활성화한다. HTTP API는 Broker ack를 최대 5초 기다린 뒤 성공한 경우에만 `202 Accepted`를 반환하며 이 응답은 이체 완료가 아니라 처리 요청 접수를 의미한다.
+
+`send-timeout=5s`는 `send()`가 반환한 Future의 ACK 대기 한도다. 그 전의 metadata·buffer 대기는 `spring.kafka.producer.properties.max.block.ms=1000`으로 별도 제한한다. 기본 Kafka 대기 예산의 합은 최대 6초이며 직렬화·Producer 초기화·스레드 스케줄링과 HTTP 처리 시간까지 포함한 절대 6초 응답 SLA는 아니다. 응답 후에도 Kafka 내부 전송이 완료될 수 있으므로 timeout을 확정 미접수로 해석하지 않는다.
 
 발행 실패나 시간 초과는 `503 TRANSFER_REQUEST_UNAVAILABLE`로 변환하고 Kafka 같은 내부 기술과 예외 상세를 클라이언트에 노출하지 않는다. 제한 시간 이후 메시지가 뒤늦게 저장될 수 있으므로 클라이언트는 동일한 `requestId`로 재시도해야 하며, 최종 중복 이체 방어는 Settlement의 requestId 조회와 DB UNIQUE 제약조건이 담당한다.
 

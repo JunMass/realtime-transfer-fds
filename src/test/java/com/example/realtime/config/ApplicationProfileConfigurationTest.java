@@ -28,7 +28,7 @@ class ApplicationProfileConfigurationTest {
 
                     Environment environment = context.getEnvironment();
                     assertThat(environment.getProperty("spring.config.import"))
-                            .isEqualTo("optional:file:.env[.properties]");
+                            .isEqualTo("optional:file:.env[.sharedenv]");
                     assertThat(environment.getProperty("spring.datasource.url"))
                             .isEqualTo("jdbc:postgresql://localhost:25432/configuration_test");
                     assertThat(environment.getProperty("spring.datasource.username"))
@@ -37,6 +37,8 @@ class ApplicationProfileConfigurationTest {
                             .isEqualTo("configuration_password");
                     assertThat(environment.getProperty("spring.kafka.bootstrap-servers"))
                             .isEqualTo("localhost:29092");
+                    assertThat(environment.getProperty("spring.kafka.producer.properties.max.block.ms"))
+                            .isEqualTo("1000");
                     assertThat(environment.getProperty(
                             "app.kafka.consumer.transfer-command.enabled",
                             Boolean.class

@@ -2,7 +2,7 @@ spring:
   config:
     activate:
       on-profile: local
-    import: optional:file:.env[.properties]
+    import: optional:file:.env[.sharedenv]
 
   kafka:
     bootstrap-servers: localhost:${KAFKA_EXTERNAL_PORT:9092}

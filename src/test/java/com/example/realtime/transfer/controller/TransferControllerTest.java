@@ -5,6 +5,8 @@ import com.example.realtime.transfer.dto.TransferAcceptedResponse;
 import com.example.realtime.transfer.messaging.exception.KafkaPublishException;
 import com.example.realtime.transfer.service.TransferRequestService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
@@ -17,6 +19,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -99,6 +103,45 @@ class TransferControllerTest {
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("sensitive broker detail")
                 )));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2.9", "2.0", "2e0", "\"2\"", "9223372036854775808"})
+    void rejectsNonIntegerIdsBeforeCallingService(String id) throws Exception {
+        for (String field : new String[]{"sourceAccountId", "targetAccountId"}) {
+            // Keep the other ID different even if Jackson were to truncate the input to 2.
+            String json = validRequestJson().replace("\"targetAccountId\": 2", "\"targetAccountId\": 9")
+                    .replaceAll("\"" + field + "\": [19]", "\"" + field + "\": " + id);
+            mockMvc.perform(post("/api/transfers").contentType(MediaType.APPLICATION_JSON).content(json))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        verifyNoInteractions(transferRequestService);
+    }
+
+    @Test
+    void preservesMethodNotAllowedAndAllowHeader() throws Exception {
+        mockMvc.perform(get("/api/transfers"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(header().string("Allow", org.hamcrest.Matchers.containsString("POST")))
+                .andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"));
+        verifyNoInteractions(transferRequestService);
+    }
+
+    @Test
+    void preservesUnsupportedMediaType() throws Exception {
+        mockMvc.perform(post("/api/transfers").contentType(MediaType.TEXT_PLAIN).content(validRequestJson()))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.code").value("UNSUPPORTED_MEDIA_TYPE"));
+        verifyNoInteractions(transferRequestService);
+    }
+
+    @Test
+    void preservesMissingPathStatus() throws Exception {
+        mockMvc.perform(get("/api/does-not-exist"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+        verifyNoInteractions(transferRequestService);
     }
 
     private String validRequestJson() {

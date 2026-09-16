@@ -22,6 +22,10 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.jdbc.core.JdbcTemplate;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import java.math.BigDecimal;
 import java.util.UUID;
@@ -31,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -50,6 +55,42 @@ class SettlementIntegrationTest {
 
     @MockitoSpyBean
     private TransferPostCommitService postCommitService;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Test
+    void postCommitProcessingReadsCommittedDataInADifferentDatabaseTransaction() {
+        Account source = saveAccount("new-tx-source", "10000.00");
+        Account target = saveAccount("new-tx-target", "5000.00");
+        TransferCommand command = command(source, target, "1000.00");
+        AtomicReference<Long> settlementTx = new AtomicReference<>();
+        AtomicReference<Long> postCommitTx = new AtomicReference<>();
+        AtomicReference<String> databaseReadOnly = new AtomicReference<>();
+        AtomicBoolean validationCompleted = new AtomicBoolean();
+        AtomicBoolean activeTransaction = new AtomicBoolean();
+
+        doAnswer(invocation -> {
+            activeTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
+            postCommitTx.set(jdbcTemplate.queryForObject("select txid_current()", Long.class));
+            databaseReadOnly.set(jdbcTemplate.queryForObject("show transaction_read_only", String.class));
+            invocation.callRealMethod(); // Includes the real repository reload and event validation.
+            validationCompleted.set(true);
+            return null;
+        }).when(postCommitService).process(any(TransferCompletedEvent.class));
+
+        transactionTemplate.executeWithoutResult(status -> {
+            settlementTx.set(jdbcTemplate.queryForObject("select txid_current()", Long.class));
+            settlementService.handle(command);
+            assertThat(validationCompleted).isFalse();
+        });
+
+        // Assert outside the listener: its failure boundary must not swallow test failures.
+        assertThat(validationCompleted).isTrue();
+        assertThat(activeTransaction).isTrue();
+        assertThat(postCommitTx.get()).isNotNull().isNotEqualTo(settlementTx.get());
+        assertThat(databaseReadOnly.get()).isEqualTo("on");
+    }
 
     @Autowired
     SettlementIntegrationTest(
