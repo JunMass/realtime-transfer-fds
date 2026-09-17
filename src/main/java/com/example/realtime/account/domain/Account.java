@@ -1,5 +1,6 @@
 package com.example.realtime.account.domain;
 
+import com.example.realtime.account.exception.BalanceLimitExceededException;
 import com.example.realtime.account.exception.InsufficientBalanceException;
 import com.example.realtime.common.domain.MoneyValidator;
 import jakarta.persistence.Column;
@@ -78,7 +79,11 @@ public class Account {
         validatePositiveAmount(amount);
 
         BigDecimal newBalance = balance.add(amount);
-        MoneyValidator.validate(newBalance, "balance");
+        try {
+            MoneyValidator.validate(newBalance, "balance");
+        } catch (IllegalArgumentException exception) {
+            throw new BalanceLimitExceededException(exception);
+        }
         balance = newBalance;
     }
 

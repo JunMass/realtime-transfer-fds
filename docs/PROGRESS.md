@@ -1,19 +1,24 @@
 # 진행 상태
 
-최종 갱신: 2026-09-16
+최종 갱신: 2026-09-17
 
 ## 현재 단계
 
-7단계: TransferCompletedEvent와 AFTER_COMMIT 경계 — 7-5 최종 검증 완료
+8단계: Kafka 오류 처리 — **8-2 오류 분류기·재시도 판단 코드와 단위 검증 완료**
+
+실제 Kafka 메시지 처리 경로와 최신 전체 테스트의 완료 기준은 여전히 7-5다. 8-2 분류·판단 코드는 구현했지만 Consumer에 연결하지 않았고, 실제 재시도 실행·DLT·실패 감사 기록은 미구현이다.
 
 ## 다른 PC·새 작업을 위한 인수인계
 
 - 2026-09-11 작업은 문서 정리다. 애플리케이션·설정·테스트 코드는 변경하지 않았고, 8단계 구현도 시작하지 않았다.
 - 2026-09-13에는 사용자의 요청으로 1~6단계 복습·면접 가이드를 추가했다. [README의 단계별 가이드](../README.md)에서 질문·답변과 근거 코드로 이동한다. 기존 단계 완료 기록과 아래 후속 리뷰의 미해결 상태는 유지한다.
 - 2026-09-16 후속 리뷰 보완: 정수 계좌 ID 역직렬화, MVC 404·405·415 보존, Producer metadata/buffer 대기 한도, 공유 `.env` 공통 문법 검증을 추가했다. 새 DB 트랜잭션과 commit 후 ACK 실패·Kafka 재전달 테스트도 보강했다. 아래 보완 기록에서 최종 검증 결과를 확인한다. 8단계는 시작하지 않았다.
-- 다음 작업은 **8-1 Kafka Retry·DLT 오류 분류와 정책 설계**다. 아래 결정 항목부터 다루며, 기능 구현은 사용자의 명시적 요청과 현재 단계 범위에 맞춘다.
+- `STAGE_1_REVIEW.md`~`STAGE_6_REVIEW.md`에는 작성 당시의 미해결 표현이 일부 남아 있다. 과거 시점의 학습·복습 기록으로 보존하며, 현재 보완 상태는 이 문서의 "후속 리뷰 보완 — 2026-09-16" 절을 기준으로 판단한다.
+- 2026-09-17에는 대화에서 정리한 8-1 오류 분류·재시도·감사·DLT·offset·재처리 정책을 [설계 결정](DECISIONS.md)에 반영했다. 문서 작업이며 Consumer 활성화나 애플리케이션·설정·테스트 변경은 하지 않았다.
+- 같은 날 후속 8-2에서는 오류 분류·재시도 판단 코드와 잔액 한도 전용 예외를 작성하고 관련 단위 테스트 73개를 검증했다. 실제 Consumer는 기존 정지 정책을 유지한다.
+- 다음 작업은 **8-3 AuditLog 메시지 식별자·멱등 실패 기록 구현**이다. 1~7단계 후속 리뷰 항목은 2026-09-16에 보완했으며, 8단계의 실제 재시도·DLT·실패 감사 기록은 아직 구현하지 않았다.
 - 목적은 이체 완료 후 규칙 기반 사후 탐지·알림이다. 사전 차단이나 실제 금융기관 수준의 탐지 성능을 보장한다고 소개하지 않는다.
-- [프로젝트 개요 10.1~10.8절](PROJECT_OVERVIEW.md)에 8~15단계의 미결정 항목과 완료 증거를 정리했다. 미래 정책·API·성능 수치가 이미 확정되거나 구현된 것은 아니다.
+- [프로젝트 개요 10.1~10.8절](PROJECT_OVERVIEW.md)에 단계별 결정 범위와 완료 증거가 있다. 8-1 정책 중 8-2 분류·판단 코드를 작성했으며, 9~15단계의 미결정 정책·API·성능 수치는 아직 확정하거나 구현하지 않았다.
 - 7단계 문서의 예외 전파 설명을 정정했다. AFTER_COMMIT 이벤트의 afterCompletion 경로는 Spring도 예외를 잡는다. catch가 ACK 유지의 필수 조건이라는 주장은 하지 않으며, [설계 결정](DECISIONS.md)의 버전별 공식 소스와 [7단계 복습](STAGE_7_REVIEW.md)을 따른다.
 - 최신 전체 코드 검증은 **2026-09-16의 26개 클래스·152개 테스트 통과**다(`clean build`, 2분 23초). 이전 문서 정리와 별도로 후속 리뷰 수정 후 실행했다. 로컬·운영 Consumer 기본 비활성화와 FDS 미구현 상태도 유지한다.
 - 변경 문서가 담긴 커밋을 가져온 뒤 `git status --short`와 `git log -1 --oneline`으로 자신의 작업 상태·기준 커밋을 확인한다. 기존 변경과 `.env`는 보존한다.
@@ -168,6 +173,31 @@
 
 ## 최근 검증
 
+- 2026-09-17 8-2 착수 시 `./gradlew.bat --version`과 아래 범위의 컴파일·테스트 명령은 JAVA_HOME/PATH의 Java 부재로 시작하지 못했다. 추가 탐색에서 CLion 내장 Java 17.0.10을 발견했지만 프로젝트의 Java 21 toolchain 요구와 달랐다.
+- 공식 Adoptium API에서 Temurin 21.0.12.1+1 Windows JDK를 받아 제공된 SHA-256과 대조 후 `.gradle/verification-jdk/jdk-21.0.12.1+1`에 준비했다. 이 폴더와 Gradle 캐시는 Git 제외 대상이며 시스템 PATH·영구 JAVA_HOME은 변경하지 않았다. 다른 PC에는 전달되지 않으므로 그 PC의 JDK 21을 사용한다.
+- 아래 명령 성공 (2026-09-17, 1분 30초): 컴파일과 5개 클래스·73개 테스트, 실패·오류·건너뜀 0개. 분류기 40개, 정책 8개, Consumer 3개, Account 11개, SettlementService 11개. 최초 실패 뒤 임시 JDK로 재실행한 결과이며 전체 126개 회귀 결과와 구분한다. 기존 deprecated API와 JVM class sharing 경고는 있었지만 빌드는 성공했다.
+
+```powershell
+$env:JAVA_HOME = Join-Path $PWD '.gradle/verification-jdk/jdk-21.0.12.1+1'
+$env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
+.\gradlew.bat compileJava compileTestJava test --tests com.example.realtime.transfer.messaging.consumer.TransferFailureClassifierTest --tests com.example.realtime.transfer.messaging.consumer.TransferRetryPolicyTest --tests com.example.realtime.transfer.messaging.consumer.TransferCommandConsumerTest --tests com.example.realtime.account.domain.AccountTest --tests com.example.realtime.transfer.service.SettlementServiceTest
+```
+
+- 8-2는 소단계이므로 Docker·Testcontainers·전체 clean build는 실행하지 않았다. 정책이 아직 Consumer에 연결되지 않아 실제 재시도·새 트랜잭션 재확인·DLT·offset 복구를 검증한 결과는 아니다.
+- 원격의 2026-09-16 후속 리뷰 보완 커밋과 리베이스한 뒤 같은 명령의 최초 실행은 sandbox에서 Gradle 캐시 JAR 접근이 거부되어 `compileJava` 단계에서 중단됐다. 코드 컴파일 오류로 판정하지 않고 캐시 접근이 가능한 권한으로 아래 선택 검증을 다시 실행했다.
+- 아래 명령 성공 (2026-09-17, 45초): 컴파일과 10개 클래스·119개 테스트, 실패·오류·건너뜀 0개. 8-2의 5개 클래스에 정수 ID, MVC 오류, 공유 `.env`, Producer 전체 대기 보완 테스트를 함께 실행해 리베이스 후 호환성을 확인했다.
+
+```powershell
+$env:JAVA_HOME = Join-Path $PWD '.gradle/verification-jdk/jdk-21.0.12.1+1'
+$env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
+.\gradlew.bat compileJava compileTestJava test --tests com.example.realtime.transfer.messaging.consumer.TransferFailureClassifierTest --tests com.example.realtime.transfer.messaging.consumer.TransferRetryPolicyTest --tests com.example.realtime.transfer.messaging.consumer.TransferCommandConsumerTest --tests com.example.realtime.account.domain.AccountTest --tests com.example.realtime.transfer.service.SettlementServiceTest --tests com.example.realtime.config.ApplicationProfileConfigurationTest --tests com.example.realtime.config.SharedEnvPropertySourceLoaderTest --tests com.example.realtime.transfer.controller.TransferControllerTest --tests com.example.realtime.transfer.messaging.command.TransferCommandTest --tests com.example.realtime.transfer.messaging.producer.ProducerUnavailableBrokerTest
+```
+
+- `git diff --check`와 신규 파일을 포함한 본문 끝 공백 검사 성공 (2026-09-17, 이전 8-1 문서 변경을 포함한 13개 파일). 문서 상대 링크 37개 누락 0개, 다음 단계 8-3 표기 일관성 및 검증용 JDK·Gradle 캐시의 Git 제외 여부 확인.
+
+- 2026-09-17 8-1 문서 작업: 현재 코드·설정과 공식 Spring Kafka 3.3.16 소스·Kafka 3.9 설정 문서를 대조해 설계와 현재 동작을 구분했다. 컴파일·단위 테스트·Docker·Testcontainers·전체 빌드는 실행하지 않았다.
+- `git diff --check` 성공 (2026-09-17). PowerShell `Get-Content -Raw -Encoding UTF8`·정규식·`Test-Path -LiteralPath`로 변경 문서 5개의 상대 파일 링크 31개와 끝 공백을 검사해 오류 0개 확인. `git diff --name-only`로 Markdown만 변경된 것을 확인하고, README·개요·진행 상태의 8-1 설계 완료/8-2 다음 작업 및 API 구현 전 표시를 대조했다.
+
 - `./gradlew.bat clean build` 성공
 - `./gradlew.bat build` 성공 (2026-08-10)
 - Temurin JDK 21.0.12와 Gradle 8.10.2로 `./gradlew.bat clean build` 성공
@@ -296,20 +326,35 @@
 - 전체 빌드 후 입력 테스트에서 동일 계좌 검증으로 잘못 통과할 가능성을 제거했다. `./gradlew.bat test --tests '*TransferControllerTest' --tests '*TransferCommandTest'` 재실행 성공: 43초, 2개 클래스·33개 테스트, 실패 0개. 현재 `build/test-results`에는 이 마지막 선택 실행 결과가 남는다.
 - `git diff --check`, 신규 파일 포함 끝 공백 검사, 변경 문서 상대 링크 검사 성공. 테스트 컨테이너는 자동 정리되어 `docker ps`에 실행 중 컨테이너가 없다. Docker Desktop 엔진은 켜둔 상태다. 커밋·푸시는 이번 요청 범위에 포함하지 않아 수행하지 않았다.
 
+## 8-1 완료 내용 — 2026-09-17
+
+- 오류를 제한 재시도·업무/입력 실패 이관·정지/조사로 구분하고 requestId UNIQUE 경쟁과 commit 결과 불명 경로를 별도 취급하도록 결정
+- 최초 포함 3회·간격 1초, 같은 partition 재시도, 세션별 횟수의 한계와 120초 운영 목표 예산 결정; 실제 반환 상한이나 측정 결과가 아님
+- 메시지별 최종 실패 감사 → DLT 성공 확인 → 발행 확인 감사 → offset 순서, 중간 장애와 중복 DLT의 재개 규칙 결정
+- 감사 메시지 식별자·이벤트별 UNIQUE, nullable requestId·transfer, 성공 업무 멱등성과 메시지별 실패를 구분하는 계약 결정
+- DLT 원문·헤더 범위, 보존·수동 재처리·Topic 준비·활성화 조건 및 실제 PostgreSQL·Kafka로 확인할 인수 기준 정리
+- 코드·마이그레이션·설정 변경 없음. 아직 8단계 전체 완료가 아니므로 STAGE_8_REVIEW는 단계 종료 시 작성
+
+## 8-2 완료 내용 — 2026-09-17
+
+- `TransferFailureClassifier`: cause/SQLException nextException 순회, 원인 순환 방어, 알려진 DB 오류와 업무·역직렬화 오류 분류, 기본 STOP, 결과 불명·requestId UNIQUE의 재확인 판단
+- `TransferRetryPolicy`: 메시지별 Session, 최초 포함 3회·1초 대기 판단, 예외 종류 변경에도 횟수 유지, 종료한 Session 재사용 거절, interrupt·취소의 전파 판단
+- `BalanceLimitExceededException`: 입금 결과 한도 초과만 식별하고 기존 IllegalArgumentException 상속·메시지·실패 시 잔액 유지 보존
+- 분류기·정책 테스트 신규 작성, Account와 Consumer 테스트 보강 및 관련 73개 단위 테스트 통과
+- 정책은 실제 sleep·트랜잭션 재시작·복구·ACK를 실행하지 않는다. Consumer와 전용 factory는 변경하지 않았으며, 단계 전체 완료는 아님
+
 ## 다음 작업
 
-8-1: Kafka Retry·DLT 오류 분류와 정책 설계
+8-3: AuditLog 메시지 식별자·멱등 실패 기록 구현
 
-- 재시도 가능한 인프라 오류, 재시도하지 않을 업무 오류와 역직렬화 오류 분류
-- 최초 시도 포함 횟수·BackOff·총 처리 시간·순서 보장 범위, 재시도하지 않는 오류와 소진 오류의 최종 처리 결정
-- DLT 발행·실패 AuditLog 저장·offset commit 순서와 각 실패/중단 조합의 재전달·중복 정책 설계
-- requestId가 없는 메시지의 추적 식별자·원문 보관·로그 민감정보 정책 결정
-- 계좌 FK 제약을 고려한 실패 기록의 저장 위치, 확정 실패 후 같은 requestId 재요청의 의미와 10단계 결과 조회가 사용할 상태·저장 근거 결정
-- Topic 프로비저닝·Consumer 활성화 조건, DLT 재처리 절차와 최소 운영 확인 수단 결정
-- 결정 내용과 대안·근거를 `DECISIONS.md`에 기록하고, 8단계 전체 완료 시 검증할 잔액·실패 기록·offset 시나리오를 정리
-- 오류 처리 정책이 확정되기 전에는 로컬·운영 Consumer 기본 비활성화 유지
+- 8-1 정책에 맞춰 원본 메시지 식별자·이벤트별 UNIQUE와 필요한 감사 필드를 새 Flyway 마이그레이션으로 추가한다. 기존 V1과 이전 감사 행을 보존한다.
+- requestId·transfer가 없는 실패도 기록하고, 최종 실패 결정과 DLT 발행 확인 표식의 멱등 저장·조회를 구현한다. 실패한 트랜잭션에서 제약 예외를 삼키고 계속 쓰지 않는다.
+- DB 쓰기 변경이므로 최소 PostgreSQL 통합 검증의 범위를 먼저 안내하고 실제 중복 저장·경쟁·rollback을 확인한다. JDK 21과 Docker 준비 여부를 확인한다.
+- 후속 단계에서 rollback 후 완료 거래 재확인, 실제 재시도·중단 전파, DLT 발행·재개·offset을 연결한다. 분류기의 RECHECK_COMPLETED와 정책의 RECOVER를 성공 ACK로 오해하지 않는다.
+- 감사·DLT·offset 복구가 완성될 때까지 기존 Consumer 임시 정지와 기본 비활성화를 유지한다.
+- 1~7단계 후속 리뷰 네 항목과 실제 새 트랜잭션·DB commit 후 ACK 전 중단 검증은 2026-09-16에 보완했다. Consumer 활성화 전에는 8단계에서 추가할 Retry·DLT·감사·offset 복구 경로를 별도로 통합 검증한다.
 
-8-1에서 정책을 정해도 Retry·DLT 구현 완료나 새 조회 API 제공으로 표시하지 않는다. 9~15단계의 결정 항목은 [프로젝트 개요](PROJECT_OVERVIEW.md)에 보존하며 지금 선행 구현하지 않는다.
+8-1 설계 완료는 Retry·DLT 구현 완료나 새 조회 API 제공을 뜻하지 않는다. 9~15단계의 결정 항목은 [프로젝트 개요](PROJECT_OVERVIEW.md)에 보존하며 지금 선행 구현하지 않는다.
 
 ## 알려진 제약
 
@@ -327,5 +372,5 @@
 - Settlement 실패는 트랜잭션 밖으로 전파해 잔액과 거래 저장을 rollback한다. AccountTransfer·AuditLog 실패 이력은 같은 트랜잭션에 저장하면 함께 rollback되므로 8단계의 별도 기록 경계에서 구현한다.
 - Settlement 트랜잭션 timeout 기본값은 10초이며 배포 환경의 DB 지연 특성에 맞춘 조정과 관측 지표는 12단계에서 보완한다.
 - Consumer 재시도 정책과 DLT는 8단계에서 구성한다.
-- 실패 조회의 의미, FDS 시간 기준·Redis 자료 유실 시 복구 범위, Slack 전달·중복 정책과 공개 배포 보안 모델은 해당 단계에서 결정해야 한다.
+- 8-1에서 실패는 메시지별 시도 결과라는 조회 근거를 정했으나 실제 조회 HTTP 계약은 10단계에 남아 있다. FDS 시간·복구 범위, Slack 전달·중복 정책과 공개 배포 보안 모델도 해당 단계에서 결정해야 한다.
 - Testcontainers Kafka는 현재 Confluent Platform 7.6.1 이미지를, 로컬 Compose는 Apache Kafka 3.9.0 KRaft 이미지를 사용하므로 배포 이미지 자체의 완전한 동등성은 보장하지 않는다.

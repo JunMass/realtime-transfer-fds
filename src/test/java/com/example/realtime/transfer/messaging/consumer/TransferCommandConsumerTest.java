@@ -9,6 +9,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.kafka.support.Acknowledgment;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -48,6 +49,19 @@ class TransferCommandConsumerTest {
         assertThatThrownBy(() -> consumer.consume(command, acknowledgment))
                 .isSameAs(failure);
 
+        verify(acknowledgment, never()).acknowledge();
+    }
+
+    @Test
+    void retryableFailureStillPropagatesWithoutRetryOrAckUntilRecoveryIsConnected() {
+        TransferCommand command = createCommand();
+        TransferCommandConsumer consumer = new TransferCommandConsumer(handler);
+        RuntimeException failure = new RuntimeException(new SQLException("deadlock", "40P01"));
+        doThrow(failure).when(handler).handle(command);
+
+        assertThatThrownBy(() -> consumer.consume(command, acknowledgment)).isSameAs(failure);
+
+        verify(handler).handle(command);
         verify(acknowledgment, never()).acknowledge();
     }
 

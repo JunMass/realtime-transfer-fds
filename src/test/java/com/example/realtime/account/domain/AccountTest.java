@@ -1,5 +1,6 @@
 package com.example.realtime.account.domain;
 
+import com.example.realtime.account.exception.BalanceLimitExceededException;
 import com.example.realtime.account.exception.InsufficientBalanceException;
 import org.junit.jupiter.api.Test;
 
@@ -63,6 +64,7 @@ class AccountTest {
 
         assertThatThrownBy(() -> account.deposit(new BigDecimal("-1.00")))
                 .isInstanceOf(IllegalArgumentException.class)
+                .isNotInstanceOf(BalanceLimitExceededException.class)
                 .hasMessage("amount must be positive");
         assertThat(account.getBalance()).isEqualByComparingTo("10000.00");
     }
@@ -85,7 +87,7 @@ class AccountTest {
         );
 
         assertThatThrownBy(() -> account.deposit(new BigDecimal("0.01")))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(BalanceLimitExceededException.class)
                 .hasMessage("balance must not exceed 17 integer digits");
         assertThat(account.getBalance())
                 .isEqualByComparingTo("99999999999999999.99");

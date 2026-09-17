@@ -4,7 +4,7 @@
 
 프로젝트의 현재 상태는 `docs/PROGRESS.md`에서 관리한다. 다른 PC나 새 Codex 작업은 `AGENTS.md`에 정의된 순서로 문서를 읽고, 작업 완료 시 실제 검증 결과와 다음 작업을 갱신한다.
 
-이 문서는 확정된 선택과 현재 동작을 기록한다. 이후 단계의 미결정 항목과 완료 기준은 [프로젝트 개요 10절](PROJECT_OVERVIEW.md)에 두고, 해당 단계에서 정책이 확정되면 선택 이유와 함께 이 문서에 반영한다. 문서 검토만으로 현재 단계를 완료하거나 미래 기능을 구현한 것으로 표시하지 않는다.
+이 문서는 확정된 선택과 현재 동작을 기록한다. 설계만 완료한 정책은 적용 상태를 별도로 표시한다. 이후 단계의 미결정 항목과 완료 기준은 [프로젝트 개요 10절](PROJECT_OVERVIEW.md)에 두고, 해당 단계에서 정책이 확정되면 선택 이유와 함께 이 문서에 반영한다. 설계 완료를 기능 구현이나 검증 완료로 표시하지 않는다.
 
 ## 학습 중심 협업
 
@@ -168,7 +168,7 @@ Settlement는 처리 시작 전 requestId로 기존 거래를 조회하고, 기�
 
 계좌 미존재, 잔액 부족, 입금 검증 실패와 저장 실패는 Settlement 트랜잭션 안에서 잡아 정상 반환하지 않고 호출 경계로 전파한다. Spring의 기본 rollback 대상인 런타임 예외가 밖으로 전달되어야 출금·입금과 AccountTransfer 저장이 모두 원자적으로 취소되고, Kafka Consumer도 실패 명령의 offset을 성공으로 acknowledge하지 않는다.
 
-실패한 AccountTransfer나 AuditLog를 같은 트랜잭션 안에 기록하면 원래 변경과 함께 rollback된다. 반대로 예외를 잡고 정상 반환하면 부분 출금이 commit될 위험이 있으므로 현재 단계에서는 실패 이력을 저장하지 않는다. 영구 비즈니스 오류 분류, 별도 트랜잭션의 감사 기록, 재시도와 DLT 이동 및 최종 acknowledge 정책은 8단계에서 하나의 실패 처리 경계로 설계한다.
+실패한 AccountTransfer나 AuditLog를 같은 트랜잭션 안에 기록하면 원래 변경과 함께 rollback된다. 반대로 예외를 잡고 정상 반환하면 부분 출금이 commit될 위험이 있으므로 현재 구현은 실패 이력을 저장하지 않는다. 영구 비즈니스 오류 분류, 별도 트랜잭션의 감사 기록, 재시도와 DLT 이동 및 최종 acknowledge 정책은 아래 8-1에서 설계했으며 후속 소단계에서 구현한다.
 
 단위 테스트는 계좌 미존재·잔액 부족·입금 실패 시 후속 호출과 거래 저장이 중단되는지 확인한다. Testcontainers PostgreSQL 통합 테스트는 잔액 부족과 출금 후 입금 실패 모두에서 두 계좌 잔액이 원래 값으로 유지되고 거래가 생성되지 않는지 재조회해 실제 rollback을 검증한다.
 
@@ -190,9 +190,154 @@ H2로 대체하지 않고 Testcontainers PostgreSQL에서 Flyway, Hibernate sche
 
 ## 향후 핵심 설계 원칙
 
+8단계 오류 처리의 구체적인 결정은 아래 8-1 정책을 따른다. 이 절의 공통 원칙과 구현 완료 여부는 구분한다.
+
 아래 원칙은 이후 기능 구현 시 유지한다.
 
 - 이체의 원자성은 동일 PostgreSQL 데이터베이스의 트랜잭션과 비관적 잠금으로 보장한다.
 - Kafka는 비동기 이체 명령 수신 경계에 사용하며, at-least-once 전달을 `requestId` UNIQUE 제약 기반 멱등성으로 처리한다.
 - Settlement와 동일 JVM의 FDS 연결에는 DB commit 이후 Spring `AFTER_COMMIT` 이벤트를 사용한다.
 - Redis는 분산 락이 아니라 FDS Sliding Window 집계에만 사용한다.
+
+## 8-1 Kafka 오류 분류와 Retry·DLT 정책
+
+결정일: 2026-09-17. **정책 설계 완료·런타임 연결 전**이다. 이후 8-2에서 오류 분류와 재시도 판단 코드를 작성했으며 적용 범위는 이 문서 마지막 절과 PROGRESS를 따른다. 현재 실행 경로는 여전히 Consumer 기본 비활성화와 `CommonContainerStoppingErrorHandler`의 임시 정지 정책을 사용한다. 아래 감사·DLT·복구 동작과 운영 시간 제한은 후속 구현 기준이며 지금 적용된 설정이 아니다.
+
+### 오류 분류와 기본 동작
+
+원인 체인과 발생 경계를 확인하는 허용 목록으로 분류한다. 포괄적인 `Exception`, `DataAccessException`, `IllegalArgumentException` 전체를 재시도 또는 업무 오류로 묶지 않는다.
+
+| 상황 | 결정한 처리 |
+| --- | --- |
+| 일시적인 DB 연결·잠금 획득 실패, 교착·직렬화 충돌 | 제한 재시도. 이전 Settlement 트랜잭션이 끝난 뒤 새 트랜잭션에서 실행 |
+| 계좌 미존재, 잔액 부족, 완료 거래와 다른 payload의 requestId 충돌 | 자동 재시도 없이 해당 메시지의 실패 기록·DLT 처리 |
+| 잘못된 JSON, 명령 생성 경계의 필수값·ID·금액 검증 실패 | 자동 재시도 없이 실패 기록·DLT 처리. requestId가 없어도 추적 가능해야 함 |
+| 입금 결과의 허용 금액 초과 | 명시적으로 식별한 도메인 오류라면 재시도 없이 실패 처리. 일반 IllegalArgumentException 전체에 같은 규칙을 적용하지 않음 |
+| 잘못된 SQL, 스키마·인증 설정 오류, 예상하지 못한 상태 전이·CHECK·기타 오류 | 해당 Consumer 정지, 원본 offset 유지, 원인 조사. 기본 분류는 이 경로 |
+| 애플리케이션 종료·스레드 interrupt | 업무 실패로 DLT에 보내지 않고 종료·정지 경계로 전달 |
+
+SQLState나 상위 예외 하나만으로 일시성을 단정하지 않는다. 예를 들어 쿼리 취소를 알려주는 `57014`는 확인된 잠금 대기 timeout 맥락과 다른 취소 원인을 구분한다. 설정 오류를 재시도해도 해결되지 않는다는 점을 분류 테스트에 반영한다.
+
+`uk_account_transfer_request_id` UNIQUE 위반은 특별히 처리한다. 실패한 트랜잭션이 rollback된 뒤 새 트랜잭션으로 기존 거래를 확인한다. 같은 payload의 COMPLETED면 중복 성공, 다른 payload면 충돌, 예상 밖 상태면 정지한다. 거래를 확인할 수 없으면 성공으로 삼키지 않는다. 이 조회도 재시도 시간 예산에 포함하며 모든 UNIQUE 위반을 중복 성공으로 바꾸지 않는다.
+
+DB commit 응답 유실처럼 결과가 불확실한 경우도 기존 완료 거래를 먼저 확인한다. 결과가 계속 불확실하면 offset을 유지하고 정지한다. 실패 기록·DLT에 넣었다는 이유만으로 DB rollback이나 업무 실패가 확정된 것으로 표시하지 않는다.
+
+### 횟수·시간 예산·순서
+
+- 재시도 가능한 오류는 **최초 실행 포함 최대 3회**, 추가 시도 사이 **고정 1초**로 시작한다. 각 시도는 별도의 Settlement 트랜잭션이다. 오류 종류 변경만으로 횟수를 다시 시작해 무한 루프가 되지 않게 한다.
+- 횟수는 한 Consumer 실행 중 해당 메시지를 처리하는 세션 기준이다. 실패 결정이 영속화되기 전 재시작·재할당은 횟수를 초기화할 수 있다. 전 생애 누적 3회를 보장하지 않으며 자동 재시작 반복을 복구 정책으로 사용하지 않는다.
+- 별도 retry topic 없이 같은 partition에서 재시도한다. 앞선 메시지가 성공하거나 실패 이관을 끝내기 전 뒤 메시지를 진행시키지 않는다. 다른 partition의 전역 순서는 보장하지 않고, 같은 Consumer가 맡은 다른 partition까지 지연될 수 있다.
+- DLT 이관 후 뒤 메시지가 진행되면 나중에 수동 재처리한 메시지는 원래 순서로 돌아가지 않는다. 출금 계좌 key와 partition 수를 유지해도 이 순서 역전 가능성은 남는다.
+- 초기 구현은 이체 전용 Consumer의 `max.poll.records=1`, `max.poll.interval.ms=300000`을 명시하는 방향으로 한다. 처리량보다 실패 경계의 단순성을 우선하며 측정 뒤 조정한다.
+- Settlement timeout 기본 10초 기준으로 계산한 `3 × 10 + 2 × 1 = 32초`는 트랜잭션·대기의 단순 합이다. 연결 획득, 후속 콜백, 감사 저장, DLT 발행과 offset commit을 포함하는 실제 반환 상한이 아니다.
+- 한 메시지의 처리·복구 **운영 목표 예산은 120초**로 둔다. DB 연결 획득 5초, 감사 트랜잭션 각 10초, DLT 발행 전체 대기 10초, offset commit 대기 10초를 초기 구현의 제한 목표로 잡는다. 미래 설정이며 현재 적용됐다는 뜻은 아니다. Settlement와 감사 DB 작업의 연결 대기를 포함한 단순 합은 약 97초이고, 후속 콜백·스케줄링 등의 비용은 별도로 관측한다.
+- 120초는 Java 메서드를 강제 취소하는 보장이 아니다. 남은 예산 없이 새 업무 재시도를 시작하지 않고, 실행 중 작업의 결과를 확인한 뒤 영속 진행 상태에 따라 복구하거나 정지한다. 시간 초과를 이유로 미확인 offset을 넘기지 않는다. 외부 호출·후속 콜백이 한도를 무력화하거나 poll 간격을 초과하면 활성화를 보류하고 해당 대기 경계를 보완한다.
+- DLT 대기는 `send()` 이전/내부 metadata·buffer 대기와 Future 대기를 합쳐 검증한다. 기존 HTTP Producer의 Future 전용 5초 한도를 그대로 전체 발행 상한으로 재사용하지 않는다. timeout 이후 지연 발행 가능성은 중복 정책으로 처리한다.
+
+### 실패 저장 위치와 식별자
+
+실패 기록은 AccountTransfer를 억지로 만들지 않고 **AuditLog의 별도 트랜잭션**에 남긴다. 현재 AuditLog의 transfer·requestId는 nullable이므로 계좌 미존재나 JSON 해석 실패도 표현할 수 있다. 단, 현재 Entity·V1에는 아래 메시지 식별자와 중복 방어가 없으므로 후속 마이그레이션이 필요하다. 기존 V1을 고쳐 적용 이력을 바꾸지 않는다.
+
+- 원본 식별자는 `(consumerGroup, sourceTopic, sourcePartition, sourceOffset)`이다. 재시도·DLT 복사본의 새 위치와 구분해 원본을 보존한다. 현재 단일 클러스터 범위이며, 기존 감사 데이터가 남은 채 같은 이름의 topic을 삭제·재생성하거나 다른 클러스터 기록을 섞지 않는다. 그 운영이 필요하면 클러스터·topic 세대 식별자를 확장한다.
+- 최종 실패 결정과 DLT 발행 확인은 각각의 감사 이벤트로 기록하고 `(원본 식별자, eventType)` UNIQUE로 중복 생성을 막는다. requestId 단독 UNIQUE를 AuditLog에 추가하지 않는다. 같은 업무 요청에 여러 메시지·감사 사건이 존재할 수 있다.
+- 최종 실패 이벤트는 이후 같은 원본 메시지를 업무 재실행하지 않도록 하는 영속 표식이다. 재전달 시 원본 식별자로 먼저 조회하며, 실패 기록 조회 자체가 불가능하면 Settlement를 진행하지 않고 정지한다.
+- 기록 항목은 nullable requestId·transferId, 원본 식별자, 통제된 오류 코드, 정제된 요약, 현재 처리 세션의 시도 횟수와 발생 시각이다. 누적 시도 횟수인 것처럼 표현하지 않는다. 성공 근거는 AccountTransfer의 COMPLETED이며, 최종 실패 이관의 필수 영속 기록과 시도별 진단 로그를 구분한다.
+- 최종 실패 저장의 중복 경쟁은 멱등 INSERT와 기존 기록 조회로 처리한다. 중복 제약 예외를 삼킨 뒤 실패한 트랜잭션을 계속 쓰지 않는다. 같은 식별자에서 상충하는 결정이 관측되면 정지하고 조사한다.
+
+### 실패 이관·offset과 중간 장애
+
+정상 이체 또는 같은 내용의 완료 중복은 기존처럼 Settlement 프록시 정상 반환 뒤 ACK한다. 영구 오류·재시도 소진은 다음 복구 순서를 따른다.
+
+```text
+Settlement rollback 및 오류·결과 확인
+→ 별도 DB 트랜잭션으로 메시지 최종 실패 결정 저장·commit
+→ DLT 발행 및 broker 성공 확인
+→ 별도 DB 트랜잭션으로 DLT 발행 확인 저장·commit
+→ 원본 offset commit
+```
+
+DLT 성공 확인 기록을 추가하는 이유는 offset commit만 실패한 재전달에서 이체나 DLT 발행을 불필요하게 반복하지 않기 위해서다. DB와 Kafka의 원자성 또는 DLT exactly-once를 보장하는 장치는 아니다.
+
+| 중단·실패 지점 | 재개 규칙 |
+| --- | --- |
+| 최종 실패 저장 전, 또는 저장 결과가 불확실함 | offset 유지·정지. 재시작 후 원본 식별자로 기록을 확인하고 없으면 분류·업무 처리부터 재개할 수 있음 |
+| 최종 실패 저장 성공, DLT 발행 실패·응답 불명 | offset 유지·정지. 재개 시 Settlement를 건너뛰고 이관만 재시도 |
+| DLT 발행 성공, 발행 확인 감사 저장 전 중단 | offset 유지. DLT 복사본이 중복될 수 있으며 같은 원본 식별자로 추적 |
+| 발행 확인 감사 저장 성공, offset commit 실패 | 재전달 시 두 감사 표식을 확인하고 업무·DLT를 반복하지 않고 offset 처리만 재개 |
+| 복구 중 DB·Kafka 실패 또는 알 수 없는 오류 | 복구 예외를 정상 반환으로 숨기지 않고 Consumer 정지. 같은 실패를 무한 재시도하지 않음 |
+
+DLT나 감사 저장 실패 시 정지와 offset 유지가 실제 오류 처리기에서도 지켜져야 한다. 예외를 던졌다는 사실만으로 정지가 보장된다고 가정하지 않는다. 프레임워크 recoverer 실패 후 재시도 초기화·기본 offset 처리도 검증 대상이다. MANUAL_IMMEDIATE를 유지하며 복구 완료 레코드의 commit 경로는 명시적으로 설정하고 실패 레코드 뒤의 offset이 먼저 진행하지 않는지 확인한다.
+
+현재 단일 애플리케이션을 기준으로 설계하지만 재할당·재시작도 이전 실행과 겹칠 수 있다. 같은 requestId의 성공 중복은 DB UNIQUE로 보호하고, 최종 실패 표식이 commit된 뒤 재전달된 원본 메시지가 Settlement를 재실행하지 않는지 검증한다. 감사 UNIQUE와 표식 조회만으로 표식 저장 전에 이미 시작된 다른 실행까지 취소할 수는 없다. 진행 중 DB 트랜잭션의 결론이 불명확한 상태를 최종 실패로 덮어쓰지 않고, 실행 중첩이 관측되면 활성화를 보류하고 메시지별 처리권 조정을 보완한다. 모든 재할당 경합을 현재 설계만으로 해결했다고 주장하지 않는다.
+
+### 같은 requestId 재요청과 조회 의미
+
+| 입력 | 결정한 의미 |
+| --- | --- |
+| 같은 requestId·같은 payload의 COMPLETED 거래 존재 | 잔액 변경 없이 중복 성공 |
+| 같은 requestId·다른 payload의 완료 거래 존재 | 충돌. 기존 완료 거래를 실패 상태로 바꾸지 않음 |
+| 최종 실패 표식이 있는 동일 원본 Kafka 메시지 재전달 | 업무 재실행 없이 이관·offset 단계만 복구 |
+| 이전 메시지는 실패했지만 새 Kafka 메시지로 같은 requestId·같은 payload 재요청 | 완료 거래 확인 후 새 처리 시도 허용. 잔액 부족 해소 후 성공할 수 있음 |
+
+requestId는 성공 거래의 업무 멱등 키이고 감사 실패는 메시지별 처리 결과다. 실패 이력만으로 requestId를 영구 거절하는 요청 원장은 도입하지 않는다. 따라서 클라이언트는 재시도에서 ID와 payload를 모두 유지해야 하며 내용을 변경한 새 업무에는 새 ID를 사용해야 한다. 완료 거래가 없는 최초 실패들 사이의 payload 재사용까지 현재 설계가 전부 금지하는 것은 아니다. 이를 강제하려면 별도의 요청 예약·동시성 계약이 필요하다.
+
+10단계 조회는 완료 거래가 있으면 완료를 우선한다. 실패 기록만 있으면 실패 시도가 있었음을 나타낼 수 있지만 새 메시지가 처리 대기 중인지까지 확정하지 않는다. 기록이 없으면 미확인이지 미접수나 확정 실패가 아니다. 실패 이관 완료도 해당 메시지의 처리 상태이며 업무 요청 전체의 영구 실패가 아니다. 이 절은 조회 설계의 근거이며 지금 새 HTTP endpoint·응답 상태를 제공하지 않는다.
+
+### DLT payload·원문·수동 재처리
+
+- 대상은 `transfer-command-dlt`다. 정상 역직렬화된 명령은 네 필드의 JSON으로, 역직렬화 실패는 실패한 key/value의 원본 bytes를 보존할 수 있도록 serializer를 구분한다. bytes를 JSON Base64로 잘못 바꾸거나 잘못된 JSON을 정상 명령으로 임의 복구하지 않는다.
+- 원문은 DLT에만 보관하고 AuditLog·일반 로그에는 복제하지 않는다. DLT 헤더는 원본 식별자, 확인 가능한 requestId, 통제된 오류 코드·시각 등 허용 목록만 남긴다. 임의 사용자 헤더, 직렬화된 예외 객체, 전체 stack trace·접속 비밀값을 자동 복사하지 않는다. 알 수 없는 입력 자체에 민감정보가 있을 수 있어 DLT 접근을 운영자 범위로 제한한다.
+- 초기 로컬 보존 정책은 원본 7일, DLT 14일의 시간 기반 삭제로 정하고 8단계 Topic 구성에서 명시한다. 보존 기한을 넘기면 원문 복구를 보장하지 않는다. 운영 보존 기간과 저장 용량은 배포 전에 조정하며, 감사 메타데이터에는 이번 단계에서 자동 삭제를 추가하지 않는다.
+- 자동 DLT Consumer나 자동 재투입은 만들지 않는다. 운영자가 원인 조치·원본 식별자·현재 완료 거래·기존 재처리 기록을 확인한 뒤 명시적으로 재발행한다. 동일 명령은 requestId와 payload를 유지하며, 새 Kafka 위치와 재처리 원본의 연관·작업자·시각을 기록한다.
+- 여러 DLT 복사본은 원본 식별자로 묶어 하나의 재처리 대상을 고른다. 명시적 재처리도 응답 유실로 다시 발행될 수 있어 최종 잔액 방어는 requestId 멱등성에 맡긴다. 원본이 해석 불가능하거나 내용 수정이 필요하면 자동 이체하지 않고 정상 입력으로 새 업무를 생성해 이전 오류와 연관을 남긴다.
+
+### Topic 준비·활성화와 구현 순서
+
+1. 8-2에서 오류 분류·제한 횟수·기본 정지 정책을 빠른 단위 테스트로 구현한다. 2026-09-11 리뷰의 소수 ID, Producer 전체 대기, HTTP 오류 상태, 실제 `.env` 파일 해석 문제는 2026-09-16에 보완했다.
+2. 감사 메시지 식별자·UNIQUE·두 영속 표식과 조회 경계를 마이그레이션·저장 서비스로 구현한다. 실제 PostgreSQL 검증이 필요한 변경은 그 시점에 최소 범위를 먼저 안내한다.
+3. DLT serializer·발행 성공 확인·재개 경로와 recovered offset 처리를 연결한다. 설정만 추가하고 실패 레코드를 단순 ACK하는 구현으로 끝내지 않는다.
+4. 로컬은 명시적 Topic 초기화 절차, 운영은 배포 전 관리 절차로 원본·DLT를 생성한다. 암묵적인 auto-create에 의존하지 않는다. 초기 로컬은 양쪽 3 partitions·replication factor 1이며 원본 partition 번호로 DLT에 보낸다. DLT partition 수는 원본 이상이어야 한다. 단일 broker의 가용성 한계는 유지한다.
+5. 오류 처리·재개 통합 검증과 아래 완료 증거를 확인한 뒤 활성화한다. 최소 운영 확인은 Listener 실행 상태, group committed offset·lag, 원본 식별자별 감사 표식과 DLT 조회다. readiness UP만으로 정상 소비를 판정하지 않는다. 정지 시에는 원인 조치·영속 상태 확인 후 재시작하고 무조건 offset을 건너뛰지 않는다.
+
+이 순서는 8단계 내부 작업 계획이다. 이번 8-1에서 Entity·DTO·마이그레이션·설정 또는 미래 기능 코드를 미리 만들지 않는다.
+
+### 8단계 완료 때 필요한 증거
+
+| 검증 시나리오 | 함께 확인할 결과 |
+| --- | --- |
+| 정상·동일 완료 중복 | 거래 한 건, 잔액 한 번 반영, 성공 offset, 불필요한 실패 기록·DLT 없음 |
+| 일시 오류 후 성공·3회 소진·예외 종류 변화 | 새 트랜잭션과 횟수·간격, 성공 또는 최종 이관, 무한 재시도 없음 |
+| 영구 업무 오류·JSON/key/value 역직렬화 실패 | 불필요한 업무 재시도 없음, 잔액 불변, nullable 식별자와 원문 형식, 실패 기록·DLT·offset 순서 |
+| requestId UNIQUE 경쟁·commit 응답 불명 | 완료 거래 재확인·payload 비교, 패자 잔액 rollback, 불확실한 결과의 잘못된 실패 확정 없음 |
+| 감사 저장·DLT 발행·발행 확인 저장 실패와 각 단계 사이 중단 | 원본 offset 미진행, Consumer 정지, 감사 중복 방어, 재개 시 업무 미재실행, 허용한 DLT 중복 |
+| DB commit 후 ACK 전 중단·실제 Kafka 재전달 | 직접 Service 중복 호출과 구분된 장애 재현, 잔액 한 번 반영·최종 offset 진행 |
+| 동일 원본 실패 재전달·새 메시지 동일 requestId·DLT 수동 재발행 | 메시지별 실패와 업무 성공 구분, 완료 거래 우선, 재처리 추적과 잔액 멱등성 |
+| 재시도 순서·장시간 DB/발행 대기·재시작/재할당 | 뒤 메시지의 조기 offset 진행 없음, 전체 시간·poll 간격 관측, 초기화되는 횟수와 보장 한계 확인 |
+
+위 항목은 아직 실행하지 않은 인수 기준이다. 기존 126개 통과 기록으로 대체하지 않는다. 소단계는 빠른 테스트, 단계 완료는 PostgreSQL·Kafka Testcontainers와 전체 clean build를 수행하고 결과를 PROGRESS에 남긴다.
+
+### 대안과 기술 근거
+
+동기 partition 재시도는 순서를 이해하기 쉽지만 뒤 요청을 지연시킨다. retry topic 방식은 대기를 분리하지만 순서가 달라질 수 있어 지금 선택하지 않는다. AuditLog 사용은 계좌·거래 미존재를 표현할 수 있지만 멱등 표식과 별도 commit이 필요하다. 실패 AccountTransfer 선저장이나 요청 원장·Outbox는 조회 근거를 강화하는 대안이지만 현재 접수 경계를 바꾸므로 도입하지 않는다.
+
+구현 시 확인한 공식 근거:
+
+- [Spring Kafka 3.3.16 DefaultErrorHandler](https://github.com/spring-projects/spring-kafka/blob/v3.3.16/spring-kafka/src/main/java/org/springframework/kafka/listener/DefaultErrorHandler.java): 기본 recoverer의 로그 처리와 recovered offset 제어를 구분하고 MANUAL_IMMEDIATE 설정에 맞춘 명시적 복구 경계를 구성해야 한다.
+- [Spring Kafka 3.3.16 DeadLetterPublishingRecoverer](https://github.com/spring-projects/spring-kafka/blob/v3.3.16/spring-kafka/src/main/java/org/springframework/kafka/listener/DeadLetterPublishingRecoverer.java): DLT 목적지·발행 결과 확인·예외 헤더는 정책에 맞춰 검토한다. 기본값 사용만으로 이 문서의 감사·재개 정책이 구현되지 않는다.
+- [Kafka 3.9 Consumer 설정](https://kafka.apache.org/39/configuration/consumer-configs/): poll 간격과 poll당 레코드 수를 처리 시간 예산과 함께 고려한다.
+- [Kafka 3.9 Producer 설정](https://kafka.apache.org/39/configuration/producer-configs/): max.block.ms와 delivery timeout 등의 경계를 구분한다. Future get timeout만으로 send 전체 시간을 제한했다고 설명하지 않는다.
+
+## 8-2 오류 분류기와 재시도 판단 코드
+
+작성일: 2026-09-17. 오류 처리기 전체를 교체하기 전에 분류와 횟수 정책을 독립된 Java 코드로 구현했다. 아직 Spring Bean·Listener factory에 연결하지 않았으므로 운영 Consumer의 재시도·DLT 동작이 바뀐 것은 아니다. 감사 저장과 이관 준비 없이 recoverer를 연결해 실패 offset을 넘기는 것을 피하기 위한 소단계 경계다.
+
+- [TransferFailureClassifier](../src/main/java/com/example/realtime/transfer/messaging/consumer/TransferFailureClassifier.java)는 cause와 SQLException의 nextException을 순회하고 순환 참조를 방어한다. 명시적인 업무 오류와 역직렬화 실패는 NON_RETRYABLE, 알려진 DB 조건은 RETRYABLE, requestId UNIQUE와 결과 불명은 RECHECK_COMPLETED, 알 수 없는 원인은 STOP, interrupt·취소는 INTERRUPTED로 판단한다.
+- 인증·SQL·스키마 오류나 제약 이름이 다른 무결성 위반이 있으면 겉의 잠금 예외만 보고 재시도하지 않는다. SQLState 57014도 원인을 확정하지 못하므로 현재 STOP이다. `08006` 연결 끊김과 SQLState 없는 transient connection 오류는 트랜잭션 시작 실패라는 근거가 있을 때만 재시도하며, 나머지는 결과 재확인으로 보수적으로 분류한다.
+- `uk_account_transfer_request_id`와 SQLState 23505가 모두 확인되어도 성공으로 반환하지 않고 재확인을 요구한다. rollback 후 새 트랜잭션 조회·payload 비교의 실행은 후속 복구 연결 단계의 책임이다. 이 단계에서 새 트랜잭션 재조회를 검증했다고 표현하지 않는다.
+- [TransferRetryPolicy](../src/main/java/com/example/realtime/transfer/messaging/consumer/TransferRetryPolicy.java)는 메시지별 새 Session에서 실패 횟수를 유지한다. 재시도 가능 오류의 첫 두 실패에는 RETRY와 1초, 세 번째에는 RECOVER와 대기 0을 반환한다. 예외 종류가 바뀌어도 카운터는 초기화되지 않는다. 메시지가 다르면 Session도 분리하고, terminal 판단 이후 Session 재사용은 거절한다.
+- 정책은 실제 sleep·트랜잭션 시작·감사 저장·DLT 발행·ACK를 실행하지 않는다. RECOVER는 복구가 필요하다는 판단이며 복구 성공이 아니다. PROPAGATE_INTERRUPTION도 업무 재시도를 하지 말라는 판단으로, 실제 호출 경계에서 원래 예외를 전파하고 필요한 interrupt 상태 복원을 수행해야 한다. 이미 설정된 interrupt flag를 분류기가 지우지 않는다.
+- [BalanceLimitExceededException](../src/main/java/com/example/realtime/account/exception/BalanceLimitExceededException.java)을 추가해 [Account.deposit](../src/main/java/com/example/realtime/account/domain/Account.java)의 계산 결과 한도 초과만 식별한다. IllegalArgumentException 상속과 기존 오류 메시지를 유지하며, 잘못된 입력 금액 전체를 이 오류로 감싸지 않는다. 검증 전 잔액 대입을 하지 않는 규칙과 트랜잭션 경계는 유지한다.
+
+[분류기 테스트](../src/test/java/com/example/realtime/transfer/messaging/consumer/TransferFailureClassifierTest.java)는 래핑·SQL 원인 우선순위·이름 있는 UNIQUE·결과 불명·입력/업무 오류·interrupt·원인 순환을 다룬다. [정책 테스트](../src/test/java/com/example/realtime/transfer/messaging/consumer/TransferRetryPolicyTest.java)는 종류가 다른 오류의 3회 제한, 즉시 복구/정지/재확인, 메시지별 횟수와 중단 판단을 다룬다. 기존 Account·Consumer 테스트도 구체적 한도 예외와 미연결 상태의 예외 전파·ACK 미호출을 확인하도록 보강했다. 실행 결과는 PROGRESS에 별도로 기록한다.
+
+120초 운영 목표와 실제 대기·새 트랜잭션·DLT·offset 연결, 재시작 후 영속 복구는 아직 구현하지 않았다. 1~7단계 후속 리뷰 항목은 2026-09-16에 보완했지만, 이 단위 정책 구현만으로 Consumer를 활성화하지 않는다.

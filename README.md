@@ -2,7 +2,7 @@
 
 Kafka 기반 비동기 이체 처리와 이체 완료 후 규칙 기반 이상거래 탐지(FDS)를 목표로 하는 Spring Boot 백엔드 프로젝트입니다. 사후 탐지와 알림을 다루며, 이체 실행 전 차단이나 실제 금융기관 수준의 탐지 정확도를 보장하는 프로젝트는 아닙니다.
 
-현재는 1단계 프로젝트 기반부터 7단계 거래 완료 이벤트 경계까지 완료했습니다. `TransferCompletedEvent`, `AFTER_COMMIT` Listener와 별도 `REQUIRES_NEW` 후속 처리 경계를 구성했고, 후속 처리 예외가 발생해도 실제 Kafka Consumer 경로의 Settlement 결과와 offset commit이 유지되는지 PostgreSQL·Kafka Testcontainers로 검증했습니다. 다음 작업은 8-1 Kafka Retry·DLT 오류 분류와 정책 설계입니다. 전체 목표와 최종 설계는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행 상태는 [진행 상태](docs/PROGRESS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
+현재 메시지 처리 흐름은 7단계 거래 완료 이벤트 경계까지 구현했습니다. 이후 8-1 오류 정책 설계와 8-2 오류 분류기·재시도 판단 코드 작성을 마쳤고, 관련 단위 테스트 73개가 통과했습니다. 이 정책은 아직 Consumer에 연결하지 않았으며 실제 Retry·DLT·실패 감사 기록도 미구현입니다. 다음 작업은 8-3 AuditLog 메시지 식별자·멱등 실패 기록 구현입니다. 전체 목표는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행·검증 상태는 [진행 상태](docs/PROGRESS.md), 8단계 정책과 코드 적용 범위는 [설계 결정](docs/DECISIONS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
 
 ## 시작하기
 
@@ -125,7 +125,7 @@ $env:KAFKA_BOOTSTRAP_SERVERS = "kafka.example:9092"
 | --- | --- |
 | `PROGRESS.md` | 실제 완료 상태, 다음 작업, 최근 검증과 인수인계 요약 |
 | `PROJECT_OVERVIEW.md` 10.1~10.8절 | 8~15단계에서 결정할 사항과 완료 증거; 아직 구현되거나 확정된 정책이 아님 |
-| `DECISIONS.md` | 확정된 설계, 선택 이유와 기술 설명의 근거 |
+| `DECISIONS.md` | 확정된 설계, 적용 상태, 선택 이유와 기술 설명의 근거; 8-2는 분류·판단 코드 구현, Consumer 미연결 |
 | `API_SPEC.md` | 현재 확정된 HTTP 계약; 미래 API는 해당 단계에서 확정 |
 | `STAGE_1_REVIEW.md`~`STAGE_7_REVIEW.md` | 단계별 질문·답변, 코드·테스트 근거와 한계; 7단계 예외 전파 설명 정정 포함 |
 
