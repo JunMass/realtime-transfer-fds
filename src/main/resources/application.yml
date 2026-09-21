@@ -42,6 +42,9 @@ app:
   kafka:
     topics:
       transfer-command: transfer-command
+      transfer-command-dlt: transfer-command-dlt
+    dlt:
+      publish-timeout: 10s
     producer:
       send-timeout: 5s
     consumer:

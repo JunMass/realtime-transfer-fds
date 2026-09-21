@@ -1,12 +1,14 @@
 # 진행 상태
 
-최종 갱신: 2026-09-17
+최종 갱신: 2026-09-21
 
 ## 현재 단계
 
-8단계: Kafka 오류 처리 — **8-2 오류 분류기·재시도 판단 코드와 단위 검증 완료**
+8단계: Kafka 오류 처리 — **8-3 AuditLog 메시지 식별자·멱등 저장/조회와 PostgreSQL 검증 완료**
 
-실제 Kafka 메시지 처리 경로와 최신 전체 테스트의 완료 기준은 여전히 7-5다. 8-2 분류·판단 코드는 구현했지만 Consumer에 연결하지 않았고, 실제 재시도 실행·DLT·실패 감사 기록은 미구현이다.
+8-4는 진행 중이다. 첫 작업으로 DLT 전용 발행기를 작성했으며 Consumer·감사 복구 연결은 아직 하지 않았다.
+
+실제 Kafka 메시지 처리 경로와 최신 전체 테스트의 완료 기준은 여전히 7단계와 9월 16일 안정화다. 8-2 분류·판단 및 8-3 감사 저장 계층은 구현했지만 Consumer에 연결하지 않았다. 실제 재시도 실행·DLT 전송·Consumer 실패의 자동 감사 기록은 아직 동작하지 않는다.
 
 ## 다른 PC·새 작업을 위한 인수인계
 
@@ -16,7 +18,8 @@
 - `STAGE_1_REVIEW.md`~`STAGE_6_REVIEW.md`에는 작성 당시의 미해결 표현이 일부 남아 있다. 과거 시점의 학습·복습 기록으로 보존하며, 현재 보완 상태는 이 문서의 "후속 리뷰 보완 — 2026-09-16" 절을 기준으로 판단한다.
 - 2026-09-17에는 대화에서 정리한 8-1 오류 분류·재시도·감사·DLT·offset·재처리 정책을 [설계 결정](DECISIONS.md)에 반영했다. 문서 작업이며 Consumer 활성화나 애플리케이션·설정·테스트 변경은 하지 않았다.
 - 같은 날 후속 8-2에서는 오류 분류·재시도 판단 코드와 잔액 한도 전용 예외를 작성하고 관련 단위 테스트 73개를 검증했다. 실제 Consumer는 기존 정지 정책을 유지한다.
-- 다음 작업은 **8-3 AuditLog 메시지 식별자·멱등 실패 기록 구현**이다. 1~7단계 후속 리뷰 항목은 2026-09-16에 보완했으며, 8단계의 실제 재시도·DLT·실패 감사 기록은 아직 구현하지 않았다.
+- 2026-09-21에는 V2·AuditLog 생성 검증·멱등 저장/조회 Service와 관련 PostgreSQL 검증을 완료했다. 3개 클래스·45개 테스트 통과. 다음은 **8-4 DLT 발행·복구 연결 작업**이며, 시작 시 결과 재확인·재시도 실행·감사 표식·DLT·offset의 연결 순서를 세분화한다. Consumer는 여전히 기본 비활성화다.
+- 같은 날 8-4의 첫 작업인 DLT 발행기와 관련 빠른 테스트 27개를 완료했다. 재개할 작업은 **실패 감사 저장 → DLT 발행 → 발행 확인 감사 저장의 복구 경계 연결**이다. 실제 Kafka 통합 검증·Consumer 연결·재시도/ACK 복구는 남아 있으며 8-4 전체 완료로 취급하지 않는다.
 - 목적은 이체 완료 후 규칙 기반 사후 탐지·알림이다. 사전 차단이나 실제 금융기관 수준의 탐지 성능을 보장한다고 소개하지 않는다.
 - [프로젝트 개요 10.1~10.8절](PROJECT_OVERVIEW.md)에 단계별 결정 범위와 완료 증거가 있다. 8-1 정책 중 8-2 분류·판단 코드를 작성했으며, 9~15단계의 미결정 정책·API·성능 수치는 아직 확정하거나 구현하지 않았다.
 - 7단계 문서의 예외 전파 설명을 정정했다. AFTER_COMMIT 이벤트의 afterCompletion 경로는 Spring도 예외를 잡는다. catch가 ACK 유지의 필수 조건이라는 주장은 하지 않으며, [설계 결정](DECISIONS.md)의 버전별 공식 소스와 [7단계 복습](STAGE_7_REVIEW.md)을 따른다.
@@ -343,13 +346,44 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 - 분류기·정책 테스트 신규 작성, Account와 Consumer 테스트 보강 및 관련 73개 단위 테스트 통과
 - 정책은 실제 sleep·트랜잭션 재시작·복구·ACK를 실행하지 않는다. Consumer와 전용 factory는 변경하지 않았으며, 단계 전체 완료는 아님
 
+## 8-3 완료 내용 — 2026-09-21
+
+- 사용자 요청으로 `V2__add_audit_message_identity.sql`만 작성했다. 메시지 식별 컬럼·시도 횟수, 전체 NULL 또는 완전한 메타데이터 CHECK, 원본 식별자·event_type UNIQUE를 추가한다. 기존 V1은 변경하지 않았다.
+- 기존 감사 행 보존을 위해 새 컬럼 전체 NULL을 허용한다. 새 메시지 기록은 아래 recordMessage()에서 필수값을 검증하며, 이후 저장 Service도 이 계약을 따라야 한다.
+- V2 작성 시에는 파일 내용과 공백만 확인했다. 애플리케이션 시작 시 Flyway가 V2를 적용할 수 있으므로 로컬 기동 전 검증이 필요하다.
+- 후속 사용자 요청으로 AuditLog에 V2 대응 필드 5개와 getter를 추가했다. 기존 행의 NULL을 읽도록 Integer·Long과 nullable 매핑을 사용하고, 기존 생성자·record()는 유지했다. setter와 메시지 생성·검증 로직은 아직 추가하지 않았다.
+- `./gradlew.bat compileJava compileTestJava` 성공(23초), `git diff --check` 성공. 이번 변경은 필드 매핑과 getter 추가에 한정하며 단위 테스트·DB 적용·PostgreSQL 통합 테스트·전체 빌드는 실행하지 않았다. 컴파일 성공을 스키마 적용 검증으로 보지 않는다.
+- 이어서 사용자 요청으로 `AuditLog.recordMessage(...)`를 추가했다. group·topic의 null/공백·255자 초과, partition·offset의 null/음수, 시도 횟수의 null/0 이하를 거부한다. requestId·transfer는 nullable을 유지하며 기존 record() 동작과 생성자의 기본 검증을 보존한다. 원본 식별자는 trim 등으로 바꾸지 않는다.
+- `./gradlew.bat test --tests com.example.realtime.audit.domain.AuditLogTest` 성공(19초). 정상·경계값·잘못된 입력·기존 생성 경로의 단위 테스트 22개, 실패·오류·건너뜀 0개. `git diff --check` 성공. 이번에는 객체 생성만 검증했고 DB 적용·Docker·통합 테스트·전체 빌드는 실행하지 않았다.
+- `AuditLogRepository`에 원본 식별자·eventType 조회와 이름 있는 UNIQUE 제약을 대상으로 한 `INSERT ... ON CONFLICT DO NOTHING`을 추가했다. `AuditLogService.saveMessage()`는 REQUIRES_NEW·READ_COMMITTED·10초 timeout으로 저장 후 조회하고 동일 내용은 기존 ID·시각을 반환한다. 다른 내용이면 AuditRecordConflictException을 던지고 기존 기록은 유지한다.
+- 동일 내용 비교는 requestId·transferId·processingStatus·errorCode·정제된 요약·attemptCount를 포함하며 createdAt·id는 제외한다. 원문/예외 메시지 정제와 감사 이벤트 선택은 후속 Consumer 복구 호출부의 책임이다. 이 Service를 임의 원문 저장 API로 사용하지 않는다.
+- `findMessage()`는 별도 읽기 전용 트랜잭션에서 조회한다. DB 오류를 빈 결과나 성공으로 바꾸지 않는다. 기존 메타데이터 없는 record()는 saveMessage()에서 거부한다.
+- Docker Desktop이 꺼져 있어 시작한 뒤 `./gradlew.bat test --tests com.example.realtime.audit.domain.AuditLogTest --tests com.example.realtime.audit.service.AuditLogServiceIntegrationTest --tests com.example.realtime.persistence.DatabaseIntegrationTest` 성공(37초): 3개 클래스·45개 테스트, 실패·오류·건너뜀 0개.
+- 실제 PostgreSQL에서 V1 기존 행을 보존하는 V2 적용, JPA 초기화, NULL 업무 참조, 이벤트별 표식 저장, 반복 requestId, 중복 저장, 상충 기록 거부, 실제 UNIQUE 경쟁 대기, 바깥 rollback과 별도 감사 commit, FK 실패 전파/rollback, CHECK를 검증했다. 테스트용 격리 DB만 사용했고 로컬 Compose DB에는 V2를 적용하지 않았다.
+- 이번 범위는 감사 저장 계층이다. DLT_PUBLISHED 테스트 표식 저장은 Kafka 발행 성공을 검증한 것이 아니다. 실제 재시도·DLT·offset 연결, 전체 clean build, Git 커밋·푸시는 수행하지 않았다.
+
+## 8-4 부분 진행 — 2026-09-21
+
+- `TransferDltPublisher`와 통제된 `TransferDltErrorCode`, 실패 시 `DltPublishException`을 추가했다. 정상 명령은 네 필드 JSON bytes, 역직렬화 실패는 호출부가 제공하는 원본 key/value bytes로 발행한다. raw bytes를 Base64 JSON으로 변환하지 않고 null도 보존한다.
+- 원본 consumer group·topic·partition·offset, 오류 코드·메시지 구성 시각과 확인 가능한 requestId만 새 헤더로 만든다. 입력 헤더·직렬화된 예외·stack trace는 복사하지 않는다. 원본 partition 번호로 DLT에 발행한다.
+- 기존 ProducerFactory의 접속 설정을 복사하되, 전용 private factory/template에 byte[] serializer·acks=all·idempotence·최대 1초 metadata/buffer 대기를 적용했다. KafkaTemplate Bean을 추가하지 않아 기존 HTTP 명령용 Boot 자동 설정을 유지한다.
+- `app.kafka.topics.transfer-command-dlt`와 `app.kafka.dlt.publish-timeout=10s` 설정을 추가했다. 단조 시계로 변환·send 경과 시간을 차감하고 Future는 남은 예산만 기다린다. send 전 metadata 대기 예산 부족·send 후 소진·ACK 실패/timeout을 성공으로 취급하지 않고 interrupt는 복원한다. Producer 초기화·스케줄링까지 강제 중단하는 절대 10초 SLA가 아니며, timeout 뒤 지연 발행·DLT 중복 가능성은 남는다.
+- raw bytes 추출, 기존 실패 감사 표식 조회, 오류 분류→오류 코드 매핑, DLT 발행 확인 표식 저장, 재시도 실행·결과 재확인·ACK는 후속 작업이다. 발행기 자체는 DB나 offset을 변경하지 않는다.
+- 이번 범위에서는 Docker·Kafka/PostgreSQL 통합 테스트·전체 빌드를 실행하지 않는다. 실제 broker ACK·raw bytes round-trip·broker 장애 시간 측정은 8단계 통합 검증에 남는다.
+- `./gradlew.bat test --tests '*TransferDltPublisherTest' --tests '*TransferDltPublisherConfigurationTest' --tests '*TransferCommandProducerTest' --tests '*ApplicationProfileConfigurationTest'` 재실행 성공(19초): 4개 클래스·27개 테스트, 실패·오류·건너뜀 0개. 첫 실행에서는 테스트 전용 Context의 Duration 변환 설정 부재로 구성 테스트 1개가 실패했고, ApplicationConversionService를 테스트 초기화에 적용한 뒤 같은 범위를 통과했다.
+- 정상 JSON·raw bytes/null 보존, 헤더 허용 목록·원본 partition, Future/즉시 실패·serialization 실패, send 경과 시간 차감·예산 소진, interrupt 복원, 기존 Boot KafkaTemplate 유지와 전용 serializer/metadata 한도를 검증했다. 기존 8-3 변경을 보존했으며 커밋·푸시는 하지 않았다.
+
+## 커밋 인수인계 정리 — 2026-09-21
+
+- 사용자 요청으로 8-3 전체 변경과 8-4 DLT 발행기 첫 작업을 함께 커밋할 수 있도록 문서를 정리했다. 코드 변경 없이 기존 45개 PostgreSQL/단위 검증과 27개 빠른 검증 기록을 구분해 유지한다.
+- README·프로젝트 개요·진행 상태·설계 결정·API 명세에 구현 범위와 Consumer 미연결 상태를 반영했다. 문서 정리 중 테스트는 재실행하지 않으며 공백·문서 상대 링크·스테이징 파일 목록만 확인한다.
+- V2는 테스트용 PostgreSQL에만 적용했다. 로컬 Compose DB·실제 `.env`는 변경하지 않았으며, 새 PC에서는 애플리케이션 실행 시 V2가 적용될 수 있음을 확인한다. 8단계 복습/면접 가이드는 대단계 완료 후 작성한다.
+
 ## 다음 작업
 
-8-3: AuditLog 메시지 식별자·멱등 실패 기록 구현
+8-4: DLT 발행·복구 연결 작업
 
-- 8-1 정책에 맞춰 원본 메시지 식별자·이벤트별 UNIQUE와 필요한 감사 필드를 새 Flyway 마이그레이션으로 추가한다. 기존 V1과 이전 감사 행을 보존한다.
-- requestId·transfer가 없는 실패도 기록하고, 최종 실패 결정과 DLT 발행 확인 표식의 멱등 저장·조회를 구현한다. 실패한 트랜잭션에서 제약 예외를 삼키고 계속 쓰지 않는다.
-- DB 쓰기 변경이므로 최소 PostgreSQL 통합 검증의 범위를 먼저 안내하고 실제 중복 저장·경쟁·rollback을 확인한다. JDK 21과 Docker 준비 여부를 확인한다.
+- 다음은 감사 표식 조회·최종 실패 저장→DLT 발행→발행 확인 저장을 묶는 복구 경계다. 시작 시 세부 범위를 정하고 8-1의 오류 코드/요약·raw bytes 추출 계약을 따른다. DLT 발행기만 작성한 상태를 복구 완료로 보지 않는다.
 - 후속 단계에서 rollback 후 완료 거래 재확인, 실제 재시도·중단 전파, DLT 발행·재개·offset을 연결한다. 분류기의 RECHECK_COMPLETED와 정책의 RECOVER를 성공 ACK로 오해하지 않는다.
 - 감사·DLT·offset 복구가 완성될 때까지 기존 Consumer 임시 정지와 기본 비활성화를 유지한다.
 - 1~7단계 후속 리뷰 네 항목과 실제 새 트랜잭션·DB commit 후 ACK 전 중단 검증은 2026-09-16에 보완했다. Consumer 활성화 전에는 8단계에서 추가할 Retry·DLT·감사·offset 복구 경로를 별도로 통합 검증한다.
@@ -369,7 +403,7 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 - Retry·DLT 없이 실패 명령을 무한 재처리하지 않도록 `app.kafka.consumer.transfer-command.enabled`의 로컬·운영 기본값은 아직 `false`다.
 - Consumer를 명시적으로 활성화한 상태에서 처리 또는 역직렬화가 실패하면 현재 임시 정책은 offset을 넘기지 않고 Consumer를 정지한다. 자동 복구·재시도·DLT는 아직 제공하지 않는다.
 - 임시 fail-closed 정책으로 Consumer가 정지해도 현재 Actuator readiness에는 그 상태가 반영되지 않는다. Consumer 활성화 전 8단계 오류 복구 정책에서 안전한 offset 처리를 구성하고 12단계 관측성에서 readiness를 보완한다.
-- Settlement 실패는 트랜잭션 밖으로 전파해 잔액과 거래 저장을 rollback한다. AccountTransfer·AuditLog 실패 이력은 같은 트랜잭션에 저장하면 함께 rollback되므로 8단계의 별도 기록 경계에서 구현한다.
+- Settlement 실패는 트랜잭션 밖으로 전파해 잔액과 거래 저장을 rollback한다. 8-3의 감사 Service는 별도 트랜잭션을 제공하지만 아직 Consumer 실패 경로에 연결하지 않았다.
 - Settlement 트랜잭션 timeout 기본값은 10초이며 배포 환경의 DB 지연 특성에 맞춘 조정과 관측 지표는 12단계에서 보완한다.
 - Consumer 재시도 정책과 DLT는 8단계에서 구성한다.
 - 8-1에서 실패는 메시지별 시도 결과라는 조회 근거를 정했으나 실제 조회 HTTP 계약은 10단계에 남아 있다. FDS 시간·복구 범위, Slack 전달·중복 정책과 공개 배포 보안 모델도 해당 단계에서 결정해야 한다.

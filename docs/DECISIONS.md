@@ -236,7 +236,7 @@ DB commit 응답 유실처럼 결과가 불확실한 경우도 기존 완료 거
 
 ### 실패 저장 위치와 식별자
 
-실패 기록은 AccountTransfer를 억지로 만들지 않고 **AuditLog의 별도 트랜잭션**에 남긴다. 현재 AuditLog의 transfer·requestId는 nullable이므로 계좌 미존재나 JSON 해석 실패도 표현할 수 있다. 단, 현재 Entity·V1에는 아래 메시지 식별자와 중복 방어가 없으므로 후속 마이그레이션이 필요하다. 기존 V1을 고쳐 적용 이력을 바꾸지 않는다.
+실패 기록은 AccountTransfer를 억지로 만들지 않고 **AuditLog의 별도 트랜잭션**에 남긴다. AuditLog의 transfer·requestId는 nullable이므로 계좌 미존재나 JSON 해석 실패도 표현할 수 있다. 2026-09-21의 8-3에서 메시지 식별자와 중복 방어를 V2·Entity·저장 Service로 구현했다. 기존 V1과 기존 감사 행을 보존하며, Consumer 연결은 아직 하지 않았다.
 
 - 원본 식별자는 `(consumerGroup, sourceTopic, sourcePartition, sourceOffset)`이다. 재시도·DLT 복사본의 새 위치와 구분해 원본을 보존한다. 현재 단일 클러스터 범위이며, 기존 감사 데이터가 남은 채 같은 이름의 topic을 삭제·재생성하거나 다른 클러스터 기록을 섞지 않는다. 그 운영이 필요하면 클러스터·topic 세대 식별자를 확장한다.
 - 최종 실패 결정과 DLT 발행 확인은 각각의 감사 이벤트로 기록하고 `(원본 식별자, eventType)` UNIQUE로 중복 생성을 막는다. requestId 단독 UNIQUE를 AuditLog에 추가하지 않는다. 같은 업무 요청에 여러 메시지·감사 사건이 존재할 수 있다.
@@ -326,6 +326,26 @@ requestId는 성공 거래의 업무 멱등 키이고 감사 실패는 메시지
 - [Spring Kafka 3.3.16 DeadLetterPublishingRecoverer](https://github.com/spring-projects/spring-kafka/blob/v3.3.16/spring-kafka/src/main/java/org/springframework/kafka/listener/DeadLetterPublishingRecoverer.java): DLT 목적지·발행 결과 확인·예외 헤더는 정책에 맞춰 검토한다. 기본값 사용만으로 이 문서의 감사·재개 정책이 구현되지 않는다.
 - [Kafka 3.9 Consumer 설정](https://kafka.apache.org/39/configuration/consumer-configs/): poll 간격과 poll당 레코드 수를 처리 시간 예산과 함께 고려한다.
 - [Kafka 3.9 Producer 설정](https://kafka.apache.org/39/configuration/producer-configs/): max.block.ms와 delivery timeout 등의 경계를 구분한다. Future get timeout만으로 send 전체 시간을 제한했다고 설명하지 않는다.
+
+## 8-4 DLT 발행기 — 부분 구현
+
+`TransferDltPublisher`는 정상 명령의 네 필드 JSON을 직접 bytes로 변환하고, 해석 실패 메시지는 `publishRaw`에 제공된 key/value bytes를 그대로 전송한다. raw 배열은 복사하며 null은 null로 보존한다. 역직렬화 오류에서 원본 bytes를 추출하는 책임은 이후 복구 호출부에 있다. 임의 타입으로의 변환이나 입력 헤더의 예외 객체 역직렬화를 발행기에서 수행하지 않는다.
+
+DLT 전용 factory/template는 기존 ProducerFactory의 연결·보안 설정을 복사한 뒤 key/value ByteArraySerializer·acks=all·idempotence와 max.block.ms를 명시한다. 별도 KafkaTemplate Bean으로 등록하면 Boot의 기존 명령 Producer 자동 구성이 물러날 수 있어 private 자원으로 소유하고 종료 시 정리한다. 기존 HTTP 발행기·Consumer는 변경하지 않는다.
+
+허용 헤더는 `dlt-original-consumer-group`, `dlt-original-topic`, `dlt-original-partition`(4-byte big endian), `dlt-original-offset`(8-byte big endian), `dlt-error-code`, `dlt-created-at`, 선택적 `dlt-request-id`다. 나머지는 복사하지 않는다. 숫자 헤더 외에는 UTF-8이며 created-at은 발행 메시지를 구성한 시각이지 원본 실패 시각이나 broker ACK 시각이 아니다. 원본 partition으로 보내므로 DLT는 원본 이상의 partition 수가 필요하다.
+
+publish-timeout 기본값은 10초(허용 2ms~10s)다. metadata/buffer 대기는 예산 절반과 1초 중 작은 값으로 제한하고, 준비와 send의 경과 시간을 차감한 예산만 Future ACK 대기에 사용한다. 전송 전 metadata 대기 여유가 없거나 send가 예산을 소진한 경우도 실패다. 실제 스레드 실행·Producer 초기화·serializer의 강제 종료를 보장하지 않으며, 시간 초과는 확정 미발행이 아니다. 이 시점 검증은 mock 시계·Future 기반이고 실제 broker 장애/지연 검증은 후속 통합 테스트에서 수행한다.
+
+현재 발행기는 복구 경계에 연결하지 않았다. raw 원문을 DLT에 넣는 구현이므로 이후 Topic 접근/보존 정책이 필요하고, 오류 분류·안전한 감사 요약·원본 bytes 추출·발행 확인 감사·ACK 연결 없이 Consumer를 활성화하지 않는다.
+
+## 8-3 감사 저장 계층의 구현 경계
+
+`AuditLogService.saveMessage()`는 `REQUIRES_NEW`, `READ_COMMITTED`, timeout 10초를 사용한다. 메시지 식별 정보 없는 기존 record() 객체는 이 경로에서 거부한다. Repository가 `uk_audit_log_message_event`에 대해 `ON CONFLICT DO NOTHING`으로 저장한 뒤 별도 SELECT로 확정 행을 읽는다. READ_COMMITTED의 다음 문장에서는 동시 INSERT 승자의 commit을 볼 수 있다. 일반 UNIQUE 예외를 삼키고 rollback-only 트랜잭션을 계속 쓰는 방식은 사용하지 않는다.
+
+같은 원본 식별자·eventType이면 requestId·transferId·상태·오류 코드·정제된 요약·시도 횟수를 비교한다. 같으면 기존 기록을 반환하고, 다르면 AuditRecordConflictException으로 중단한다. 최초 저장 시각과 ID는 유지하며 재전달 시 요약이나 횟수를 새로 만들어 덮어쓰지 않는다. 조회/저장 오류와 다른 FK·CHECK 오류는 전파한다. findMessage()도 별도 읽기 트랜잭션이며 장애를 미조회로 숨기지 않는다.
+
+실제 PostgreSQL 테스트는 V1→V2 기존 행 보존, 중복과 동시 UNIQUE 대기, 충돌 거부, 별도 트랜잭션 commit과 바깥 rollback, FK 실패 rollback을 검증했다. 이 계층은 임의의 Throwable/원문을 받아 정제하지 않는다. 후속 복구 호출부가 통제된 이벤트·상태·오류 코드와 안전한 요약을 선택하고, Settlement 결과 확정 후 호출해야 한다. DLT 발행 확인 표식을 저장할 수 있다는 것과 실제 발행을 확인했다는 것은 다르며, Kafka 연결·정제·복구 순서는 후속 작업이다.
 
 ## 8-2 오류 분류기와 재시도 판단 코드
 

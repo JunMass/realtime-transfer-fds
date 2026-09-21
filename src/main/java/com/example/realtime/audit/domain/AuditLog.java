@@ -45,6 +45,21 @@ public class AuditLog {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "consumer_group", length = 255)
+    private String consumerGroup;
+
+    @Column(name = "source_topic", length = 255)
+    private String sourceTopic;
+
+    @Column(name = "source_partition")
+    private Integer sourcePartition;
+
+    @Column(name = "source_offset")
+    private Long sourceOffset;
+
+    @Column(name = "attempt_count")
+    private Integer attemptCount;
+
     protected AuditLog() {
     }
 
@@ -89,6 +104,51 @@ public class AuditLog {
         );
     }
 
+    public static AuditLog recordMessage(
+            AccountTransfer transfer,
+            UUID requestId,
+            String eventType,
+            String processingStatus,
+            String errorCode,
+            String errorMessage,
+            String consumerGroup,
+            String sourceTopic,
+            Integer sourcePartition,
+            Long sourceOffset,
+            Integer attemptCount
+    ) {
+        validateMessageText(consumerGroup, "consumerGroup");
+        validateMessageText(sourceTopic, "sourceTopic");
+        if (sourcePartition == null || sourcePartition < 0) {
+            throw new IllegalArgumentException("sourcePartition must be non-null and non-negative");
+        }
+        if (sourceOffset == null || sourceOffset < 0) {
+            throw new IllegalArgumentException("sourceOffset must be non-null and non-negative");
+        }
+        if (attemptCount == null || attemptCount < 1) {
+            throw new IllegalArgumentException("attemptCount must be non-null and positive");
+        }
+
+        AuditLog auditLog = new AuditLog(
+                transfer, requestId, eventType, processingStatus, errorCode, errorMessage
+        );
+        auditLog.consumerGroup = consumerGroup;
+        auditLog.sourceTopic = sourceTopic;
+        auditLog.sourcePartition = sourcePartition;
+        auditLog.sourceOffset = sourceOffset;
+        auditLog.attemptCount = attemptCount;
+        return auditLog;
+    }
+
+    private static void validateMessageText(String value, String fieldName) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(fieldName + " must not be blank");
+        }
+        if (value.length() > 255) {
+            throw new IllegalArgumentException(fieldName + " must not exceed 255 characters");
+        }
+    }
+
     @PrePersist
     private void onCreate() {
         createdAt = Instant.now();
@@ -124,5 +184,25 @@ public class AuditLog {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public String getConsumerGroup() {
+        return consumerGroup;
+    }
+
+    public String getSourceTopic() {
+        return sourceTopic;
+    }
+
+    public Integer getSourcePartition() {
+        return sourcePartition;
+    }
+
+    public Long getSourceOffset() {
+        return sourceOffset;
+    }
+
+    public Integer getAttemptCount() {
+        return attemptCount;
     }
 }
