@@ -1,0 +1,163 @@
+package com.example.realtime.transfer.messaging.consumer;
+
+import com.example.realtime.account.exception.AccountNotFoundException;
+import com.example.realtime.audit.domain.AuditLog;
+import com.example.realtime.audit.service.AuditLogService;
+import com.example.realtime.transfer.messaging.command.TransferCommand;
+import com.example.realtime.transfer.messaging.producer.TransferDltErrorCode;
+import com.example.realtime.transfer.messaging.recovery.TransferFailureRecoveryService;
+import com.example.realtime.transfer.service.CompletedTransferLookup;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.transaction.TransactionSystemException;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class TransferRecordProcessorTest {
+    private final TransferCommandHandler handler = mock(TransferCommandHandler.class);
+    private final CompletedTransferLookup lookup = mock(CompletedTransferLookup.class);
+    private final AuditLogService audits = mock(AuditLogService.class);
+    private final TransferFailureRecoveryService recovery = mock(TransferFailureRecoveryService.class);
+    private final TransferRecordProcessor.Pause pause = mock(TransferRecordProcessor.Pause.class);
+    private final AtomicLong clock = new AtomicLong();
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final TransferCommand command = new TransferCommand(UUID.randomUUID(), 1L, 2L, new BigDecimal("10.00"));
+    private final TransferRecordProcessor processor = new TransferRecordProcessor(handler, lookup, audits,
+            recovery, mapper, "settlement", clock::get, pause);
+
+    @AfterEach void clearInterrupt() { Thread.interrupted(); }
+
+    private ConsumerRecord<byte[], byte[]> record() throws Exception {
+        return new ConsumerRecord<>("transfer-command", 0, 7, new byte[]{49}, mapper.writeValueAsBytes(command));
+    }
+    private RuntimeException transientFailure(String state) {
+        return new RuntimeException(new SQLException("database error", state));
+    }
+
+    @Test void normalSuccessReadsMarkersBeforeSettlement() throws Exception {
+        processor.process(record());
+        var order = inOrder(audits, handler);
+        order.verify(audits).findMessage("settlement", "transfer-command", 0, 7L, "FINAL_FAILURE");
+        order.verify(audits).findMessage("settlement", "transfer-command", 0, 7L, "DLT_PUBLISHED");
+        order.verify(handler).handle(command);
+        verifyNoInteractions(recovery, lookup, pause);
+    }
+    @Test void retriesInSameSessionThenSucceeds() throws Exception {
+        doThrow(transientFailure("40P01")).doThrow(transientFailure("40001")).doNothing().when(handler).handle(command);
+        processor.process(record());
+        verify(handler, times(3)).handle(command);
+        verify(pause, times(2)).sleep(Duration.ofSeconds(1));
+        verifyNoInteractions(recovery);
+    }
+    @Test void exhaustionRecoversExactlyOnceAfterThreeAttempts() throws Exception {
+        doThrow(transientFailure("40P01")).when(handler).handle(command);
+        processor.process(record());
+        verify(handler, times(3)).handle(command);
+        verify(recovery).recoverCommand(any(), eq("settlement"), eq(TransferDltErrorCode.RETRIES_EXHAUSTED), eq(3));
+    }
+    @Test void sqlClassificationTakesPriorityOverBusinessWrapperCode() throws Exception {
+        var failure = new AccountNotFoundException();
+        failure.initCause(new SQLException("deadlock", "40P01"));
+        doThrow(failure).when(handler).handle(command);
+        processor.process(record());
+        verify(handler, times(3)).handle(command);
+        verify(recovery).recoverCommand(any(), eq("settlement"), eq(TransferDltErrorCode.RETRIES_EXHAUSTED), eq(3));
+    }
+    @Test void businessFailureDoesNotRetry() throws Exception {
+        doThrow(new AccountNotFoundException()).when(handler).handle(command);
+        processor.process(record());
+        verify(handler).handle(command);
+        verify(recovery).recoverCommand(any(), eq("settlement"), eq(TransferDltErrorCode.ACCOUNT_NOT_FOUND), eq(1));
+        verifyNoInteractions(pause);
+    }
+    @Test void uncertainCommitWithMatchingCompletedTransferSucceeds() throws Exception {
+        doThrow(new TransactionSystemException("unknown outcome")).when(handler).handle(command);
+        when(lookup.find(command)).thenReturn(CompletedTransferLookup.Result.MATCH);
+        processor.process(record());
+        verify(lookup).find(command);
+        verifyNoInteractions(recovery);
+    }
+    @Test void uncertainCommitWithoutCompletedTransferStops() throws Exception {
+        doThrow(new TransactionSystemException("unknown outcome")).when(handler).handle(command);
+        when(lookup.find(command)).thenReturn(CompletedTransferLookup.Result.ABSENT);
+        assertThatThrownBy(() -> processor.process(record())).hasMessageContaining("uncertain");
+        verifyNoInteractions(recovery);
+    }
+    @Test void completedPayloadConflictRecovers() throws Exception {
+        doThrow(new TransactionSystemException("unknown outcome")).when(handler).handle(command);
+        when(lookup.find(command)).thenReturn(CompletedTransferLookup.Result.CONFLICT);
+        processor.process(record());
+        verify(recovery).recoverCommand(any(), eq("settlement"), eq(TransferDltErrorCode.REQUEST_CONFLICT), eq(1));
+    }
+    @Test void unknownFailureStops() throws Exception {
+        var failure = new IllegalStateException("unexpected");
+        doThrow(failure).when(handler).handle(command);
+        assertThatThrownBy(() -> processor.process(record())).isSameAs(failure);
+        verifyNoInteractions(recovery, pause);
+    }
+    @Test void malformedJsonAndTombstoneRecoverRawBytes() {
+        for (byte[] value : new byte[][] {"{bad".getBytes(StandardCharsets.UTF_8), null,
+                "null".getBytes(StandardCharsets.UTF_8), "{}".getBytes(StandardCharsets.UTF_8)}) {
+            var record = new ConsumerRecord<byte[], byte[]>("transfer-command", 0, 7, null, value);
+            processor.process(record);
+            verify(recovery).recoverRaw(same(record), eq("settlement"), eq(TransferDltErrorCode.INVALID_MESSAGE), isNull(), eq(1));
+        }
+        verifyNoInteractions(handler);
+    }
+    @Test void malformedKeyPreservesBothRawParts() throws Exception {
+        var record = new ConsumerRecord<>("transfer-command", 0, 7, new byte[]{(byte) 0xff}, mapper.writeValueAsBytes(command));
+        processor.process(record);
+        verify(recovery).recoverRaw(same(record), eq("settlement"), eq(TransferDltErrorCode.INVALID_MESSAGE), isNull(), eq(1));
+        verifyNoInteractions(handler);
+    }
+    @Test void existingFailureSkipsSettlementAndResumesRecovery() throws Exception {
+        when(audits.findMessage("settlement", "transfer-command", 0, 7L, "FINAL_FAILURE"))
+                .thenReturn(Optional.of(mock(AuditLog.class)));
+        var record = record();
+        processor.process(record);
+        verify(recovery).recoverRaw(same(record), eq("settlement"), any(), isNull(), eq(1));
+        verifyNoInteractions(handler);
+    }
+    @Test void orphanConfirmationStopsBeforeSettlement() throws Exception {
+        when(audits.findMessage("settlement", "transfer-command", 0, 7L, "DLT_PUBLISHED"))
+                .thenReturn(Optional.of(mock(AuditLog.class)));
+        assertThatThrownBy(() -> processor.process(record())).hasMessageContaining("without a final failure");
+        verifyNoInteractions(handler, recovery);
+    }
+    @Test void auditLookupFailureStopsBeforeSettlement() throws Exception {
+        when(audits.findMessage(anyString(), anyString(), anyInt(), anyLong(), anyString()))
+                .thenThrow(new IllegalStateException("audit unavailable"));
+        assertThatThrownBy(() -> processor.process(record())).hasMessage("audit unavailable");
+        verifyNoInteractions(handler, recovery);
+    }
+    @Test void recoveryFailureEscapesWithoutRestartingRetryLoop() throws Exception {
+        doThrow(new AccountNotFoundException()).when(handler).handle(command);
+        when(recovery.recoverCommand(any(), anyString(), any(), anyInt())).thenThrow(new IllegalStateException("DLT unavailable"));
+        assertThatThrownBy(() -> processor.process(record())).hasMessage("DLT unavailable");
+        verify(handler).handle(command);
+    }
+    @Test void interruptedPauseRestoresFlagAndDoesNotRecover() throws Exception {
+        doThrow(transientFailure("40P01")).when(handler).handle(command);
+        doThrow(new InterruptedException()).when(pause).sleep(any());
+        assertThatThrownBy(() -> processor.process(record())).hasMessageContaining("interrupted");
+        assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        verifyNoInteractions(recovery);
+    }
+    @Test void expiredBudgetDoesNotStartAnotherAttempt() throws Exception {
+        doAnswer(invocation -> { clock.set(Duration.ofSeconds(110).toNanos()); throw transientFailure("40P01"); })
+                .when(handler).handle(command);
+        assertThatThrownBy(() -> processor.process(record())).hasMessageContaining("budget");
+        verify(handler).handle(command);
+        verifyNoInteractions(recovery);
+    }
+}

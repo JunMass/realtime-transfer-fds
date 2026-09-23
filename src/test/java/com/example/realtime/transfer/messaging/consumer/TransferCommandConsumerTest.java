@@ -1,6 +1,6 @@
 package com.example.realtime.transfer.messaging.consumer;
 
-import com.example.realtime.transfer.messaging.command.TransferCommand;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
@@ -22,29 +22,29 @@ import static org.mockito.Mockito.verify;
 class TransferCommandConsumerTest {
 
     @Mock
-    private TransferCommandHandler handler;
+    private TransferRecordProcessor handler;
 
     @Mock
     private Acknowledgment acknowledgment;
 
     @Test
     void acknowledgesAfterHandlerCompletesSuccessfully() {
-        TransferCommand command = createCommand();
+        var command = createCommand();
         TransferCommandConsumer consumer = new TransferCommandConsumer(handler);
 
         consumer.consume(command, acknowledgment);
 
         InOrder inOrder = inOrder(handler, acknowledgment);
-        inOrder.verify(handler).handle(command);
+        inOrder.verify(handler).process(command);
         inOrder.verify(acknowledgment).acknowledge();
     }
 
     @Test
     void doesNotAcknowledgeWhenHandlerFails() {
-        TransferCommand command = createCommand();
+        var command = createCommand();
         TransferCommandConsumer consumer = new TransferCommandConsumer(handler);
         RuntimeException failure = new RuntimeException("settlement failed");
-        doThrow(failure).when(handler).handle(command);
+        doThrow(failure).when(handler).process(command);
 
         assertThatThrownBy(() -> consumer.consume(command, acknowledgment))
                 .isSameAs(failure);
@@ -53,24 +53,19 @@ class TransferCommandConsumerTest {
     }
 
     @Test
-    void retryableFailureStillPropagatesWithoutRetryOrAckUntilRecoveryIsConnected() {
-        TransferCommand command = createCommand();
+    void consumerDoesNotRetryProcessorFailuresOrAcknowledgeThem() {
+        var command = createCommand();
         TransferCommandConsumer consumer = new TransferCommandConsumer(handler);
         RuntimeException failure = new RuntimeException(new SQLException("deadlock", "40P01"));
-        doThrow(failure).when(handler).handle(command);
+        doThrow(failure).when(handler).process(command);
 
         assertThatThrownBy(() -> consumer.consume(command, acknowledgment)).isSameAs(failure);
 
-        verify(handler).handle(command);
+        verify(handler).process(command);
         verify(acknowledgment, never()).acknowledge();
     }
 
-    private TransferCommand createCommand() {
-        return new TransferCommand(
-                UUID.randomUUID(),
-                1L,
-                2L,
-                new BigDecimal("10000.00")
-        );
+    private ConsumerRecord<byte[], byte[]> createCommand() {
+        return new ConsumerRecord<>("transfer-command", 0, 0, null, new byte[0]);
     }
 }

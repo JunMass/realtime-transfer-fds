@@ -2,9 +2,9 @@
 
 Kafka 기반 비동기 이체 처리와 이체 완료 후 규칙 기반 이상거래 탐지(FDS)를 목표로 하는 Spring Boot 백엔드 프로젝트입니다. 사후 탐지와 알림을 다루며, 이체 실행 전 차단이나 실제 금융기관 수준의 탐지 정확도를 보장하는 프로젝트는 아닙니다.
 
-현재 메시지 처리 흐름은 7단계 거래 완료 이벤트 경계까지 구현했습니다. 이후 8-1 오류 정책, 8-2 오류 분류·재시도 판단 코드, 8-3 AuditLog 메시지 식별자·멱등 저장/조회 계층을 작성했습니다. 8-3 관련 단위·PostgreSQL 테스트 45개가 통과했습니다. 아직 Consumer에 연결하지 않아 실제 Retry·DLT 전송·자동 실패 감사 기록은 동작하지 않습니다. 다음은 8-4 DLT 발행·복구 연결 작업입니다. 전체 목표는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행·검증 상태는 [진행 상태](docs/PROGRESS.md), 8단계 정책과 코드 적용 범위는 [설계 결정](docs/DECISIONS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
+현재 8-4 Consumer 복구 연결에 이어 8-5 Topic 초기화 스크립트·운영 절차를 작성했습니다. 실제 Topic 생성은 아직 하지 않았습니다. Consumer는 기본 비활성화이며, 다음은 8단계 전체 인수 검증과 마무리입니다. 전체 목표는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행·검증 상태는 [진행 상태](docs/PROGRESS.md), 8단계 정책과 코드 적용 범위는 [설계 결정](docs/DECISIONS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
 
-8-4는 DLT 전용 발행기까지 작성했고 관련 빠른 테스트 27개가 통과했습니다. 다음 작업은 실패 감사 저장 → DLT 발행 → 발행 확인 감사 저장의 복구 경계 연결입니다. 아직 Consumer 연결과 실제 Kafka 통합 검증 전이므로 자동 DLT 처리가 제공되는 것은 아닙니다.
+처리 흐름은 감사 표식 조회 → Settlement(최대 3회) → 성공 ACK 또는 실패 감사 저장 → DLT broker ACK → 발행 확인 감사 저장 → 원본 ACK입니다. 결과 불명·복구 장애는 offset을 넘기지 않고 정지합니다. DLT 발행과 DB 기록 사이 장애에는 DLT 중복이 가능하며 exactly-once를 보장하지 않습니다.
 
 ## 시작하기
 
@@ -31,6 +31,7 @@ docker version
 ```powershell
 Copy-Item .env.example .env
 docker compose up -d --wait
+.\scripts\Initialize-KafkaTopics.ps1
 .\gradlew.bat bootRun
 ```
 
@@ -38,7 +39,7 @@ Compose와 `local` 프로필은 프로젝트 루트의 같은 `.env` 파일을 �
 
 공유 `.env`는 `.env.example`처럼 따옴표 없는 `KEY=value` 형식만 사용합니다. 값에는 영문·숫자와 `_ . / : @ % + , = ! ? -`를 사용할 수 있습니다. 빈 줄과 줄 전체 `#` 주석은 허용하지만 공백·따옴표·인라인 주석·`$` 치환·역슬래시·중복 키는 허용하지 않습니다. Spring은 두 환경에서 다르게 해석될 문법을 발견하면 값 자체를 출력하지 않고 시작을 중단합니다. 이 제한은 로컬 공유 파일에만 적용하며 운영 비밀번호의 문자 제한은 아닙니다.
 
-Kafka Consumer는 Retry와 DLT를 구현하는 8단계 전까지 기본적으로 비활성화되어 있습니다. 따라서 애플리케이션을 실행하고 이체 요청 API가 `202 Accepted`를 반환해도 로컬 Consumer가 해당 명령을 처리하지 않습니다. 정상 Kafka→Settlement 경로는 Consumer를 테스트 범위에서만 활성화하는 통합 테스트로 검증합니다. 테스트에서 Consumer를 활성화했을 때 처리 또는 역직렬화에 실패하면 현재의 임시 fail-closed 오류 처리기가 offset을 넘기지 않고 Consumer를 정지합니다. 8단계에서는 이를 정식 Retry·DLT 정책으로 교체한 뒤 Consumer를 활성화합니다.
+Kafka Consumer는 8단계 전체 검증 전까지 기본 비활성화입니다. 따라서 이체 요청 API가 `202 Accepted`를 반환해도 로컬 Consumer가 해당 명령을 처리하지 않습니다. 명시적으로 활성화한 환경에서는 제한 재시도·감사/DLT 복구 후 ACK하며, 미확인 오류·복구 실패는 offset을 넘기지 않고 정지합니다. [Topic 준비 안내](docs/KAFKA_TOPICS.md)에 초기화·조회 전용 명령과 기존 Topic 불일치 대응을 정리했습니다. 소단계에서는 통합 테스트를 실행하지 않고 8단계 전체 종료 시 검증합니다.
 
 애플리케이션 기동 후 health endpoint는 다음 주소에서 확인할 수 있습니다.
 
@@ -127,7 +128,7 @@ $env:KAFKA_BOOTSTRAP_SERVERS = "kafka.example:9092"
 | --- | --- |
 | `PROGRESS.md` | 실제 완료 상태, 다음 작업, 최근 검증과 인수인계 요약 |
 | `PROJECT_OVERVIEW.md` 10.1~10.8절 | 8~15단계에서 결정할 사항과 완료 증거; 아직 구현되거나 확정된 정책이 아님 |
-| `DECISIONS.md` | 확정된 설계·적용 상태·선택 이유; 8-2 분류·판단과 8-3 감사 저장 구현, Consumer 미연결 |
+| `DECISIONS.md` | 확정된 설계·적용 상태·선택 이유; 8-4 Consumer 복구 연결과 보장 한계 |
 | `API_SPEC.md` | 현재 확정된 HTTP 계약; 미래 API는 해당 단계에서 확정 |
 | `STAGE_1_REVIEW.md`~`STAGE_7_REVIEW.md` | 단계별 질문·답변, 코드·테스트 근거와 한계; 7단계 예외 전파 설명 정정 포함 |
 

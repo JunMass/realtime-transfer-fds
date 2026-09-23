@@ -13,10 +13,12 @@ import com.example.realtime.transfer.messaging.producer.TransferCommandProducer;
 import com.example.realtime.transfer.repository.AccountTransferRepository;
 import com.example.realtime.transfer.service.TransferPostCommitService;
 import com.example.realtime.transfer.service.SettlementService;
+import com.example.realtime.transfer.service.CompletedTransferLookup;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -83,7 +85,10 @@ class TransferCommandConsumerIntegrationTest {
     private TransferCommandConsumer consumer;
 
     @Autowired
-    private SettlementService settlementService;
+    private TransferRecordProcessor processor;
+
+    @Autowired
+    private CompletedTransferLookup completedLookup;
 
     @Autowired
     private KafkaListenerEndpointRegistry listenerRegistry;
@@ -138,21 +143,27 @@ class TransferCommandConsumerIntegrationTest {
         verify(postCommitService, times(1))
                 .process(any(TransferCompletedEvent.class));
 
+        assertThat(completedLookup.find(command)).isEqualTo(CompletedTransferLookup.Result.MATCH);
+        assertThat(completedLookup.find(new TransferCommand(command.requestId(), source.getId(), target.getId(),
+                new BigDecimal("1.00")))).isEqualTo(CompletedTransferLookup.Result.CONFLICT);
+        assertThat(completedLookup.find(new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(),
+                command.amount()))).isEqualTo(CompletedTransferLookup.Result.ABSENT);
+
         // A second record commits in PostgreSQL, but its first ACK is interrupted.
         TransferCommand replay = new TransferCommand(UUID.randomUUID(), source.getId(),
                 target.getId(), new BigDecimal("1000.00"));
         AtomicBoolean interruptOnce = new AtomicBoolean(true);
         doAnswer(invocation -> {
-            TransferCommand received = invocation.getArgument(0);
-            if (received.requestId().equals(replay.requestId()) && interruptOnce.getAndSet(false)) {
-                new TransferCommandConsumer(settlementService).consume(received, () -> {
+            ConsumerRecord<byte[], byte[]> received = invocation.getArgument(0);
+            if (received.offset() == 1 && interruptOnce.getAndSet(false)) {
+                new TransferCommandConsumer(processor).consume(received, () -> {
                     throw new IllegalStateException("simulated interruption before offset commit");
                 });
             } else {
                 invocation.callRealMethod();
             }
             return null;
-        }).when(consumer).consume(any(TransferCommand.class), any());
+        }).when(consumer).consume(any(ConsumerRecord.class), any());
 
         producer.publish(replay);
         var container = listenerRegistry.getListenerContainer(TransferCommandConsumer.LISTENER_ID);
@@ -168,7 +179,7 @@ class TransferCommandConsumerIntegrationTest {
         container.start();
         await().atMost(Duration.ofSeconds(20))
                 .untilAsserted(() -> assertThat(committedOffset()).isEqualTo(2L));
-        verify(consumer, times(2)).consume(org.mockito.ArgumentMatchers.eq(replay), any());
+        verify(consumer, times(2)).consume(org.mockito.ArgumentMatchers.argThat(record -> record.offset() == 1), any());
         assertThat(accountTransferRepository.count()).isEqualTo(2L);
         assertThat(accountRepository.findById(source.getId()).orElseThrow().getBalance())
                 .isEqualByComparingTo("6000.00");

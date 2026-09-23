@@ -9,14 +9,9 @@ spring:
       group-id: settlement
       enable-auto-commit: false
       auto-offset-reset: earliest
-      key-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
-      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
-      properties:
-        spring.deserializer.key.delegate.class: org.apache.kafka.common.serialization.StringDeserializer
-        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
-        spring.json.value.default.type: com.example.realtime.transfer.messaging.command.TransferCommand
-        spring.json.trusted.packages: com.example.realtime.transfer.messaging.command
-        spring.json.use.type.headers: false
+      # Decode inside TransferRecordProcessor so malformed input keeps both raw byte arrays.
+      key-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
     producer:
       acks: all
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -28,6 +23,10 @@ spring:
         spring.json.add.type.headers: false
     listener:
       ack-mode: manual_immediate
+
+  datasource:
+    hikari:
+      connection-timeout: 5000
 
   jpa:
     open-in-view: false

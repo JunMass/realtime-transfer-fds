@@ -1,6 +1,6 @@
 package com.example.realtime.transfer.messaging.consumer;
 
-import com.example.realtime.transfer.messaging.command.TransferCommand;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
@@ -17,10 +17,10 @@ public class TransferCommandConsumer {
     static final String LISTENER_ID = "transfer-command-settlement";
     static final String CONTAINER_FACTORY = "transferCommandKafkaListenerContainerFactory";
 
-    private final TransferCommandHandler handler;
+    private final TransferRecordProcessor processor;
 
-    public TransferCommandConsumer(TransferCommandHandler handler) {
-        this.handler = handler;
+    public TransferCommandConsumer(TransferRecordProcessor processor) {
+        this.processor = processor;
     }
 
     @KafkaListener(
@@ -30,10 +30,10 @@ public class TransferCommandConsumer {
             containerFactory = CONTAINER_FACTORY
     )
     public void consume(
-            TransferCommand command,
+            ConsumerRecord<byte[], byte[]> record,
             Acknowledgment acknowledgment
     ) {
-        handler.handle(command);
+        processor.process(record);
         acknowledgment.acknowledge();
     }
 }

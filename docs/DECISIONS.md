@@ -201,6 +201,8 @@ H2로 대체하지 않고 Testcontainers PostgreSQL에서 Flyway, Hibernate sche
 
 ## 8-1 Kafka 오류 분류와 Retry·DLT 정책
 
+**최신 적용 상태(2026-09-23):** 아래의 설계 당시/부분 구현 기록과 구분한다. 8-4에서 Consumer 재시도·완료 재확인·실패 감사·DLT·ACK를 연결했다. 최신 구현 경계는 이 문서 마지막 절을 따른다. Topic 준비·전체 인수 검증 전이므로 Consumer 기본 활성화는 하지 않았다.
+
 결정일: 2026-09-17. **정책 설계 완료·런타임 연결 전**이다. 이후 8-2에서 오류 분류와 재시도 판단 코드를 작성했으며 적용 범위는 이 문서 마지막 절과 PROGRESS를 따른다. 현재 실행 경로는 여전히 Consumer 기본 비활성화와 `CommonContainerStoppingErrorHandler`의 임시 정지 정책을 사용한다. 아래 감사·DLT·복구 동작과 운영 시간 제한은 후속 구현 기준이며 지금 적용된 설정이 아니다.
 
 ### 오류 분류와 기본 동작
@@ -294,7 +296,7 @@ requestId는 성공 거래의 업무 멱등 키이고 감사 실패는 메시지
 ### Topic 준비·활성화와 구현 순서
 
 1. 8-2에서 오류 분류·제한 횟수·기본 정지 정책을 빠른 단위 테스트로 구현한다. 2026-09-11 리뷰의 소수 ID, Producer 전체 대기, HTTP 오류 상태, 실제 `.env` 파일 해석 문제는 2026-09-16에 보완했다.
-2. 감사 메시지 식별자·UNIQUE·두 영속 표식과 조회 경계를 마이그레이션·저장 서비스로 구현한다. 실제 PostgreSQL 검증이 필요한 변경은 그 시점에 최소 범위를 먼저 안내한다.
+2. 감사 메시지 식별자·UNIQUE·두 영속 표식과 조회 경계를 마이그레이션·저장 서비스로 구현한다. 통합 검증은 대단계 전체 종료 시 수행한다. 소단계 중 예외 실행은 필요 이유·범위를 설명하고 사용자의 명시적인 사전 동의를 받은 경우만 허용한다.
 3. DLT serializer·발행 성공 확인·재개 경로와 recovered offset 처리를 연결한다. 설정만 추가하고 실패 레코드를 단순 ACK하는 구현으로 끝내지 않는다.
 4. 로컬은 명시적 Topic 초기화 절차, 운영은 배포 전 관리 절차로 원본·DLT를 생성한다. 암묵적인 auto-create에 의존하지 않는다. 초기 로컬은 양쪽 3 partitions·replication factor 1이며 원본 partition 번호로 DLT에 보낸다. DLT partition 수는 원본 이상이어야 한다. 단일 broker의 가용성 한계는 유지한다.
 5. 오류 처리·재개 통합 검증과 아래 완료 증거를 확인한 뒤 활성화한다. 최소 운영 확인은 Listener 실행 상태, group committed offset·lag, 원본 식별자별 감사 표식과 DLT 조회다. readiness UP만으로 정상 소비를 판정하지 않는다. 정지 시에는 원인 조치·영속 상태 확인 후 재시작하고 무조건 offset을 건너뛰지 않는다.
@@ -337,7 +339,19 @@ DLT 전용 factory/template는 기존 ProducerFactory의 연결·보안 설정�
 
 publish-timeout 기본값은 10초(허용 2ms~10s)다. metadata/buffer 대기는 예산 절반과 1초 중 작은 값으로 제한하고, 준비와 send의 경과 시간을 차감한 예산만 Future ACK 대기에 사용한다. 전송 전 metadata 대기 여유가 없거나 send가 예산을 소진한 경우도 실패다. 실제 스레드 실행·Producer 초기화·serializer의 강제 종료를 보장하지 않으며, 시간 초과는 확정 미발행이 아니다. 이 시점 검증은 mock 시계·Future 기반이고 실제 broker 장애/지연 검증은 후속 통합 테스트에서 수행한다.
 
-현재 발행기는 복구 경계에 연결하지 않았다. raw 원문을 DLT에 넣는 구현이므로 이후 Topic 접근/보존 정책이 필요하고, 오류 분류·안전한 감사 요약·원본 bytes 추출·발행 확인 감사·ACK 연결 없이 Consumer를 활성화하지 않는다.
+발행기 첫 작업 당시에는 복구 경계에 연결하지 않았다. 2026-09-23에 아래 복구 서비스가 감사 저장과 발행기를 연결했지만 Consumer에는 여전히 미연결이다. raw 원문을 DLT에 넣는 구현이므로 Topic 접근/보존 정책이 필요하고, 오류 분류·원본 bytes 추출·완료 거래 재확인·ACK 연결과 통합 검증 없이 Consumer를 활성화하지 않는다.
+
+## 8-4 복구 서비스 — 부분 구현 (2026-09-23)
+
+`TransferFailureRecoveryService`는 실패가 확정된 정상 명령 또는 호출부가 추출한 raw bytes를 받는다. 분류기의 RECHECK_COMPLETED 결과를 해석하거나 Settlement의 commit 여부를 확정하지 않으므로, 그 재확인은 반드시 호출 전에 끝나야 한다. 자체적으로 Kafka ACK를 수행하지 않는다.
+
+복구 이벤트 계약은 FINAL_FAILURE/FAILED와 DLT_PUBLISHED/SENT다. 실패 기록은 통제된 오류 코드·고정된 안전 요약·처리 세션 횟수를 저장한다. 발행 확인 기록은 실패와 같은 requestId·transfer·코드·횟수에 errorMessage=NULL을 사용한다. 코드·요약에 raw 메시지나 예외 상세를 사용하지 않는다.
+
+두 감사 표식을 먼저 읽고, 없으면 최종 실패부터 저장한다. 실패만 있으면 그 확정 기록으로 DLT 발행과 확인 저장을 재개한다. 이때 새 전달의 오류 코드·횟수로 기존 결정을 바꾸지 않는다. 둘 다 있으면 업무·DLT를 재실행하지 않고 ALREADY_RECORDED를 반환한다. 확인만 있거나 표식이 서로 모순되면 중단한다. nullable requestId는 허용하지만 현재 메시지에서 확인된 ID가 기존 실패와 다르면 중단한다.
+
+`Propagation.NEVER`는 복구 전체를 바깥 DB 트랜잭션으로 감싸는 호출을 거부한다. 별도 Bean인 AuditLogService가 각 기록을 REQUIRES_NEW로 commit하며 Kafka 전송은 그 사이에 실행된다. 저장·조회·발행 예외는 전파하고 단계 사이의 thread interrupt도 유지한 채 중단한다. 정상 반환은 복구 서비스의 기록 단계 완료이며 아직 실제 offset 처리와 연결하지 않았다.
+
+발행 성공 직후 확인 저장 실패는 DLT 중복 가능성을 남긴다. 감사 UNIQUE는 DLT 전송의 exactly-once나 동시 복구 선점을 제공하지 않는다. 두 조회 사이의 동시 변경 때문에 보수적으로 중단할 수도 있다. 이번 테스트는 mock의 호출 순서·실패 전파·재개 판단과 트랜잭션 선언을 확인하며 실제 DB commit, Kafka ACK, 재할당 경합은 후속 통합 검증에서 확인한다.
 
 ## 8-3 감사 저장 계층의 구현 경계
 
@@ -360,4 +374,26 @@ publish-timeout 기본값은 10초(허용 2ms~10s)다. metadata/buffer 대기는
 
 [분류기 테스트](../src/test/java/com/example/realtime/transfer/messaging/consumer/TransferFailureClassifierTest.java)는 래핑·SQL 원인 우선순위·이름 있는 UNIQUE·결과 불명·입력/업무 오류·interrupt·원인 순환을 다룬다. [정책 테스트](../src/test/java/com/example/realtime/transfer/messaging/consumer/TransferRetryPolicyTest.java)는 종류가 다른 오류의 3회 제한, 즉시 복구/정지/재확인, 메시지별 횟수와 중단 판단을 다룬다. 기존 Account·Consumer 테스트도 구체적 한도 예외와 미연결 상태의 예외 전파·ACK 미호출을 확인하도록 보강했다. 실행 결과는 PROGRESS에 별도로 기록한다.
 
-120초 운영 목표와 실제 대기·새 트랜잭션·DLT·offset 연결, 재시작 후 영속 복구는 아직 구현하지 않았다. 1~7단계 후속 리뷰 항목은 2026-09-16에 보완했지만, 이 단위 정책 구현만으로 Consumer를 활성화하지 않는다.
+8-2 작성 당시에는 120초 운영 목표와 실제 대기·새 트랜잭션·DLT·offset 연결, 재시작 후 영속 복구를 구현하지 않았다. 이후 적용 상태는 아래 8-4 절을 따른다.
+
+## 8-4 Consumer 처리·복구 연결 — 2026-09-23
+
+`TransferCommandConsumer`는 원본 ConsumerRecord를 `TransferRecordProcessor`에 전달하고 정상 반환 뒤에만 ACK한다. Processor는 `Propagation.NEVER`로 바깥 트랜잭션을 거부한다. 매번 별도 Settlement 프록시를 호출하여 최대 3회·고정 1초로 재시도하며 예외 종류가 달라져도 세션 횟수를 유지한다. 감사 조회·복구 자체의 예외는 Settlement 재시도 catch 밖으로 전파한다.
+
+처음에 두 감사 표식을 조회한다. 실패 표식이 있으면 Settlement/재분류를 생략하고 기존 결정으로 복구를 재개한다. 발행 확인만 있으면 정지한다. 두 표식이 확정되어 있으면 DLT를 반복하지 않고 ACK 경계로 돌아간다.
+
+결과 불명 또는 requestId UNIQUE 분류는 원래 Settlement 트랜잭션 종료 후 `CompletedTransferLookup`의 REQUIRES_NEW/readOnly/10초 조회로 확인한다. COMPLETED와 같은 payload이면 성공, COMPLETED이지만 다른 payload이면 충돌 이관, 미존재·예상 밖 상태·조회 실패이면 정지한다. 미존재를 rollback의 확정 증거로 오해하지 않는다.
+
+수신은 **ByteArrayDeserializer + Processor 내부 명시적 JSON 해석**으로 바꿨다. 이전 ErrorHandlingDeserializer의 예외 헤더에서 원문을 추출하는 대신, key/value 둘 다 원본 bytes로 유지하여 동일한 처리/복구/ACK 경계를 사용한다. 잘못된 UTF-8 key·JSON·생성자 검증 실패·null/tombstone·후행 JSON은 INVALID_MESSAGE로 raw 이관한다. 파서 설정 오류는 중단하고 원문이나 파서 예외 상세를 감사 기록에 넣지 않는다. 정상 명령의 신규 업무 실패는 기존 네 필드 JSON 발행 경로, 이미 실패 표식이 있는 재전달은 원본 raw 경로로 복구한다. 입력 헤더는 복사하지 않는다. 이는 DLT payload가 항상 정규화된 JSON이라는 계약이 아니다.
+
+전용 factory는 max.poll.records=1, max.poll.interval.ms=300000, auto commit=false, MANUAL_IMMEDIATE, sync commit/10초를 명시한다. Hikari 연결 획득 대기는 5초다. Processor는 단조 시계의 120초 목표 예산에서 새 Settlement 시도에 15초 여유가 없으면 정지한다. 실행 중 메서드의 강제 취소나 모든 호출을 포함한 절대 120초 상한은 아니다. 기존 CommonContainerStoppingErrorHandler는 이제 미확인/복구 실패의 최종 정지 경계로 남는다.
+
+검증은 PROGRESS의 실제 명령·결과를 따른다. 감사/DLT/offset의 원자성, 동시 복구 선점, 모든 재할당 경합, DLT exactly-once는 보장하지 않는다. Topic 준비·전체 인수 시나리오와 단계 전체 빌드 전까지 기본 비활성화를 유지한다.
+
+## 8-5 명시적 Topic 준비 — 2026-09-23
+
+로컬은 PowerShell 초기화 스크립트로 없는 Topic만 생성한다. 원본·DLT 각각 3 partitions/replication factor 1, cleanup.policy=delete, retention.bytes=-1과 보존 기간 7일/14일을 명시한다. Compose broker의 auto-create는 비활성화하도록 설정 파일을 변경했다. 실행 중 broker 반영·실제 생성은 아직 수행하지 않았다.
+
+기존 Topic은 생성 전에 모두 검사하고 설정 불일치 시 중단한다. 자동 alter/delete나 파티션 증설을 제공하지 않는다. 재실행은 멱등적인 준비 절차이지만 두 Topic 생성의 원자성을 보장하지 않는다. `-CheckOnly`는 조회만 한다. 기본값 상속 대신 명시적인 Topic override를 요구하여 다른 PC의 broker 기본값 차이에 의존하지 않는다.
+
+운영은 배포 담당자의 인증된 관리 절차로 준비하며 로컬 스크립트를 재사용하지 않는다. 보존·용량·권한·복제/ISR 조건은 별도로 확정한다. [Topic 준비 안내](KAFKA_TOPICS.md)에 실행과 불일치 대응을 기록했다. 이번에는 Docker 대역 기반 빠른 스크립트 검증만 수행하며 실제 Topic/CLI/전체 통합 검증은 8단계 종료 시 수행한다.

@@ -5,6 +5,19 @@ import com.example.realtime.support.PostgreSqlTestcontainersConfiguration;
 import com.example.realtime.transfer.messaging.command.TransferCommand;
 import com.example.realtime.transfer.messaging.producer.TransferCommandProducer;
 import com.example.realtime.transfer.repository.AccountTransferRepository;
+import com.example.realtime.audit.repository.AuditLogRepository;
+import com.example.realtime.audit.service.AuditLogService;
+import com.example.realtime.transfer.messaging.producer.TransferDltPublisher;
+import com.example.realtime.transfer.service.SettlementService;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import java.util.List;
+import java.nio.charset.StandardCharsets;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -65,8 +78,13 @@ class TransferCommandConsumerFailureIntegrationTest {
     @Autowired
     private KafkaContainer kafkaContainer;
 
+    @Autowired private AuditLogRepository audits;
+    @MockitoSpyBean private TransferDltPublisher dltPublisher;
+    @MockitoSpyBean private SettlementService settlement;
+    @MockitoSpyBean private AuditLogService auditService;
+
     @Test
-    void stopsConsumerWithoutCommittingOffsetWhenSettlementFails() throws Exception {
+    void recoversBusinessFailureAndCommitsOffsetAfterBothAudits() throws Exception {
         awaitConsumerRunning();
         TransferCommand command = new TransferCommand(
                 UUID.randomUUID(),
@@ -77,19 +95,93 @@ class TransferCommandConsumerFailureIntegrationTest {
 
         producer.publish(command);
 
-        awaitConsumerStopped();
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
         assertThat(accountTransferRepository.findByRequestId(command.requestId())).isEmpty();
-        assertThat(committedOffset()).isLessThan(1L);
+        assertThat(listenerContainer().isRunning()).isTrue();
+        assertThat(audits.findAll()).extracting("eventType").containsExactlyInAnyOrder("FINAL_FAILURE", "DLT_PUBLISHED");
+        assertThat(readDlt(1).get(0).headers().lastHeader("dlt-error-code").value())
+                .isEqualTo("ACCOUNT_NOT_FOUND".getBytes(StandardCharsets.UTF_8));
+        verify(settlement).handle(command);
     }
 
     @Test
-    void stopsConsumerWithoutCommittingOffsetForMalformedJson() throws Exception {
+    void preservesMalformedJsonInDltAndCommitsOffset() throws Exception {
         awaitConsumerRunning();
 
         publishRaw("{not-valid-json");
 
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+        assertThat(audits.findAll()).hasSize(2).allSatisfy(audit -> assertThat(audit.getRequestId()).isNull());
+        var dlt = readDlt(1).get(0);
+        assertThat(dlt.value()).isEqualTo("{not-valid-json".getBytes(StandardCharsets.UTF_8));
+        assertThat(dlt.key()).isEqualTo("malformed".getBytes(StandardCharsets.UTF_8));
+        verify(settlement, never()).handle(any());
+    }
+
+    @Test
+    void dltFailureStopsAndRestartSkipsSettlement() throws Exception {
+        doThrow(new IllegalStateException("simulated broker failure")).doCallRealMethod()
+                .when(dltPublisher).publishCommand(any(), anyString(), any());
+        var command = new TransferCommand(UUID.randomUUID(), 999999L, 1000000L, new BigDecimal("1000.00"));
+        producer.publish(command);
         awaitConsumerStopped();
         assertThat(committedOffset()).isLessThan(1L);
+        assertThat(audits.findAll()).extracting("eventType").containsExactly("FINAL_FAILURE");
+        listenerContainer().start();
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+        verify(settlement).handle(command);
+        assertThat(audits.count()).isEqualTo(2);
+        assertThat(readDlt(1)).hasSize(1);
+    }
+
+    @Test
+    void confirmationFailureStopsThenAllowsDuplicateDltOnRestart() throws Exception {
+        doAnswer(invocation -> {
+            com.example.realtime.audit.domain.AuditLog audit = invocation.getArgument(0);
+            if ("DLT_PUBLISHED".equals(audit.getEventType())) throw new IllegalStateException("simulated confirmation failure");
+            return invocation.callRealMethod();
+        }).when(auditService).saveMessage(any());
+        publishRaw("{not-valid-json");
+        awaitConsumerStopped();
+        assertThat(committedOffset()).isLessThan(1L);
+        assertThat(audits.count()).isEqualTo(1);
+        doCallRealMethod().when(auditService).saveMessage(any());
+        listenerContainer().start();
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+        assertThat(audits.count()).isEqualTo(2);
+        assertThat(readDlt(2)).hasSize(2);
+        verify(settlement, never()).handle(any());
+    }
+
+    @Test
+    void unknownFailureStopsWithoutAuditDltOrOffset() throws Exception {
+        doThrow(new IllegalStateException("unexpected state")).when(settlement).handle(any());
+        producer.publish(new TransferCommand(UUID.randomUUID(), 1L, 2L, new BigDecimal("10.00")));
+        awaitConsumerStopped();
+        assertThat(committedOffset()).isLessThan(1L);
+        assertThat(audits.count()).isZero();
+        verify(dltPublisher, never()).publishCommand(any(), anyString(), any());
+        verify(dltPublisher, never()).publishRaw(any(), anyString(), any(), any());
+    }
+
+    private List<ConsumerRecord<byte[], byte[]>> readDlt(int expected) {
+        Map<String, Object> props = new HashMap<>();
+        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafkaContainer.getBootstrapServers());
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, "dlt-test-" + UUID.randomUUID());
+        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+        props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class);
+        props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class);
+        try (var consumer = new KafkaConsumer<byte[], byte[]>(props)) {
+            var partition = new TopicPartition("transfer-command-dlt", 0);
+            consumer.assign(List.of(partition));
+            consumer.seekToBeginning(List.of(partition));
+            var records = new java.util.ArrayList<ConsumerRecord<byte[], byte[]>>();
+            await().atMost(Duration.ofSeconds(15)).until(() -> {
+                consumer.poll(Duration.ofMillis(200)).forEach(records::add);
+                return records.size() >= expected;
+            });
+            return records;
+        }
     }
 
     private void awaitConsumerRunning() {
@@ -147,6 +239,10 @@ class TransferCommandConsumerFailureIntegrationTest {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class ConsumerTestConfiguration {
+
+        @Bean NewTopic transferDltTopic() {
+            return TopicBuilder.name("transfer-command-dlt").partitions(1).replicas(1).build();
+        }
 
         @Bean
         NewTopic transferCommandTopic() {
