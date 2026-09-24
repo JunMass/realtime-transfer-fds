@@ -1,12 +1,14 @@
 # 진행 상태
 
-최종 갱신: 2026-09-23
+최종 갱신: 2026-09-24
 
 ## 현재 단계
 
-8단계: Kafka 오류 처리 — **8-5 Topic 준비 코드·문서 작성, 전체 종료 검증 전**
+8단계: Kafka 오류 처리 — **인수 테스트 보완 중, WSL 준비·전체 종료 검증 대기**
 
 8-4의 DLT 발행·복구 서비스와 Consumer의 오류 분류·제한 재시도·완료 재확인·ACK 연결을 구현했다. 8-5에서는 Topic 초기화 스크립트와 운영 절차를 작성했다. 실제 Topic 생성·전체 인수 검증·Consumer 기본 활성화는 아직 남아 있다.
+
+2026-09-24에 통합 테스트 6개와 단위 테스트 4개를 추가했다. 관련 단위 테스트 144개와 대역 스크립트 7개 시나리오는 통과했다. 실제 통합 테스트는 이 PC의 WSL 미설치로 실행하지 못했다. 인수 항목별 근거·미검증 범위·재개 절차는 [8단계 인수 현황](STAGE_8_ACCEPTANCE.md)에 기록한다.
 
 최신 전체 clean build 기준은 여전히 9월 16일 안정화다. 이후 변경은 각 절의 범위별 검증 기록을 따른다. 8-4 복구 경로는 Consumer를 명시적으로 활성화했을 때 적용되며 로컬·운영 기본값은 false로 유지한다.
 
@@ -182,6 +184,23 @@
 - 2026-09-13 문서 작업: `STAGE_1_REVIEW.md`~`STAGE_6_REVIEW.md`에 총 60개 예상 면접 질문(단계별 8·8·10·10·12·12개)과 모범 답변·꼬리질문, 구현·테스트 근거, 대안·한계와 1~2분 설명 예시를 추가하고 README에 단계별 진입 링크 구성
 
 ## 최근 검증
+
+### 2026-09-24 인수 테스트 보완
+
+- `TransferCommandConsumerFailureIntegrationTest`에 실제 SQL 쓰기 후 rollback 재시도·3회 소진·뒤 레코드 순서, 최초 감사 저장 실패, 복구 후 ACK 실패·재전달, 같은 requestId 새 메시지와 DLT 재발행 등 6개 테스트를 추가했다. SQLState·감사 장애·ACK 장애는 주입한다. 실행 전에 컴파일만 확인했으며 실제 통합 성공을 주장하지 않는다.
+- `TransferRecordProcessorTest`에 느린 감사 조회 예산, 결과 불명 조회 실패, 예산 이후 정상 반환, 재전달 시 세션 초기화 등 4개 테스트를 추가했다.
+- sandbox에서 첫 Gradle 실행은 캐시 `spring-web` JAR의 AccessDeniedException으로 중단됐다. 권한이 있는 환경에서 다음 명령을 실행해 성공: 22초, 8개 클래스·144개 테스트, 실패·오류·건너뜀 0개.
+
+```powershell
+$env:JAVA_HOME = Join-Path $PWD '.gradle/verification-jdk/jdk-21.0.12.1+1'
+$env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
+.\gradlew.bat compileJava compileTestJava test --tests '*TransferRecordProcessorTest' --tests '*TransferFailureRecoveryServiceTest' --tests '*TransferDltPublisherTest' --tests '*TransferDltPublisherConfigurationTest' --tests '*TransferCommandConsumerTest' --tests '*TransferFailureClassifierTest' --tests '*TransferRetryPolicyTest' --tests '*AuditLogTest'
+```
+
+- 순서 검증 시나리오를 마지막으로 추가한 후 같은 임시 JDK 환경에서 `.\gradlew.bat compileTestJava` 재실행 성공(10초). 이후 테스트 소스 변경 없음.
+- `.\scripts\Test-KafkaTopicProvisioning.ps1` 성공: 대역 기반 7개 시나리오이며 실제 Topic 생성은 하지 않았다.
+- 사용자별 Docker Desktop을 발견해 시작했으나 `docker version`은 Linux Engine named pipe 미존재로 실패했다. `wsl --status`와 사용자 확인에서 WSL 미설치를 확인했다. PostgreSQL·Kafka 통합 테스트, 전체 `clean build`, 실제 Topic 초기화는 실행하지 않았다. WSL 설치·재부팅·기존 `.env` 변경도 하지 않았다.
+- 인수표와 재개 절차는 [STAGE_8_ACCEPTANCE.md](STAGE_8_ACCEPTANCE.md)를 따른다. 기존 1~6단계 복습 문서는 사용자 요청에 따라 그대로 두었다. 8단계 전체 완료 및 Consumer 활성화 판단은 보류한다.
 
 - 2026-09-17 8-2 착수 시 `./gradlew.bat --version`과 아래 범위의 컴파일·테스트 명령은 JAVA_HOME/PATH의 Java 부재로 시작하지 못했다. 추가 탐색에서 CLion 내장 Java 17.0.10을 발견했지만 프로젝트의 Java 21 toolchain 요구와 달랐다.
 - 공식 Adoptium API에서 Temurin 21.0.12.1+1 Windows JDK를 받아 제공된 SHA-256과 대조 후 `.gradle/verification-jdk/jdk-21.0.12.1+1`에 준비했다. 이 폴더와 Gradle 캐시는 Git 제외 대상이며 시스템 PATH·영구 JAVA_HOME은 변경하지 않았다. 다른 PC에는 전달되지 않으므로 그 PC의 JDK 21을 사용한다.
@@ -425,6 +444,8 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 ## 다음 작업
 
 8단계 전체 구현 마무리와 인수 검증
+
+- 2026-09-24 현재: [인수 현황](STAGE_8_ACCEPTANCE.md)의 남은 실제 재할당 경합·결과 불명/UNIQUE 재확인 연결·raw 입력/발행 지연 검증을 보완한다. WSL과 Docker Engine 준비 후 새 통합 테스트를 포함한 종료 검증을 실행한다. 단위 테스트 통과만으로 대단계 완료로 표시하지 않는다.
 
 - 남은 인수 시나리오의 테스트 코드 보완을 마친 뒤, 대단계 종료 검증으로 Topic 초기화·반복 실행·조회 전용·실제 설정 반영을 확인한다. 소단계에서는 Docker·통합 테스트를 실행하지 않는다.
 - 8-1 인수표의 전체 시나리오를 점검한다. 특히 실제 재시도 트랜잭션·재할당 경합·장시간 처리·감사 저장 실패와 복구 ACK 실패·같은 requestId 새 메시지 처리를 보완한다.

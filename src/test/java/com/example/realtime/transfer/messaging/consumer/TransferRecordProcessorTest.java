@@ -160,4 +160,42 @@ class TransferRecordProcessorTest {
         verify(handler).handle(command);
         verifyNoInteractions(recovery);
     }
+
+    @Test void slowAuditLookupConsumesBudgetBeforeFirstSettlement() throws Exception {
+        when(audits.findMessage(anyString(), anyString(), anyInt(), anyLong(), anyString()))
+                .thenAnswer(invocation -> {
+                    clock.set(Duration.ofSeconds(106).toNanos());
+                    return Optional.empty();
+                });
+        assertThatThrownBy(() -> processor.process(record())).hasMessageContaining("budget");
+        verifyNoInteractions(handler, lookup, recovery);
+    }
+
+    @Test void uncertainOutcomeLookupFailureDoesNotBecomeFinalFailure() throws Exception {
+        doThrow(new TransactionSystemException("unknown outcome")).when(handler).handle(command);
+        when(lookup.find(command)).thenThrow(new IllegalStateException("lookup unavailable"));
+        assertThatThrownBy(() -> processor.process(record())).hasMessage("lookup unavailable");
+        verify(handler).handle(command);
+        verifyNoInteractions(recovery, pause);
+    }
+
+    @Test void successfulCallBeyondBudgetIsNotRetroactivelyTurnedIntoFailure() throws Exception {
+        doAnswer(invocation -> {
+            clock.set(Duration.ofSeconds(130).toNanos());
+            return null;
+        }).when(handler).handle(command);
+        processor.process(record());
+        verify(handler).handle(command);
+        verifyNoInteractions(recovery, lookup);
+    }
+
+    @Test void redeliveryStartsNewRetrySessionAfterInterruptedAttempt() throws Exception {
+        doThrow(transientFailure("40P01")).when(handler).handle(command);
+        doThrow(new InterruptedException()).doNothing().when(pause).sleep(any());
+        assertThatThrownBy(() -> processor.process(record())).hasMessageContaining("interrupted");
+        assertThat(Thread.interrupted()).isTrue();
+        processor.process(record());
+        verify(handler, times(4)).handle(command);
+        verify(recovery).recoverCommand(any(), eq("settlement"), eq(TransferDltErrorCode.RETRIES_EXHAUSTED), eq(3));
+    }
 }

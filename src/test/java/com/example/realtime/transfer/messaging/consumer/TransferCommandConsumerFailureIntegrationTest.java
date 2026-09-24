@@ -9,6 +9,16 @@ import com.example.realtime.audit.repository.AuditLogRepository;
 import com.example.realtime.audit.service.AuditLogService;
 import com.example.realtime.transfer.messaging.producer.TransferDltPublisher;
 import com.example.realtime.transfer.service.SettlementService;
+import com.example.realtime.account.domain.Account;
+import com.example.realtime.account.repository.AccountRepository;
+import com.example.realtime.transfer.event.TransferCompletedEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.jdbc.core.JdbcTemplate;
+import java.sql.SQLException;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -82,6 +92,166 @@ class TransferCommandConsumerFailureIntegrationTest {
     @MockitoSpyBean private TransferDltPublisher dltPublisher;
     @MockitoSpyBean private SettlementService settlement;
     @MockitoSpyBean private AuditLogService auditService;
+    @MockitoSpyBean private TransferCommandConsumer consumer;
+    @Autowired private TransferRecordProcessor processor;
+    @Autowired private AccountRepository accounts;
+    @Autowired private TransactionFailureProbe transactionProbe;
+
+    @Test
+    void retriesRolledBackTransactionsWithDifferentErrorsThenCommitsOnce() throws Exception {
+        var source = saveAccount("10000.00");
+        var target = saveAccount("5000.00");
+        var command = new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(), new BigDecimal("1000.00"));
+        transactionProbe.failuresRemaining.set(2);
+
+        producer.publish(command);
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+        assertThat(transactionProbe.transactionIds).hasSize(3).doesNotHaveDuplicates();
+        assertThat(transactionProbe.attemptTimes.get(1) - transactionProbe.attemptTimes.get(0))
+                .isGreaterThanOrEqualTo(Duration.ofSeconds(1).toNanos());
+        assertThat(transactionProbe.attemptTimes.get(2) - transactionProbe.attemptTimes.get(1))
+                .isGreaterThanOrEqualTo(Duration.ofSeconds(1).toNanos());
+        assertBalances(source, target, "9000.00", "6000.00");
+        assertThat(accountTransferRepository.count()).isEqualTo(1);
+        assertThat(audits.count()).isZero();
+        verify(settlement, times(3)).handle(command);
+        verify(dltPublisher, never()).publishCommand(any(), anyString(), any());
+    }
+
+    @Test
+    void pendingTransactionAndRetryDoNotLetNextRecordAdvanceOffset() throws Exception {
+        var source = saveAccount("10000.00");
+        var target = saveAccount("5000.00");
+        var first = new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(), new BigDecimal("1000.00"));
+        var second = new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(), new BigDecimal("2000.00"));
+        transactionProbe.failuresRemaining.set(1);
+        transactionProbe.entered = new CountDownLatch(1);
+        transactionProbe.release = new CountDownLatch(1);
+        producer.publish(first);
+        try {
+            assertThat(transactionProbe.entered.await(15, TimeUnit.SECONDS)).isTrue();
+            producer.publish(second);
+            await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(3)).untilAsserted(() -> {
+                assertThat(committedOffset()).isLessThan(1L);
+                assertThat(accountTransferRepository.count()).isZero();
+                assertBalances(source, target, "10000.00", "5000.00");
+                verify(settlement, never()).handle(second);
+            });
+        } finally {
+            transactionProbe.release.countDown();
+        }
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(2L));
+        var order = inOrder(settlement);
+        order.verify(settlement, times(2)).handle(first);
+        order.verify(settlement).handle(second);
+        assertBalances(source, target, "7000.00", "8000.00");
+        assertThat(accountTransferRepository.count()).isEqualTo(2);
+        assertThat(audits.count()).isZero();
+    }
+
+    @Test
+    void exhaustedTransactionsRollbackBeforeFailureAuditAndDlt() throws Exception {
+        var source = saveAccount("10000.00");
+        var target = saveAccount("5000.00");
+        var command = new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(), new BigDecimal("1000.00"));
+        transactionProbe.failuresRemaining.set(3);
+
+        producer.publish(command);
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+        assertThat(transactionProbe.transactionIds).hasSize(3).doesNotHaveDuplicates();
+        assertBalances(source, target, "10000.00", "5000.00");
+        assertThat(accountTransferRepository.count()).isZero();
+        assertThat(audits.findAll()).hasSize(2).allSatisfy(audit -> {
+            assertThat(audit.getAttemptCount()).isEqualTo(3);
+            assertThat(audit.getErrorCode()).isEqualTo("RETRIES_EXHAUSTED");
+        });
+        assertThat(readDlt(1)).hasSize(1);
+        verify(settlement, times(3)).handle(command);
+    }
+
+    @Test
+    void initialAuditFailureStopsBeforeDltAndRestartProcessesAgain() throws Exception {
+        doThrow(new IllegalStateException("simulated audit storage failure"))
+                .when(auditService).saveMessage(any());
+        var command = new TransferCommand(UUID.randomUUID(), 999999L, 1000000L, new BigDecimal("1000.00"));
+        producer.publish(command);
+        awaitConsumerStopped();
+        assertThat(committedOffset()).isLessThan(1L);
+        assertThat(audits.count()).isZero();
+        verify(dltPublisher, never()).publishCommand(any(), anyString(), any());
+        doCallRealMethod().when(auditService).saveMessage(any());
+        listenerContainer().start();
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+        assertThat(audits.count()).isEqualTo(2);
+        verify(settlement, times(2)).handle(command);
+        assertThat(readDlt(1)).hasSize(1);
+    }
+
+    @Test
+    void ackFailureAfterRecoveryReplaysWithoutRepeatingSettlementOrDlt() throws Exception {
+        var interruptOnce = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            ConsumerRecord<byte[], byte[]> received = invocation.getArgument(0);
+            if (interruptOnce.getAndSet(false)) {
+                new TransferCommandConsumer(processor).consume(received, () -> {
+                    throw new IllegalStateException("simulated recovery ACK failure");
+                });
+            } else {
+                invocation.callRealMethod();
+            }
+            return null;
+        }).when(consumer).consume(any(ConsumerRecord.class), any());
+        var command = new TransferCommand(UUID.randomUUID(), 999999L, 1000000L, new BigDecimal("1000.00"));
+        producer.publish(command);
+        awaitConsumerStopped();
+        assertThat(committedOffset()).isLessThan(1L);
+        assertThat(audits.count()).isEqualTo(2);
+        var originalIds = audits.findAll().stream().map(audit -> audit.getId()).toList();
+        listenerContainer().start();
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+        assertThat(audits.findAll()).extracting("id").containsExactlyInAnyOrderElementsOf(originalIds);
+        verify(settlement).handle(command);
+        verify(dltPublisher).publishCommand(any(), anyString(), any());
+        verify(dltPublisher, never()).publishRaw(any(), anyString(), any(), any());
+        verify(consumer, times(2)).consume(any(ConsumerRecord.class), any());
+    }
+
+    @Test
+    void newMessageAndManualDltReplayWithSameRequestIdCanSucceedOnlyOnce() throws Exception {
+        var source = saveAccount("100.00");
+        var target = saveAccount("500.00");
+        var command = new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(), new BigDecimal("1000.00"));
+        producer.publish(command);
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+        var failed = readDlt(1).get(0);
+        assertBalances(source, target, "100.00", "500.00");
+        source.deposit(new BigDecimal("1000.00"));
+        accounts.saveAndFlush(source);
+        producer.publish(command);
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(2L));
+        // Simulate an operator republishing the DLT payload as a NEW source record.
+        publishRaw(new String(failed.key(), StandardCharsets.UTF_8), new String(failed.value(), StandardCharsets.UTF_8));
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(3L));
+        assertBalances(source, target, "100.00", "1500.00");
+        assertThat(accountTransferRepository.count()).isEqualTo(1);
+        assertThat(audits.findAll()).hasSize(2).allSatisfy(audit -> {
+            assertThat(audit.getSourceOffset()).isZero();
+            assertThat(audit.getRequestId()).isEqualTo(command.requestId());
+        });
+        verify(dltPublisher).publishCommand(any(), anyString(), any());
+        verify(settlement, times(3)).handle(command);
+    }
+
+    private Account saveAccount(String balance) {
+        return accounts.saveAndFlush(Account.create(UUID.randomUUID().toString(), new BigDecimal(balance)));
+    }
+
+    private void assertBalances(Account source, Account target, String sourceBalance, String targetBalance) {
+        assertThat(accounts.findById(source.getId()).orElseThrow().getBalance()).isEqualByComparingTo(sourceBalance);
+        assertThat(accounts.findById(target.getId()).orElseThrow().getBalance()).isEqualByComparingTo(targetBalance);
+    }
 
     @Test
     void recoversBusinessFailureAndCommitsOffsetAfterBothAudits() throws Exception {
@@ -207,6 +377,10 @@ class TransferCommandConsumerFailureIntegrationTest {
     }
 
     private void publishRaw(String payload) throws Exception {
+        publishRaw("malformed", payload);
+    }
+
+    private void publishRaw(String key, String payload) throws Exception {
         Map<String, Object> properties = new HashMap<>();
         properties.put(
                 ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
@@ -216,7 +390,7 @@ class TransferCommandConsumerFailureIntegrationTest {
         properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
 
         try (KafkaProducer<String, String> rawProducer = new KafkaProducer<>(properties)) {
-            rawProducer.send(new ProducerRecord<>(TOPIC_NAME, "malformed", payload))
+            rawProducer.send(new ProducerRecord<>(TOPIC_NAME, key, payload))
                     .get(5, TimeUnit.SECONDS);
         }
     }
@@ -240,6 +414,10 @@ class TransferCommandConsumerFailureIntegrationTest {
     @TestConfiguration(proxyBeanMethods = false)
     static class ConsumerTestConfiguration {
 
+        @Bean TransactionFailureProbe transactionFailureProbe(JdbcTemplate jdbc) {
+            return new TransactionFailureProbe(jdbc);
+        }
+
         @Bean NewTopic transferDltTopic() {
             return TopicBuilder.name("transfer-command-dlt").partitions(1).replicas(1).build();
         }
@@ -250,6 +428,39 @@ class TransferCommandConsumerFailureIntegrationTest {
                     .partitions(1)
                     .replicas(1)
                     .build();
+        }
+    }
+
+    /** Inject after real SQL writes, before commit. SQLState is simulated; rollback and tx IDs are real. */
+    static class TransactionFailureProbe {
+        final JdbcTemplate jdbc;
+        final AtomicInteger failuresRemaining = new AtomicInteger();
+        final List<Long> transactionIds = new CopyOnWriteArrayList<>();
+        final List<Long> attemptTimes = new CopyOnWriteArrayList<>();
+        volatile CountDownLatch entered;
+        volatile CountDownLatch release;
+
+        TransactionFailureProbe(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+        @EventListener
+        public void beforeCommit(TransferCompletedEvent event) {
+            transactionIds.add(jdbc.queryForObject("select txid_current()", Long.class));
+            attemptTimes.add(System.nanoTime());
+            if (entered != null && transactionIds.size() == 1) {
+                entered.countDown();
+                try {
+                    if (!release.await(8, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("test transaction release timed out");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("test transaction interrupted", interrupted);
+                }
+            }
+            int remaining = failuresRemaining.getAndUpdate(value -> Math.max(0, value - 1));
+            if (remaining > 0) {
+                throw new RuntimeException(new SQLException("injected transient failure", remaining % 2 == 0 ? "40P01" : "40001"));
+            }
         }
     }
 }

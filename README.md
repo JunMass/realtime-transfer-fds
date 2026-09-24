@@ -2,7 +2,7 @@
 
 Kafka 기반 비동기 이체 처리와 이체 완료 후 규칙 기반 이상거래 탐지(FDS)를 목표로 하는 Spring Boot 백엔드 프로젝트입니다. 사후 탐지와 알림을 다루며, 이체 실행 전 차단이나 실제 금융기관 수준의 탐지 정확도를 보장하는 프로젝트는 아닙니다.
 
-현재 8-4 Consumer 복구 연결에 이어 8-5 Topic 초기화 스크립트·운영 절차를 작성했습니다. 실제 Topic 생성은 아직 하지 않았습니다. Consumer는 기본 비활성화이며, 다음은 8단계 전체 인수 검증과 마무리입니다. 전체 목표는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행·검증 상태는 [진행 상태](docs/PROGRESS.md), 8단계 정책과 코드 적용 범위는 [설계 결정](docs/DECISIONS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
+현재 8-5 Topic 준비에 이어 8단계 인수 테스트를 보완하고 있습니다. 실제 Topic 생성과 전체 종료 검증은 아직 남아 있습니다. Consumer는 기본 비활성화입니다. [8단계 인수 현황](docs/STAGE_8_ACCEPTANCE.md)에 추가 테스트·미검증 범위·WSL 환경 제약과 재개 절차를 기록했습니다. 전체 목표는 [프로젝트 개요](docs/PROJECT_OVERVIEW.md), 실제 진행·검증 상태는 [진행 상태](docs/PROGRESS.md), 8단계 정책과 코드 적용 범위는 [설계 결정](docs/DECISIONS.md), 확정된 HTTP 계약은 [API 명세](docs/API_SPEC.md)에서 확인할 수 있습니다.
 
 처리 흐름은 감사 표식 조회 → Settlement(최대 3회) → 성공 ACK 또는 실패 감사 저장 → DLT broker ACK → 발행 확인 감사 저장 → 원본 ACK입니다. 결과 불명·복구 장애는 offset을 넘기지 않고 정지합니다. DLT 발행과 DB 기록 사이 장애에는 DLT 중복이 가능하며 exactly-once를 보장하지 않습니다.
 
