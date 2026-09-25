@@ -3,6 +3,7 @@ package com.example.realtime.transfer.messaging.recovery;
 import com.example.realtime.audit.domain.AuditLog;
 import com.example.realtime.audit.service.AuditLogService;
 import com.example.realtime.transfer.messaging.command.TransferCommand;
+import com.example.realtime.transfer.messaging.consumer.TransferMessageTransactions;
 import com.example.realtime.transfer.messaging.producer.TransferDltErrorCode;
 import com.example.realtime.transfer.messaging.producer.TransferDltPublisher;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -24,15 +25,19 @@ public class TransferFailureRecoveryService {
 
     public enum RecoveryResult {
         PUBLISHED_AND_RECORDED,
-        ALREADY_RECORDED
+        ALREADY_RECORDED,
+        ALREADY_COMPLETED
     }
 
     private final AuditLogService auditService;
     private final TransferDltPublisher publisher;
+    private final TransferMessageTransactions transactions;
 
-    public TransferFailureRecoveryService(AuditLogService auditService, TransferDltPublisher publisher) {
+    public TransferFailureRecoveryService(AuditLogService auditService, TransferDltPublisher publisher,
+                                          TransferMessageTransactions transactions) {
         this.auditService = auditService;
         this.publisher = publisher;
+        this.transactions = transactions;
     }
 
     public RecoveryResult recoverCommand(ConsumerRecord<String, TransferCommand> original,
@@ -71,14 +76,19 @@ public class TransferFailureRecoveryService {
         if (failureRecord.isEmpty() && confirmation.isPresent()) {
             throw new IllegalStateException("DLT confirmation exists without a final failure record");
         }
-        AuditLog failure;
         if (failureRecord.isPresent()) {
-            // A replay resumes the persisted decision; it must not reset counts or reclassify it.
-            failure = failureRecord.orElseThrow();
-        } else {
-            checkInterruption();
-            failure = auditService.saveMessage(proposedFailure);
+            validateFailure(failureRecord.orElseThrow(), original, group, knownRequestId);
+            if (confirmation.isPresent()) validateConfirmation(confirmation.orElseThrow(), failureRecord.orElseThrow(), original, group);
         }
+        checkInterruption();
+        transactions.prepare(TransferMessageTransactions.identity(proposedFailure));
+        var decision = transactions.recordFailure(failureRecord.orElse(proposedFailure));
+        if (decision.isEmpty()) {
+            if (failureRecord.isPresent()) throw new IllegalStateException("Completed message has a failure audit");
+            checkInterruption();
+            return RecoveryResult.ALREADY_COMPLETED;
+        }
+        AuditLog failure = decision.orElseThrow();
         validateFailure(failure, original, group, knownRequestId);
 
         if (confirmation.isPresent()) {

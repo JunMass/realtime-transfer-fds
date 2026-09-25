@@ -38,6 +38,7 @@ public class TransferRecordProcessor {
     private static final long BUDGET = Duration.ofSeconds(120).toNanos();
     private static final long ATTEMPT_RESERVE = Duration.ofSeconds(15).toNanos();
     private final TransferCommandHandler handler;
+    private final TransferMessageTransactions transactions;
     private final CompletedTransferLookup completed;
     private final AuditLogService audits;
     private final TransferFailureRecoveryService recovery;
@@ -54,14 +55,17 @@ public class TransferRecordProcessor {
     @Autowired
     public TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
                                    AuditLogService audits, TransferFailureRecoveryService recovery,
-                                   ObjectMapper mapper, @Value("${spring.kafka.consumer.group-id}") String group) {
-        this(handler, completed, audits, recovery, mapper, group, System::nanoTime,
+                                   ObjectMapper mapper, @Value("${spring.kafka.consumer.group-id}") String group,
+                                   TransferMessageTransactions transactions) {
+        this(handler, completed, audits, recovery, mapper, group, transactions, System::nanoTime,
                 duration -> TimeUnit.NANOSECONDS.sleep(duration.toNanos()));
     }
 
     TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
                             AuditLogService audits, TransferFailureRecoveryService recovery,
-                            ObjectMapper mapper, String group, LongSupplier clock, Pause pause) {
+                            ObjectMapper mapper, String group, TransferMessageTransactions transactions,
+                            LongSupplier clock, Pause pause) {
+        this.transactions = transactions;
         this.handler = handler;
         this.completed = completed;
         this.audits = audits;
@@ -75,6 +79,8 @@ public class TransferRecordProcessor {
     public void process(ConsumerRecord<byte[], byte[]> original) {
         long started = clock.getAsLong();
         checkInterruption();
+        var identity = new TransferMessageIdentity(group, original.topic(), original.partition(), original.offset());
+        transactions.prepare(identity);
         var failure = audits.findMessage(group, original.topic(), original.partition(), original.offset(), FINAL_FAILURE);
         var published = audits.findMessage(group, original.topic(), original.partition(), original.offset(), DLT_PUBLISHED);
         if (failure.isEmpty() && published.isPresent()) {
@@ -113,8 +119,9 @@ public class TransferRecordProcessor {
             if (clock.getAsLong() - started > BUDGET - ATTEMPT_RESERVE) {
                 throw new IllegalStateException("Insufficient settlement processing budget");
             }
+            TransferMessageStateStore.State state = null;
             try {
-                handler.handle(command); // Each proxy invocation starts and completes its own transaction.
+                state = transactions.settle(identity, command, handler);
             } catch (RuntimeException exception) {
                 var decision = session.onFailure(exception);
                 switch (decision.action()) {
@@ -131,7 +138,7 @@ public class TransferRecordProcessor {
                             errorCode(exception), decision.failedAttempts());
                     case RECHECK_COMPLETED -> {
                         switch (completed.find(command)) {
-                            case MATCH -> { }
+                            case MATCH -> state = transactions.confirmCompleted(identity);
                             case CONFLICT -> recovery.recoverCommand(record, group,
                                     TransferDltErrorCode.REQUEST_CONFLICT, decision.failedAttempts());
                             case ABSENT -> throw new IllegalStateException("Settlement outcome remains uncertain");
@@ -143,6 +150,12 @@ public class TransferRecordProcessor {
                     }
                     case STOP -> throw exception;
                 }
+            }
+            if (state == TransferMessageStateStore.State.FAILED) {
+                if (audits.findMessage(group, original.topic(), original.partition(), original.offset(), FINAL_FAILURE).isEmpty()) {
+                    throw new IllegalStateException("Failed message has no failure audit");
+                }
+                recovery.recoverRaw(original, group, TransferDltErrorCode.INVALID_MESSAGE, command.requestId(), 1);
             }
             checkInterruption();
             return;

@@ -9,6 +9,21 @@ import com.example.realtime.audit.repository.AuditLogRepository;
 import com.example.realtime.audit.service.AuditLogService;
 import com.example.realtime.transfer.messaging.producer.TransferDltPublisher;
 import com.example.realtime.transfer.service.SettlementService;
+import com.example.realtime.transfer.service.CompletedTransferLookup;
+import com.example.realtime.transfer.messaging.recovery.TransferFailureRecoveryService;
+import com.example.realtime.transfer.domain.AccountTransfer;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionSystemException;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.kafka.support.Acknowledgment;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.clients.consumer.CommitFailedException;
+import org.apache.kafka.common.errors.RebalanceInProgressException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeoutException;
 import com.example.realtime.account.domain.Account;
 import com.example.realtime.account.repository.AccountRepository;
 import com.example.realtime.transfer.event.TransferCompletedEvent;
@@ -96,6 +111,261 @@ class TransferCommandConsumerFailureIntegrationTest {
     @Autowired private TransferRecordProcessor processor;
     @Autowired private AccountRepository accounts;
     @Autowired private TransactionFailureProbe transactionProbe;
+    @Autowired private ObjectMapper mapper;
+    @Autowired private TransferFailureRecoveryService recovery;
+    @Autowired private PlatformTransactionManager transactionManager;
+    @Autowired private TransferMessageTransactions messageTransactions;
+    @MockitoSpyBean private CompletedTransferLookup completedLookup;
+
+    @Test
+    void rawInvalidInputsPreserveBytesAndStripUntrustedHeaders() throws Exception {
+        var command = new TransferCommand(UUID.randomUUID(), 1L, 2L, new BigDecimal("10.00"));
+        byte[][] keys = {new byte[]{(byte) 0xff}, new byte[]{49}, null, null, null};
+        byte[][] values = {mapper.writeValueAsBytes(command), new byte[]{(byte) 0xff}, null,
+                new byte[0], "{} {}".getBytes(StandardCharsets.UTF_8)};
+        for (int index = 0; index < values.length; index++) {
+            publishBytes(keys[index], values[index]);
+        }
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(values.length));
+        var records = readDlt(values.length);
+        assertThat(records).hasSize(values.length);
+        for (int index = 0; index < values.length; index++) {
+            var record = records.get(index);
+            assertThat(record.key()).isEqualTo(keys[index]);
+            assertThat(record.value()).isEqualTo(values[index]);
+            assertThat(record.partition()).isZero();
+            assertThat(record.headers().lastHeader("Authorization")).isNull();
+            assertThat(record.headers().lastHeader("__TypeId__")).isNull();
+            assertThat(new String(record.headers().lastHeader(TransferDltPublisher.ERROR_CODE).value(), StandardCharsets.UTF_8))
+                    .isEqualTo("INVALID_MESSAGE");
+            assertThat(java.nio.ByteBuffer.wrap(record.headers().lastHeader(TransferDltPublisher.ORIGINAL_OFFSET).value()).getLong())
+                    .isEqualTo(index);
+        }
+        assertThat(audits.findAll()).hasSize(values.length * 2).allSatisfy(audit -> {
+            assertThat(audit.getRequestId()).isNull();
+            assertThat(audit.getErrorCode()).isEqualTo("INVALID_MESSAGE");
+        });
+        verify(settlement, never()).handle(any());
+    }
+
+    @Test
+    void simulatedLostCommitResponseRechecksRealCommittedTransferBeforeAck() throws Exception {
+        var source = saveAccount("10000.00");
+        var target = saveAccount("5000.00");
+        var command = new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(), new BigDecimal("1000.00"));
+        var boundary = mock(TransferMessageTransactions.class);
+        doAnswer(invocation -> { messageTransactions.prepare(invocation.getArgument(0)); return null; })
+                .when(boundary).prepare(any());
+        when(boundary.confirmCompleted(any())).thenAnswer(invocation ->
+                messageTransactions.confirmCompleted(invocation.getArgument(0)));
+        when(boundary.settle(any(), any(), any())).thenAnswer(invocation -> {
+            messageTransactions.settle(invocation.getArgument(0), invocation.getArgument(1), settlement);
+            // The outer protected transaction has committed before losing its response.
+            throw new TransactionSystemException("simulated lost commit response");
+        });
+        useProcessorAtConsumerBoundary(new TransferRecordProcessor(settlement, completedLookup, auditService,
+                recovery, mapper, GROUP_ID, boundary));
+        producer.publish(command);
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+        verify(completedLookup).find(command);
+        assertBalances(source, target, "9000.00", "6000.00");
+        assertThat(accountTransferRepository.count()).isEqualTo(1);
+        assertThat(audits.count()).isZero();
+        verifyNoInteractions(dltPublisher);
+    }
+
+    @Test
+    void uncertainOutcomeWithoutCommittedTransferStopsWithoutFailureDecision() throws Exception {
+        var command = new TransferCommand(UUID.randomUUID(), 1L, 2L, new BigDecimal("10.00"));
+        useHandlerAtConsumerBoundary(received -> { throw new TransactionSystemException("simulated uncertain outcome"); });
+        producer.publish(command);
+        awaitConsumerStopped();
+        verify(completedLookup).find(command);
+        assertThat(committedOffset()).isLessThan(1L);
+        assertThat(accountTransferRepository.count()).isZero();
+        assertThat(audits.count()).isZero();
+        verifyNoInteractions(dltPublisher);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void realRequestIdConstraintRollbackIsRecheckedForMatchOrConflict(boolean differentPayload) throws Exception {
+        var source = saveAccount("10000.00");
+        var target = saveAccount("5000.00");
+        var winner = new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(), new BigDecimal("1000.00"));
+        settlement.handle(winner);
+        var incoming = new TransferCommand(winner.requestId(), source.getId(), target.getId(),
+                new BigDecimal(differentPayload ? "2000.00" : "1000.00"));
+        var transactions = new TransactionTemplate(transactionManager);
+        // Force the database constraint path, bypassing Settlement's normal duplicate pre-check.
+        useHandlerAtConsumerBoundary(received -> transactions.executeWithoutResult(status -> {
+            var debit = accounts.findByIdForUpdate(source.getId()).orElseThrow();
+            var credit = accounts.findByIdForUpdate(target.getId()).orElseThrow();
+            debit.withdraw(received.amount());
+            credit.deposit(received.amount());
+            accounts.flush();
+            var duplicate = AccountTransfer.request(received.requestId(), debit, credit, received.amount());
+            duplicate.complete();
+            accountTransferRepository.saveAndFlush(duplicate);
+        }));
+        producer.publish(incoming);
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+        verify(completedLookup).find(incoming);
+        assertBalances(source, target, "9000.00", "6000.00");
+        assertThat(accountTransferRepository.count()).isEqualTo(1);
+        if (differentPayload) {
+            assertThat(audits.findAll()).hasSize(2).allSatisfy(audit -> assertThat(audit.getErrorCode()).isEqualTo("REQUEST_CONFLICT"));
+            assertThat(readDlt(1)).hasSize(1);
+        } else {
+            assertThat(audits.count()).isZero();
+            verifyNoInteractions(dltPublisher);
+        }
+    }
+
+    @Test
+    void pausedBrokerDuringDltPublicationStopsWithoutCommittingOffset() throws Exception {
+        var pauseCount = new AtomicInteger();
+        var publicationNanos = new java.util.concurrent.atomic.AtomicLong();
+        doAnswer(invocation -> {
+            var docker = kafkaContainer.getDockerClient();
+            docker.pauseContainerCmd(kafkaContainer.getContainerId()).exec();
+            pauseCount.incrementAndGet();
+            long started = System.nanoTime();
+            try {
+                return invocation.callRealMethod();
+            } finally {
+                publicationNanos.set(System.nanoTime() - started);
+                docker.unpauseContainerCmd(kafkaContainer.getContainerId()).exec();
+            }
+        }).when(dltPublisher).publishCommand(any(), anyString(), any());
+        var command = new TransferCommand(UUID.randomUUID(), 999999L, 1000000L, new BigDecimal("10.00"));
+        producer.publish(command);
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(listenerContainer().isRunning()).isFalse());
+        assertThat(pauseCount.get()).isEqualTo(1);
+        assertThat(publicationNanos.get()).isPositive().isLessThan(Duration.ofSeconds(20).toNanos());
+        assertThat(committedOffset()).isLessThan(1L);
+        assertThat(audits.findAll()).extracting("eventType").containsExactly("FINAL_FAILURE");
+        listenerContainer().start();
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
+        assertThat(audits.count()).isEqualTo(2);
+        verify(settlement).handle(command);
+        // A timed-out send can still appear later; do not assert exactly one DLT record.
+        assertThat(readDlt(1)).isNotEmpty();
+    }
+
+    @Test
+    void ownershipMovesWhileOldDeliveryWaitsAfterCommitWithoutRepeatingBalanceChange() throws Exception {
+        listenerContainer().stop();
+        var source = saveAccount("10000.00");
+        var target = saveAccount("5000.00");
+        var command = new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(), new BigDecimal("1000.00"));
+        var committedBeforeAck = new CountDownLatch(1);
+        var releaseOldDelivery = new CountDownLatch(1);
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            producer.publish(command);
+            var oldDelivery = workers.submit(() -> {
+                var client = newSettlementClient("old-owner", 1000);
+                try {
+                    client.subscribe(List.of(TOPIC_NAME));
+                    var record = pollOne(client);
+                    processor.process(record);
+                    committedBeforeAck.countDown();
+                    // No poll: heartbeat thread relinquishes ownership when max.poll.interval expires.
+                    if (!releaseOldDelivery.await(45, TimeUnit.SECONDS)) throw new TimeoutException("old owner release timed out");
+                    org.assertj.core.api.Assertions.assertThatThrownBy(() -> client.commitSync(Map.of(
+                            new TopicPartition(record.topic(), record.partition()), new OffsetAndMetadata(record.offset() + 1)), Duration.ofSeconds(5)))
+                            .isInstanceOfAny(CommitFailedException.class, RebalanceInProgressException.class);
+                    return record.offset();
+                } finally {
+                    client.close(Duration.ofSeconds(3));
+                }
+            });
+            assertThat(committedBeforeAck.await(20, TimeUnit.SECONDS)).isTrue();
+            assertThat(committedOffset()).isLessThan(1L);
+            var newDelivery = workers.submit(() -> {
+                var client = newSettlementClient("new-owner", 10000);
+                try {
+                    client.subscribe(List.of(TOPIC_NAME));
+                    var record = pollOne(client);
+                    processor.process(record);
+                    client.commitSync(Map.of(new TopicPartition(record.topic(), record.partition()),
+                            new OffsetAndMetadata(record.offset() + 1)), Duration.ofSeconds(5));
+                    return record.offset();
+                } finally {
+                    client.close(Duration.ofSeconds(3));
+                }
+            });
+            assertThat(newDelivery.get(30, TimeUnit.SECONDS)).isZero();
+            assertThat(oldDelivery.isDone()).isFalse();
+            assertThat(committedOffset()).isEqualTo(1L);
+            assertBalances(source, target, "9000.00", "6000.00");
+            assertThat(accountTransferRepository.count()).isEqualTo(1);
+            assertThat(audits.count()).isZero();
+            verify(settlement).handle(command);
+            releaseOldDelivery.countDown();
+            assertThat(oldDelivery.get(10, TimeUnit.SECONDS)).isZero();
+        } finally {
+            releaseOldDelivery.countDown();
+            workers.shutdownNow();
+            assertThat(workers.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    private void useHandlerAtConsumerBoundary(TransferCommandHandler handler) {
+        useProcessorAtConsumerBoundary(new TransferRecordProcessor(handler, completedLookup, auditService,
+                recovery, mapper, GROUP_ID, messageTransactions));
+    }
+
+    private void useProcessorAtConsumerBoundary(TransferRecordProcessor testProcessor) {
+        doAnswer(invocation -> {
+            ConsumerRecord<byte[], byte[]> record = invocation.getArgument(0);
+            Acknowledgment acknowledgment = invocation.getArgument(1);
+            new TransferCommandConsumer(testProcessor).consume(record, acknowledgment);
+            return null;
+        }).when(consumer).consume(any(ConsumerRecord.class), any());
+    }
+
+    private KafkaConsumer<byte[], byte[]> newSettlementClient(String clientId, int pollInterval) {
+        var properties = new HashMap<String, Object>();
+        properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafkaContainer.getBootstrapServers());
+        properties.put(ConsumerConfig.GROUP_ID_CONFIG, GROUP_ID);
+        properties.put(ConsumerConfig.CLIENT_ID_CONFIG, clientId);
+        properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+        properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        properties.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 1);
+        properties.put(ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG, pollInterval);
+        // The old callback does not poll/flush LeaveGroup while blocked. Bound the broker's
+        // membership expiry too, instead of inheriting a 45s session inside a 20s test wait.
+        properties.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, 6000);
+        properties.put(ConsumerConfig.HEARTBEAT_INTERVAL_MS_CONFIG, 500);
+        properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class);
+        properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class);
+        return new KafkaConsumer<>(properties);
+    }
+
+    private ConsumerRecord<byte[], byte[]> pollOne(KafkaConsumer<byte[], byte[]> client) throws TimeoutException {
+        long started = System.nanoTime();
+        while (System.nanoTime() - started < Duration.ofSeconds(20).toNanos()) {
+            var records = client.poll(Duration.ofMillis(100));
+            if (!records.isEmpty()) return records.iterator().next();
+        }
+        throw new TimeoutException("test consumer did not receive a record");
+    }
+
+    private void publishBytes(byte[] key, byte[] value) throws Exception {
+        var properties = new HashMap<String, Object>();
+        properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, kafkaContainer.getBootstrapServers());
+        properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class);
+        properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class);
+        try (var client = new KafkaProducer<byte[], byte[]>(properties)) {
+            var record = new ProducerRecord<byte[], byte[]>(TOPIC_NAME, 0, key, value);
+            record.headers().add("Authorization", new byte[]{1});
+            record.headers().add("__TypeId__", new byte[]{1});
+            record.headers().add(TransferDltPublisher.ORIGINAL_OFFSET, new byte[]{99});
+            client.send(record).get(5, TimeUnit.SECONDS);
+        }
+    }
 
     @Test
     void retriesRolledBackTransactionsWithDifferentErrorsThenCommitsOnce() throws Exception {
@@ -173,15 +443,17 @@ class TransferCommandConsumerFailureIntegrationTest {
 
     @Test
     void initialAuditFailureStopsBeforeDltAndRestartProcessesAgain() throws Exception {
+        // Configure the spy target, without invoking MANDATORY advice outside a transaction.
+        AuditLogService auditTarget = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(auditService);
         doThrow(new IllegalStateException("simulated audit storage failure"))
-                .when(auditService).saveMessage(any());
+                .when(auditTarget).saveMessageInCurrentTransaction(any());
         var command = new TransferCommand(UUID.randomUUID(), 999999L, 1000000L, new BigDecimal("1000.00"));
         producer.publish(command);
         awaitConsumerStopped();
         assertThat(committedOffset()).isLessThan(1L);
         assertThat(audits.count()).isZero();
         verify(dltPublisher, never()).publishCommand(any(), anyString(), any());
-        doCallRealMethod().when(auditService).saveMessage(any());
+        doCallRealMethod().when(auditTarget).saveMessageInCurrentTransaction(any());
         listenerContainer().start();
         await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
         assertThat(audits.count()).isEqualTo(2);

@@ -3,6 +3,7 @@ package com.example.realtime.transfer.messaging.recovery;
 import com.example.realtime.audit.domain.AuditLog;
 import com.example.realtime.audit.service.AuditLogService;
 import com.example.realtime.transfer.messaging.command.TransferCommand;
+import com.example.realtime.transfer.messaging.consumer.TransferMessageTransactions;
 import com.example.realtime.transfer.messaging.exception.DltPublishException;
 import com.example.realtime.transfer.messaging.producer.TransferDltErrorCode;
 import com.example.realtime.transfer.messaging.producer.TransferDltPublisher;
@@ -53,12 +54,17 @@ class TransferFailureRecoveryServiceTest {
 
     @Mock private AuditLogService audit;
     @Mock private TransferDltPublisher publisher;
+    @Mock private TransferMessageTransactions transactions;
     private TransferFailureRecoveryService service;
     private ConsumerRecord<String, TransferCommand> original;
 
     @BeforeEach
     void setUp() {
-        service = new TransferFailureRecoveryService(audit, publisher);
+        service = new TransferFailureRecoveryService(audit, publisher, transactions);
+        org.mockito.Mockito.lenient().when(transactions.recordFailure(any())).thenAnswer(invocation -> {
+            AuditLog proposed = invocation.getArgument(0);
+            return Optional.ofNullable(audit.saveMessage(proposed));
+        });
         original = new ConsumerRecord<>(TOPIC, 1, 42L, "1",
                 new TransferCommand(REQUEST_ID, 1L, 2L, new BigDecimal("100.00")));
     }
@@ -173,6 +179,10 @@ class TransferFailureRecoveryServiceTest {
     @Test
     void replaysAfterConfirmationFailureMayRepublishButCompletedRecoveryDoesNot() {
         Map<String, AuditLog> persisted = new HashMap<>();
+        org.mockito.Mockito.doAnswer(call -> {
+            if (persisted.containsKey(FINAL_FAILURE)) return Optional.of(persisted.get(FINAL_FAILURE));
+            return Optional.of(audit.saveMessage(call.getArgument(0)));
+        }).when(transactions).recordFailure(any());
         when(audit.findMessage(eq(GROUP), eq(TOPIC), eq(1), eq(42L), anyString()))
                 .thenAnswer(call -> Optional.ofNullable(persisted.get(call.getArgument(4))));
         var interruptedSave = new IllegalStateException("confirmation not persisted");
@@ -298,6 +308,24 @@ class TransferFailureRecoveryServiceTest {
         return service.recoverCommand(original, GROUP, CODE, 3);
     }
 
+    @Test
+    void concurrentSuccessPreventsFailureAuditAndDlt() {
+        org.mockito.Mockito.doReturn(Optional.empty()).when(transactions).recordFailure(any());
+        assertThat(recover()).isEqualTo(TransferFailureRecoveryService.RecoveryResult.ALREADY_COMPLETED);
+        verify(audit, never()).saveMessage(any());
+        verifyNoInteractions(publisher);
+    }
+
+    @Test
+    void busyMessagePreventsFailureAuditAndDlt() {
+        org.mockito.Mockito.doThrow(new com.example.realtime.transfer.messaging.consumer.TransferMessageBusyException(null))
+                .when(transactions).recordFailure(any());
+        assertThatThrownBy(this::recover).isInstanceOf(
+                com.example.realtime.transfer.messaging.consumer.TransferMessageBusyException.class);
+        verify(audit, never()).saveMessage(any());
+        verifyNoInteractions(publisher);
+    }
+
     private AuditLog failure() {
         return AuditLog.recordMessage(null, REQUEST_ID, FINAL_FAILURE, "FAILED", CODE.name(),
                 "Previously persisted summary", GROUP, TOPIC, 1, 42L, 3);
@@ -310,6 +338,10 @@ class TransferFailureRecoveryServiceTest {
 
     private void stored(String event, AuditLog record) {
         when(audit.findMessage(GROUP, TOPIC, 1, 42L, event)).thenReturn(Optional.of(record));
+        if (FINAL_FAILURE.equals(event)) {
+            org.mockito.Mockito.lenient().doReturn(Optional.of(record)).when(transactions)
+                    .recordFailure(org.mockito.ArgumentMatchers.same(record));
+        }
     }
 
     private void persistSuccessfully() {

@@ -397,3 +397,35 @@ publish-timeout 기본값은 10초(허용 2ms~10s)다. metadata/buffer 대기는
 기존 Topic은 생성 전에 모두 검사하고 설정 불일치 시 중단한다. 자동 alter/delete나 파티션 증설을 제공하지 않는다. 재실행은 멱등적인 준비 절차이지만 두 Topic 생성의 원자성을 보장하지 않는다. `-CheckOnly`는 조회만 한다. 기본값 상속 대신 명시적인 Topic override를 요구하여 다른 PC의 broker 기본값 차이에 의존하지 않는다.
 
 운영은 배포 담당자의 인증된 관리 절차로 준비하며 로컬 스크립트를 재사용하지 않는다. 보존·용량·권한·복제/ISR 조건은 별도로 확정한다. [Topic 준비 안내](KAFKA_TOPICS.md)에 실행과 불일치 대응을 기록했다. 이번에는 Docker 대역 기반 빠른 스크립트 검증만 수행하며 실제 Topic/CLI/전체 통합 검증은 8단계 종료 시 수행한다.
+
+## 8단계 종료 검증과 활성화 판단 — 2026-09-24
+
+위 8-5 작성 시점 이후 사용자 요청으로 대단계 종료 검증을 실행했다. 로컬 Topic 생성·반복 초기화·CheckOnly와 실제 broker auto-create=false를 확인했다. 전체 테스트의 실제 결과·재할당 테스트 대기 설정 수정 이력은 PROGRESS를 따른다.
+
+기본 Consumer는 **기존 비활성화(false)를 그대로 유지**한다. commit 후 ACK 전의 소유권 이전과 잔액 멱등성은 검증 대상에 포함했지만, 이전 소유자의 미완료 DB 트랜잭션과 새 소유자의 최종 실패 결정 사이 경합에 대한 처리권/fencing 보호는 구현하지 않았다. 기존 8-1의 활성화 보류 조건을 단순 테스트 통과나 복습 문서 작성만으로 해제하지 않는다.
+
+실행 결과 정리는 운영 전 범위 축소 승인이나 8단계 전체 완료의 대체물이 아니다. 이후 사용자 요청에 따른 보호 구현은 다음 절을 따른다. 9단계 기능을 선행 구현하거나 Consumer를 임의로 활성화하지 않는다.
+
+## 메시지 처리권 보호 보완 — 2026-09-24
+
+앞 절의 미구현 상태 이후, `transfer_message_state`(V3)를 추가했다. 기본키는 감사와 같은 group/topic/partition/offset이며 OPEN → COMPLETED 또는 OPEN → FAILED로만 전이한다. 기존 FINAL_FAILURE 표식은 V3에서 FAILED로 backfill한다. 이미 적용한 V1/V2는 변경하지 않는다.
+
+별도 Bean `TransferMessageTransactions`가 REQUIRES_NEW/READ_COMMITTED 트랜잭션에서 `SELECT ... FOR UPDATE NOWAIT`로 메시지 행을 잠근다. Settlement의 REQUIRED 트랜잭션과 JdbcTemplate은 같은 JpaTransactionManager/DataSource를 사용한다. 잔액·거래·COMPLETED는 같은 commit, 최종 실패 감사·FAILED도 같은 commit이다. 최종 실패 감사에는 기존 REQUIRES_NEW 메서드 대신 `saveMessageInCurrentTransaction`(MANDATORY)을 쓴다. DLT 전송은 이 트랜잭션 밖에서 실행하며 확인 감사는 기존 별도 트랜잭션으로 저장한다.
+
+- 다른 실행이 메시지 행을 보유하면 `TransferMessageBusyException`을 STOP으로 분류한다. 잠금 충돌을 업무 실패/재시도 소진으로 간주하여 DLT로 보내지 않는다. 원본 ACK 없이 Consumer를 정지하며 처리 종료 확인 후 재시작한다.
+- 성공이 먼저 commit되면 뒤늦은 실패 결정은 ALREADY_COMPLETED로 끝나며 실패 감사/DLT를 만들지 않는다.
+- 실패가 먼저 commit되면 늦은 Settlement는 handler를 호출하지 않고 기존 감사 복구로 넘어간다. 같은 원본의 COMPLETED 재전달도 handler를 생략한다.
+- 기존 실패는 잠금 안에서 다시 조회해 최초 코드·횟수를 유지한다. FAILED인데 감사가 없거나 COMPLETED와 실패 감사가 공존하면 중단한다.
+- prepare는 별도 짧은 트랜잭션에서 OPEN 행을 멱등 생성하며 lock_timeout 1초를 사용한다. 업무 실패 rollback 뒤 OPEN 행은 남고 잠금은 해제되어 다음 시도를 허용한다.
+
+독립 Redis lease나 별도 DB 세션 잠금 대신 **업무와 동일한 DB 트랜잭션의 행 잠금**을 선택했다. 잠금 연결이 끊길 때 업무만 계속 commit되는 별도 세션의 위험과 lease 만료/갱신을 피한다. Kafka generation을 검사하는 fencing token이나 이전 Java 스레드의 강제 취소는 구현하지 않는다. 보호 범위는 이 경로를 사용하는 동일 원본 메시지의 DB 결정이며 외부 부수 효과·DLT exactly-once는 아니다.
+
+배포 시 **구버전 Consumer와 진행 중 DB 트랜잭션을 모두 종료한 후 V3를 적용**한다. 구버전은 새 잠금을 사용하지 않으므로 혼합 rolling 배포는 지원하지 않는다. 동일 group/topic 이름으로 Topic을 삭제·재생성하지 않는다. 상태 행의 자동 삭제/보존 주기는 아직 정하지 않았으며 임의로 정리하면 중복 방어 근거가 사라진다.
+
+위 보완 소단계에서는 컴파일·단위 테스트만 수행했다. 이후 전체 검증 결과는 다음 절을 따른다.
+
+## 8단계 보완 후 인수 완료 — 2026-09-24
+
+전체 `clean build --offline`가 5분 21초에 성공했다. 38개 클래스·353개 테스트, 실패/오류/건너뜀 0이다. PostgreSQL 미완료 경합·잔액 rollback·감사/상태 동시 rollback·V2→V3 backfill 4개와 Kafka 복구 18개를 포함한다. DB 잠금 충돌은 Spring이 UncategorizedSQLException으로 전달하기도 하므로, 저장소의 NOWAIT 경계에서 SQLState 55P03을 확인해 전용 STOP 예외로 변환한다. 첫 실패와 수정 이력은 PROGRESS에 보존한다.
+
+8단계 구현·인수 검증은 완료했다. **Consumer 기본 false는 명시적 활성화 정책으로 유지**한다. 검증 완료만으로 기존 메시지 소비나 운영 배포를 자동 시작하지 않으며, 실제 환경에서 구버전 작업 종료·V3 적용·Topic/offset 확인 뒤 활성화한다. 테스트의 활성 Consumer로 처리·복구·ACK를 검증한 것과 로컬 운영 데이터에 적용한 것은 구분한다. DLT 중복·혼합 버전 배포 미지원·Topic 세대 식별 한계는 유지한다. 다음 범위는 9-1 FDS 정책 설계다.

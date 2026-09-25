@@ -25,6 +25,7 @@ import static org.mockito.Mockito.*;
 
 class TransferRecordProcessorTest {
     private final TransferCommandHandler handler = mock(TransferCommandHandler.class);
+    private final TransferMessageTransactions transactions = mock(TransferMessageTransactions.class);
     private final CompletedTransferLookup lookup = mock(CompletedTransferLookup.class);
     private final AuditLogService audits = mock(AuditLogService.class);
     private final TransferFailureRecoveryService recovery = mock(TransferFailureRecoveryService.class);
@@ -33,7 +34,34 @@ class TransferRecordProcessorTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final TransferCommand command = new TransferCommand(UUID.randomUUID(), 1L, 2L, new BigDecimal("10.00"));
     private final TransferRecordProcessor processor = new TransferRecordProcessor(handler, lookup, audits,
-            recovery, mapper, "settlement", clock::get, pause);
+            recovery, mapper, "settlement", transactions, clock::get, pause);
+
+    @org.junit.jupiter.api.BeforeEach void delegateSettlement() {
+        when(transactions.settle(any(), any(), same(handler))).thenAnswer(invocation -> {
+            handler.handle(invocation.getArgument(1));
+            return TransferMessageStateStore.State.COMPLETED;
+        });
+    }
+
+    @Test void busyMessageStopsWithoutRetryOrFailureDecision() throws Exception {
+        doThrow(new TransferMessageBusyException(new SQLException("locked", "55P03")))
+                .when(transactions).settle(any(), any(), same(handler));
+        assertThatThrownBy(() -> processor.process(record())).isInstanceOf(TransferMessageBusyException.class);
+        verifyNoInteractions(handler, recovery, pause, lookup);
+    }
+
+    @Test void committedMessageSkipsSettlement() throws Exception {
+        doReturn(TransferMessageStateStore.State.COMPLETED).when(transactions).settle(any(), any(), same(handler));
+        processor.process(record());
+        verifyNoInteractions(handler, recovery);
+    }
+
+    @Test void concurrentlyFailedMessageRequiresDurableAudit() throws Exception {
+        doReturn(TransferMessageStateStore.State.FAILED).when(transactions).settle(any(), any(), same(handler));
+        assertThatThrownBy(() -> processor.process(record())).isInstanceOf(IllegalStateException.class)
+                .hasMessage("Failed message has no failure audit");
+        verifyNoInteractions(handler, recovery);
+    }
 
     @AfterEach void clearInterrupt() { Thread.interrupted(); }
 
@@ -98,6 +126,24 @@ class TransferRecordProcessorTest {
         when(lookup.find(command)).thenReturn(CompletedTransferLookup.Result.CONFLICT);
         processor.process(record());
         verify(recovery).recoverCommand(any(), eq("settlement"), eq(TransferDltErrorCode.REQUEST_CONFLICT), eq(1));
+    }
+    @Test void namedUniqueConstraintRoutesToLookupInsteadOfRetryOrFailureAudit() throws Exception {
+        var constraint = new org.hibernate.exception.ConstraintViolationException("duplicate",
+                new SQLException("duplicate", "23505"), "uk_account_transfer_request_id");
+        doThrow(new org.springframework.dao.DataIntegrityViolationException("insert failed", constraint))
+                .when(handler).handle(command);
+        when(lookup.find(command)).thenReturn(CompletedTransferLookup.Result.MATCH);
+        processor.process(record());
+        verify(handler).handle(command);
+        verify(lookup).find(command);
+        verifyNoInteractions(recovery, pause);
+    }
+    @Test void unrecognizedUniqueConstraintCannotBecomeDuplicateSuccess() throws Exception {
+        var constraint = new org.hibernate.exception.ConstraintViolationException("duplicate",
+                new SQLException("duplicate", "23505"), "unknown_constraint");
+        doThrow(constraint).when(handler).handle(command);
+        assertThatThrownBy(() -> processor.process(record())).isSameAs(constraint);
+        verifyNoInteractions(lookup, recovery, pause);
     }
     @Test void unknownFailureStops() throws Exception {
         var failure = new IllegalStateException("unexpected");

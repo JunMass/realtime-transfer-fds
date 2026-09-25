@@ -23,6 +23,16 @@ public class AuditLogService {
     /** Call after the settlement outcome has been resolved; never treats a DB error as success. */
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED, timeout = 10)
     public AuditLog saveMessage(AuditLog audit) {
+        return persistMessage(audit);
+    }
+
+    /** Final failure and message terminal state must commit in the caller's protected transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public AuditLog saveMessageInCurrentTransaction(AuditLog audit) {
+        return persistMessage(audit);
+    }
+
+    private AuditLog persistMessage(AuditLog audit) {
         Objects.requireNonNull(audit, "audit must not be null");
         // Reject the legacy creation path, whose message metadata is intentionally absent.
         AuditLog.recordMessage(audit.getTransfer(), audit.getRequestId(), audit.getEventType(),

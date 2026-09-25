@@ -2,7 +2,9 @@
 
 ## 현재 상태
 
-8-5에서 로컬 초기화 스크립트와 이 절차를 작성했다. 실제 Kafka 실행·Topic 생성·통합 검증은 아직 하지 않았다. 실행 검증은 8단계 전체 구현 종료 시 수행하며 Consumer 기본값은 여전히 비활성화다.
+8-5 스크립트의 실제 로컬 Topic 생성·반복·CheckOnly·auto-create=false 확인을 완료했다. V3 보호 보완 후 전체 353개 테스트도 통과했다. 상세 결과는 PROGRESS를 따른다. Consumer는 기본 false를 유지하며, 실제 실행 환경의 준비를 확인한 뒤 명시적으로 활성화한다.
+
+실제 실행 전에는 구버전 Consumer와 진행 중 DB 트랜잭션을 종료하고 V3 적용·원본/DLT 설정·기존 offset을 확인한다. 실행할 때 `APP_KAFKA_CONSUMER_TRANSFER_COMMAND_ENABLED=true`를 지정한다. 이번 검증은 로컬 DB 마이그레이션이나 앱 실행을 대신하지 않는다. readiness UP만으로 Listener 정상 여부를 판단하지 않는다.
 
 ## 로컬 계약
 
@@ -15,7 +17,7 @@
 
 ## 로컬 실행 절차 — 단계 종료 검증 때 사용
 
-프로젝트 루트의 기존 `.env`를 유지한다. 없을 때만 `.env.example`을 복사하고 Docker Desktop을 준비한다. 아래 명령은 안내이며 이번 문서 작성 중 실행하지 않았다.
+프로젝트 루트의 기존 `.env`를 유지한다. 없을 때만 `.env.example`을 복사하고 Docker Desktop을 준비한다. 아래 명령은 2026-09-24 종료 검증에서 실행했다.
 
 ```powershell
 docker compose up -d --wait kafka
@@ -62,6 +64,6 @@ Compose에 `KAFKA_AUTO_CREATE_TOPICS_ENABLE=false`를 추가했다. 이미 실�
 .\scripts\Test-KafkaTopicProvisioning.ps1
 ```
 
-Docker 명령을 로컬 함수로 대체한다. 신규 생성·반복 실행·조회 전용·누락·보존 설정 불일치·파티션 불일치·명령 실패를 확인하며 실제 Docker/Kafka를 실행하지 않는다. 실제 CLI 출력과 broker 동작 검증은 단계 종료 통합 검증에 남는다.
+Docker 명령을 로컬 함수로 대체한다. 신규 생성·반복 실행·조회 전용·누락·보존 설정 불일치·파티션 불일치·명령 실패를 확인하며 실제 Docker/Kafka를 실행하지 않는다. 2026-09-24에 7개 대역 시나리오를 재확인했고, 별도로 실제 CLI 생성/반복/조회 동작도 확인했다. 기존 데이터가 있는 Topic의 변경은 시도하지 않았으며, 실제 두 Topic의 6개 파티션 end offset은 생성 후와 재실행 후 모두 0이었다. 실제 메시지를 넣은 상태의 보존 시험과 구분한다.
 
 근거: [Kafka 3.9 Topic 생성·변경 운영 안내](https://kafka.apache.org/39/operations/basic-kafka-operations/), [Kafka 3.9 Topic 설정](https://kafka.apache.org/39/configuration/topic-level-configs/).

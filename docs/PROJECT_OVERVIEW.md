@@ -215,7 +215,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 6 | Settlement, 멱등성, 잠금, 계좌 이체 | 완료 |
 | 준비 | 6단계 안정화, Spring Boot 3.5.16 업그레이드, 최소 GitHub Actions build/test | 완료 |
 | 7 | 버전 있는 TransferCompletedEvent와 AFTER_COMMIT 트랜잭션·예외 경계 | 완료 |
-| 8 | Kafka Retry·DLT, AuditLog, Topic 프로비저닝과 Consumer 활성화 | 8-5 Topic 스크립트/절차 작성·실제 생성/전체 검증 전·기본 비활성화 |
+| 8 | Kafka Retry·DLT, AuditLog, Topic 준비와 명시적 Consumer 활성화 | 구현·인수 검증 완료: 353개 테스트 통과, 기본 false/실행 시 활성화 |
 | 9 | Redis Sliding Window FDS, 멱등 집계와 FraudAlert | 예정 |
 | 10 | FDS 원자적 선점·고착 복구·수동 재처리와 이체 결과 조회 | 예정 |
 | 11 | 영속 상태 기반 Slack 알림과 실패 격리 | 예정 |
@@ -228,7 +228,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 
 ### 10.1 8단계: 오류 정책과 이체 실패 기록
 
-아래 10.1~10.8절은 2026-09-11 문서 검토에서 정리한 **해당 단계의 결정 항목과 완료 기준**이다. 현재 8-5 Topic 초기화 스크립트·운영 절차까지 작성했다. 실제 Topic 생성과 8단계 전체 인수 검증은 남아 있다. [Topic 준비 안내](KAFKA_TOPICS.md)를 따르며, 소단계에서는 통합 테스트를 실행하지 않는다. 9~15단계의 미결정 사항과 8단계의 아직 검증하지 않은 보장을 현재 동작으로 취급하지 않는다.
+아래 10.1~10.8절은 2026-09-11 문서 검토에서 정리한 **해당 단계의 결정 항목과 완료 기준**이다. 2026-09-24 V3 행 잠금/terminal 상태 보완 후 전체 353개 테스트가 통과하여 8단계 구현·인수 검증을 완료했다. Consumer는 기본 false, 실제 실행 때 명시적 활성화로 유지한다. 결과와 한계는 PROGRESS 및 STAGE_8_ACCEPTANCE를 따른다. 9~15단계의 미결정 사항과 미검증 보장은 현재 동작이 아니다.
 
 8-1에서는 다음 항목을 검토해 [DECISIONS.md의 8-1 정책](DECISIONS.md)에 결정·대안·구현 인수 기준을 기록했다. 아래 목록은 결정 범위이며, 세부 정책과 적용 상태는 해당 문서를 따른다.
 

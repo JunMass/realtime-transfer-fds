@@ -144,6 +144,20 @@ class TransferDltPublisherTest {
     }
 
     @Test
+    void lateCompletionAfterTimeoutIsNotReportedAsConfirmedPublication() {
+        var delayed = new CompletableFuture<SendResult<byte[], byte[]>>();
+        when(template.send(anyRecord())).thenReturn(delayed);
+        publisher = new TransferDltPublisher(template, mapper, "transfer-command-dlt",
+                Duration.ofMillis(10), CLOCK, time::get);
+        assertThatThrownBy(this::publish).isInstanceOf(DltPublishException.class)
+                .hasCauseInstanceOf(TimeoutException.class);
+        assertThat(delayed.isDone()).isFalse();
+        // Timeout cannot revoke a broker write. A late completion remains possible.
+        assertThat(delayed.complete(new SendResult<>(sentRecord(), mock(RecordMetadata.class)))).isTrue();
+        assertThat(delayed.isCompletedExceptionally()).isFalse();
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void subtractsSendTimeFromFutureWaitBudget() throws Exception {
         CompletableFuture<SendResult<byte[], byte[]>> future = mock(CompletableFuture.class);

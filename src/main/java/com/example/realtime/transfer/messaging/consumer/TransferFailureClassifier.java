@@ -43,7 +43,8 @@ public final class TransferFailureClassifier {
             return FailureType.INTERRUPTED;
         }
         if (causes.stream().anyMatch(cause -> cause instanceof Error
-                || cause instanceof InvalidTransferStateException)) {
+                || cause instanceof InvalidTransferStateException
+                || cause instanceof TransferMessageBusyException)) {
             return FailureType.STOP;
         }
 
