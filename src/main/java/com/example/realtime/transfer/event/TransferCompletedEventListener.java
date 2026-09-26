@@ -1,6 +1,8 @@
 package com.example.realtime.transfer.event;
 
 import com.example.realtime.transfer.service.TransferPostCommitService;
+import com.example.realtime.fraud.service.FdsProcessingService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -14,15 +16,20 @@ public class TransferCompletedEventListener {
             LoggerFactory.getLogger(TransferCompletedEventListener.class);
 
     private final TransferPostCommitService postCommitService;
+    private final ObjectProvider<FdsProcessingService> fds;
 
-    public TransferCompletedEventListener(TransferPostCommitService postCommitService) {
+    public TransferCompletedEventListener(TransferPostCommitService postCommitService,
+                                         ObjectProvider<FdsProcessingService> fds) {
         this.postCommitService = postCommitService;
+        this.fds = fds;
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onTransferCompleted(TransferCompletedEvent event) {
         try {
             postCommitService.process(event);
+            var processing = fds.getIfAvailable();
+            if (processing != null) processing.process(event);
         } catch (RuntimeException exception) {
             log.error(
                     "Post-commit transfer processing failed: eventId={}, transferId={}",

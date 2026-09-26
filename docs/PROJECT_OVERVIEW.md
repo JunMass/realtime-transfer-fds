@@ -85,7 +85,7 @@ FDS는 Redis에서 Sliding Window를 집계하고, 탐지된 규칙별로 FraudA
 
 `AFTER_COMMIT` listener는 기본적으로 발행 스레드에서 실행되어 후속 처리가 느리면 Kafka ACK와 다음 명령 처리가 지연된다. 현재 Spring의 `@TransactionalEventListener(AFTER_COMMIT)`는 `afterCompletion` 콜백 경로에서 실행되며, 그 경로의 예외는 프레임워크가 로그로 기록한다. Listener의 catch가 없으면 반드시 Consumer까지 예외가 전파되어 ACK가 실패한다고 설명하지 않는다. 호출 경로와 공식 소스는 [설계 결정](DECISIONS.md)의 이벤트 경계 절을 참고한다.
 
-Listener는 별도 Bean인 `TransferPostCommitService`에 위임하고, 서비스 밖에서 런타임 예외를 잡아 업무 식별자와 함께 기록한다. 이는 새 트랜잭션의 rollback 후 애플리케이션 차원의 실패 처리 책임을 명시하는 경계다. 현재 서비스는 `REQUIRES_NEW` 읽기 전용 트랜잭션으로 commit된 거래를 재조회해 이벤트와 일치하는지 확인하며, 향후 FraudAlert와 FDS 상태처럼 commit 이후 필요한 DB 쓰기도 Settlement와 분리된 새 트랜잭션에서 실행한다.
+Listener는 별도 Bean인 `TransferPostCommitService`로 commit된 거래와 이벤트를 REQUIRES_NEW 읽기 전용 트랜잭션에서 확인한다. 9-6부터 FDS가 활성화된 경우 `FdsProcessingService`도 호출한다. 짧은 새 트랜잭션으로 최초 처리권을 획득하고, Redis는 DB 트랜잭션 밖에서 호출하며, Alert와 최종 FDS 상태는 같은 별도 트랜잭션에서 저장한다. 서비스 밖 Listener는 런타임 예외를 업무 식별자와 함께 기록한다. 9단계 종료 통합 검증을 완료했으며 기본 비활성화는 유지한다. 상세 상태 정책과 한계는 PROGRESS·DECISIONS를 따른다.
 
 Spring 인프로세스 이벤트는 내구성 있는 메시지가 아니다. DB commit 직후 JVM이 종료되면 FDS가 실행되지 않을 수 있으므로 AccountTransfer에 FDS 상태와 처리 시각을 저장하고 보정 스케줄러가 `PENDING`, `FAILED`뿐 아니라 처리 제한 시간을 넘긴 `PROCESSING` 거래도 다시 회수한다.
 
@@ -216,7 +216,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 준비 | 6단계 안정화, Spring Boot 3.5.16 업그레이드, 최소 GitHub Actions build/test | 완료 |
 | 7 | 버전 있는 TransferCompletedEvent와 AFTER_COMMIT 트랜잭션·예외 경계 | 완료 |
 | 8 | Kafka Retry·DLT, AuditLog, Topic 준비와 명시적 Consumer 활성화 | 구현·인수 검증 완료: 353개 테스트 통과, 기본 false/실행 시 활성화 |
-| 9 | Redis Sliding Window FDS, 멱등 집계와 FraudAlert | 예정 |
+| 9 | Redis Sliding Window FDS, 멱등 집계와 FraudAlert | 완료: 전체 47개 클래스·432개 테스트 통과(2026-09-26), 기본 비활성화 유지 |
 | 10 | FDS 원자적 선점·고착 복구·수동 재처리와 이체 결과 조회 | 예정 |
 | 11 | 영속 상태 기반 Slack 알림과 실패 격리 | 예정 |
 | 12 | MDC·구조화 로그·Micrometer·Prometheus/Grafana, 보안과 성능·장애 검증 | 예정 |
@@ -288,11 +288,13 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 
 ## 11. 현재 구현 상태
 
+2026-09-26 현재 9단계까지 구현·검증했다. 전체 clean build는 47개 클래스·432개 테스트를 통과했다. Redis/Lua 집계·순수 규칙 평가·멱등 Alert·FDS 상태 연결을 포함하며 기본 Consumer/FDS는 비활성화다. 다음은 10단계 복구/조회 정책 설계다. 아래는 이전 단계의 구현 이력이며 최신 완료 근거는 PROGRESS를 따른다.
+
 2026-09-17에는 아래 7단계 처리 흐름 위에 오류 분류기·메시지별 재시도 판단 코드를 작성하고 관련 단위 테스트 73개를 통과했다. 2026-09-21에는 8-3 AuditLog 멱등 저장/조회와 관련 단위·PostgreSQL 테스트 45개를 통과했다. 당시에는 Consumer에 연결하지 않았다.
 
 같은 날 8-4 첫 작업으로 정상 JSON·원본 bytes와 허용 헤더를 처리하는 DLT 전용 발행기를 작성했고 관련 빠른 테스트 27개가 통과했다. 2026-09-23에는 복구 서비스에 이어 Consumer의 재시도·완료 재확인·감사/DLT 복구·ACK를 연결했다. ByteArrayDeserializer로 수신한 뒤 명시적으로 JSON을 해석하여 해석 실패도 원문 bytes를 유지한다. 실제 DB/Kafka의 복구/정지/재개 검증 결과와 남은 인수 시나리오는 PROGRESS에 구분해 기록한다.
 
-현재는 1단계 기반 구성부터 7단계 거래 완료 이벤트 경계까지 완료했다. Account API, Kafka 이체 요청 경계, 멱등한 계좌 이체 트랜잭션, 실패 rollback과 실제 PostgreSQL 동시성을 검증했으며, 완료 이벤트 발행과 `AFTER_COMMIT` 실행, 새 트랜잭션의 commit 결과 검증과 예외 격리 경계까지 구성했다. 후속 처리 실패가 발생하는 실제 Kafka Consumer 통합 테스트와 전체 회귀 빌드도 통과했다.
+7단계 완료 당시에는 Account API, Kafka 이체 요청 경계, 멱등한 계좌 이체 트랜잭션, 실패 rollback과 실제 PostgreSQL 동시성을 검증했으며, 완료 이벤트 발행과 `AFTER_COMMIT` 실행, 새 트랜잭션의 commit 결과 검증과 예외 격리 경계까지 구성했다. 후속 처리 실패가 발생하는 실제 Kafka Consumer 통합 테스트와 전체 회귀 빌드도 통과했다.
 
 - Java 21 toolchain, Spring Boot 3.5.16과 Gradle 8.10.2 기반 애플리케이션
 - local, test, prod 프로필

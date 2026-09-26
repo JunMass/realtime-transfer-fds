@@ -1,5 +1,47 @@
 # 설계 결정
 
+## 9단계 종료 검증 — 2026-09-26
+
+격리된 Redis 7.4.2/PostgreSQL 16.4 통합 테스트 17개와 기존 PostgreSQL/Kafka 회귀를 포함한 전체 clean build --offline가 성공했다. 47개 클래스·432개 테스트, 실패/오류/건너뜀 0, 13분 10초다. 단계 소단계 때 미검증이었던 Lua 실행·중복/동시 집계·키 손상/만료·DB UNIQUE 경쟁·최초 선점·Alert/상태 rollback·Listener의 이체 실패 격리를 확인했다. 일부 과거 이력/경계는 격리된 데이터 fixture로 구성했고 실패 기록 장애는 서비스 예외 주입으로 재현했다.
+
+하위 절의 미검증 표현은 당시 기록이다. 현재 검증 결과는 PROGRESS와 STAGE_9_REVIEW를 따른다. 기본 Consumer/FDS false는 유지하며 로컬/운영 소비를 시작하지 않았다. 자동 복구·장기 지연 재평가·외부 알림·실제 탐지 정확도·모든 장애에서의 원자성을 보장하지 않는다. 다음 10단계에서 복구/조회 정책부터 정한다.
+
+## 9-6 FDS 연결과 최초 처리권 — 2026-09-26
+
+기존 AFTER_COMMIT 검증 뒤 선택적으로 FDS Bean을 호출하며 aggregation.enabled=false를 유지한다. 조정 서비스는 NOT_SUPPORTED, begin/finish/fail은 별도 Bean의 REQUIRES_NEW/READ_COMMITTED/10초다. 짧은 거래 행 잠금으로 PENDING만 PROCESSING으로 선점하고 시도 횟수를 증가시킨다. Redis 호출 중 DB 트랜잭션/행 잠금을 유지하지 않는다. DB의 완료 시각/금액/계좌를 정본으로 집계해 이벤트 시각 변조와 PostgreSQL timestamp 정밀도 차이를 피한다.
+
+종료에서 다시 거래 행 잠금과 현재 시도 번호를 확인하고, FraudAlertService의 MANDATORY 메서드로 Alert와 최종 FDS 상태를 같은 트랜잭션에 저장한다. 9-5의 독립 REQUIRES_NEW 진입점은 유지하되 연결 경로에서는 사용하지 않는다. AVAILABLE의 평가/저장 성공은 COMPLETED이며 정상 거래 보증이 아니다. WARMING_UP은 탐지 Alert를 저장하면서 FAILED/FDS_INSUFFICIENT_HISTORY로 기록한다.
+
+오류 시 별도 fail 트랜잭션은 자신이 소유한 PROCESSING만 FAILED/FDS_PROCESSING_FAILED로 바꾼다. 이미 commit된 COMPLETED나 다른 시도는 덮어쓰지 않는다. 실패 기록 오류는 원래 예외에 suppressed로 붙여 Listener에서 기록한다. begin commit 결과가 불명확하면 소유권을 추측하여 실패로 바꾸지 않는다. DB에는 고정 실패 코드만 저장한다.
+
+FAILED/PROCESSING 자동 재진입은 제공하지 않는다. JVM 종료·DB 장애로 남은 상태의 회수와 시도 기한·최대 횟수·장기 지연 재평가는 10단계에서 다룬다. 현재 최초 선점·시도 확인이 lease 기반 회수나 Redis/DB 원자성을 보장하는 것은 아니다. warmup 당시 과거 이력은 기다리는 것만으로 복원되지 않는다. 실제 잠금·원자적 저장·실패 격리는 단계 종료 통합 검증으로 확인할 사항이다.
+
+## 9-5 FraudAlert 저장 경계 — 2026-09-26
+
+FraudAlertService는 집계 스냅샷을 평가하고 commit된 거래의 완료 상태·출금 계좌·밀리초 완료 시각을 확인한다. 같은 호출의 MATCHED들을 REQUIRES_NEW/READ_COMMITTED/10초에 저장한다. Listener에서 별도 Bean 프록시를 통해 호출하는 연결은 다음 범위다. 실제 트랜잭션 검증은 대단계 종료에 한다.
+
+조회 후 save만으로 경쟁을 방어하지 않고 기존 uk_fraud_alert_transfer_rule을 대상으로 INSERT ON CONFLICT DO NOTHING을 사용한다. 이후 문장으로 저장된 행을 조회하고 계좌 일치를 확인한다. 최초 evidence·점수·검토/알림 상태를 보존하며 광범위한 무결성 예외를 중복 성공으로 삼키지 않는다. V1 변경은 필요 없다.
+
+app.fds.alert의 frequency-score=40, amount-score=60, recipient-score=50은 0~100 교육용 고정 등급이다. 경험적 튜닝이나 실제 확률 근거는 없으며 합산하지 않는다. JSONB 근거에는 평가 시각/관측 시각/이력 시작·상태, 실제 규칙 창(ISO Duration), 규칙·관측값·임계값·>=·MATCHED·점수·schemaVersion=1을 남긴다. 관측값/임계값은 부동소수점 변환 없이 십진 문자열로 보존한다.
+
+WARMING_UP도 MATCHED Alert는 저장하지만 FDS 상태는 변경하지 않는다. 서비스의 빈 목록은 정상 판정이 아니다. Redis와 DB의 원자성, Slack 전송, 선점/복구는 이 저장 서비스만으로 제공하지 않는다. 기본 활성화 여부와 후속 연결 상태는 PROGRESS를 따른다.
+
+## 9-4 순수 규칙 평가 — 2026-09-25
+
+세 규칙을 모두 평가하며 설정 가능한 임계값에 대해 >=를 사용한다. 판단 근거는 불변 스냅샷과 규칙별 관측값·임계값·실제 window로 반환한다. 별도 Redis/DB 호출 없이 계산하며 Alert 저장은 하지 않는다. WARMING_UP 미달은 INSUFFICIENT_HISTORY, AVAILABLE 미달만 NOT_MATCHED다. 이력 부족이어도 이미 관측된 양수 집계가 기준을 넘으면 MATCHED로 반환하되 이력 상태는 그대로 보존한다. 평가 결과에 위험 점수나 전체 정상 상태를 임의로 부여하지 않는다. 상세 계약은 [FDS 집계 계약](FDS_AGGREGATION.md)을 따른다.
+
+## 9-3 집계 계약 — 2026-09-25
+
+9-2에서 남겼던 지연·동일 시각·보존·유실 기본 정책을 [FDS_AGGREGATION.md](FDS_AGGREGATION.md)에 정리하고 집계 저장소를 구현했다. Lua는 거래 등록과 관측 자료 조회를 직렬화하고 Java는 정확한 BigDecimal 집계를 수행한다. 작성 당시 규칙 평가는 후속이었고 이후 9-4에서 구현했다. Redis/Lua 실제 검증·Alert 저장·Listener 연결은 아직이다. 9-2의 미확정 기록은 당시 이력이고 최신 기본 계약은 위 문서를 따른다.
+
+## 9-2 Redis 연결 준비 — 2026-09-25
+
+Redis starter와 Spring Boot의 기본 Lettuce/StringRedisTemplate 자동 구성을 사용한다. 커스텀 직렬화·연결 Bean은 아직 필요하지 않으므로 추가하지 않는다. Redis Repository는 사용하지 않아 스캔을 비활성화한다.
+
+공통 connect-timeout/timeout은 초기값 2초다. local은 localhost와 기존 REDIS_PORT(16379 기본값), prod는 필수 REDIS_URL을 사용한다. 인증/TLS가 필요한 환경은 해당 URL 또는 Boot Redis 설정으로 주입하며 비밀값을 Git에 저장하지 않는다. 기존 test 프로필에서는 Redis 자동 구성을 제외해 개발 PC의 Redis와 분리하고, 9단계 실제 Redis 테스트 구성 시 격리된 컨테이너 설정으로 대체한다.
+
+9-1의 기본 방향은 completedAt·현재 거래 포함·(t-window, t]·transferId 멱등성·규칙별 Alert다. 지연/동일 시각 처리와 보존/유실 정책은 미확정이다. 이번 연결 설정은 집계 알고리즘이나 Redis/PostgreSQL 원자성을 제공하지 않는다.
+
 ## 문서 기반 작업 인수인계
 
 프로젝트의 현재 상태는 `docs/PROGRESS.md`에서 관리한다. 다른 PC나 새 Codex 작업은 `AGENTS.md`에 정의된 순서로 문서를 읽고, 작업 완료 시 실제 검증 결과와 다음 작업을 갱신한다.

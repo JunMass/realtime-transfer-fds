@@ -130,6 +130,31 @@ public class AccountTransfer {
         updatedAt = now;
     }
 
+    /** Called while holding the transfer row lock. Only the initial attempt is enabled here. */
+    public boolean beginFds() {
+        if (status != TransferStatus.COMPLETED) {
+            throw new InvalidTransferStateException();
+        }
+        if (fdsStatus != FdsStatus.PENDING) return false;
+        fdsAttemptCount = Math.incrementExact(fdsAttemptCount);
+        fdsStatus = FdsStatus.PROCESSING;
+        fdsFailureReason = null;
+        return true;
+    }
+
+    public boolean ownsFdsAttempt(int attempt) {
+        return fdsStatus == FdsStatus.PROCESSING && fdsAttemptCount == attempt;
+    }
+
+    public void finishFds(int attempt, String failureCode) {
+        if (!ownsFdsAttempt(attempt)) throw new IllegalStateException("FDS attempt no longer owns transfer");
+        if (failureCode != null && !failureCode.matches("FDS_[A-Z_]{1,100}")) {
+            throw new IllegalArgumentException("Invalid FDS failure code");
+        }
+        fdsStatus = failureCode == null ? FdsStatus.COMPLETED : FdsStatus.FAILED;
+        fdsFailureReason = failureCode;
+    }
+
     @PreUpdate
     private void onUpdate() {
         updatedAt = Instant.now();

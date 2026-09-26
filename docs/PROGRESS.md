@@ -1,10 +1,71 @@
 # 진행 상태
 
-최종 갱신: 2026-09-25
+최종 갱신: 2026-09-26
 
 ## 현재 단계
 
-8단계: Kafka 오류 처리 — **구현·전체 인수 검증 완료, 다음은 9-1 정책 설계**
+9단계: FDS — **구현·대단계 통합 검증·면접 복습 문서 완료. 다음은 10-1 복구·조회 정책 설계**
+
+사용자 요청으로 9-3 집계 저장소를 구현했다. 9-1의 지연/동일 시각/보존/유실 기본 정책은 [FDS 집계 계약](FDS_AGGREGATION.md)에 기록했다. 완료 시각 기반 관측 집계이며 과거 판단 자동 재계산·DB 이력 재구성은 하지 않는다. 10단계 장기 재처리 정책은 남아 있다.
+
+## 9단계 종료 검증 — 2026-09-26
+
+커밋 인수인계: 사용자 요청으로 9단계 코드·설정·단위/통합 테스트·복습 문서를 함께 커밋 대상으로 정리했다. `.env`와 IDE 생성물 `bin/`은 제외하고 로컬에 보존한다. 이번 Git 작업에서는 테스트를 재실행하지 않았으며 직전 전체 432개 통과 근거를 유지한다. 원격 반영 여부와 커밋 ID는 `git log -1 --oneline` 및 `git status -sb`로 확인한다.
+
+- RedisFdsWindowIntegrationTest와 FdsIntegrationTest를 추가했다. 격리된 Redis 7.4.2/PostgreSQL 16.4 컨테이너만 사용하며 test 프로필의 Redis 제외는 해당 FDS 테스트에서만 덮어쓴다. 기존 앱/Consumer 비활성화·로컬 데이터·기존 Kafka 컨테이너는 보존한다.
+- 초기 파일/CLI 조회는 실행 도구 지연과 사용자별 Docker 설치 경로의 접근 제한으로 늦어졌다. 실제 Docker CLI 경로는 `C:\Users\jws02\AppData\Local\Programs\DockerDesktop\resources\bin\docker.exe`였고, 권한 있는 읽기 확인으로 Engine 29.6.2와 기존 Kafka healthy를 확인했다. Docker 재설치/설정 변경은 하지 않았다.
+- `compileTestJava --offline` 성공(51초). 이후 `.\gradlew.bat test --offline --tests '*RedisFdsWindowIntegrationTest' --tests '*FdsIntegrationTest'` 성공(1분 25초), 새 통합 15개 통과. Lua 정밀도·중복/충돌·동시/순서 역전·지연/미래 거절·손상/정책·경계/pruning·용량·TTL와 DB/Listener 저장·중복 경쟁·최초 선점·실제 Alert rollback·이체 실패 격리를 확인했다.
+- 이력 fixture를 갖춘 실제 Listener 완료와 실패 기록 자체 장애 시 PROCESSING 보존 2개를 추가한 뒤 전체 `.\gradlew.bat clean build --offline` 성공: **13분 10초, 47개 클래스·432개 테스트, 실패/오류/건너뜀 0**. XML 보고서로 확인했다. Redis 통합 9개와 FDS DB/Listener 통합 8개를 포함하며 기존 PostgreSQL/Kafka 회귀도 통과했다. 이번 실행은 이전 전체 빌드보다 오래 걸렸고 단순 실행 시간 차이를 코드 성능 저하의 근거로 해석하지 않는다.
+- [9단계 복습·면접 질문](STAGE_9_REVIEW.md)을 작성했다. 모범 답변·대안/선택 이유·장애/동시성 꼬리 질문·관측 이력의 한계·1~2분 답변을 포함한다. 실제 검증 수치는 이 절의 최종 결과를 따른다.
+- 종료 후 docker ps에는 시작 전부터 있던 로컬 Kafka healthy만 남았다. 테스트 컨테이너는 정리됐으며 기존 로컬 데이터·.env·Consumer/FDS 기본 false·기존 bin/을 변경하지 않았다. `git diff --check`와 변경 문서 상대 링크를 확인했다. 커밋·푸시는 하지 않았다.
+
+## 9-6 Listener 연결·상태 전이 — 2026-09-26
+
+- AFTER_COMMIT Listener는 기존 완료 검증 뒤 활성화된 FdsProcessingService를 호출한다. 기본 aggregation.enabled=false와 Consumer=false는 유지한다. 실제 앱/로컬 데이터에 실행하지 않았다.
+- 짧은 REQUIRES_NEW/READ_COMMITTED/10초 트랜잭션에서 거래 행 잠금으로 PENDING만 PROCESSING으로 바꾸고 시도 횟수를 1 증가시킨다. PROCESSING/COMPLETED/FAILED 재호출은 건너뛴다. 최초 선점만 구현했으며 자동 재시도·회수는 없다.
+- DB의 완료 시각/금액/계좌를 정본 이벤트로 반환한다. 이후 NOT_SUPPORTED 조정 서비스가 DB 트랜잭션 밖에서 Redis를 호출한다. 이벤트의 완료 시각을 그대로 집계에 신뢰하지 않아 DB timestamp 정밀도 차이도 피한다.
+- 종료는 거래 행 잠금과 시도 번호 확인 후 Alert 저장(MANDATORY)과 FDS 최종 상태를 동일 새 트랜잭션에 묶는다. AVAILABLE이면 Alert 유무와 관계없이 COMPLETED(평가 완료)다. WARMING_UP은 탐지 Alert를 저장하되 FAILED/FDS_INSUFFICIENT_HISTORY로 남긴다.
+- 처리 예외는 별도 트랜잭션에서 현재 시도에만 FAILED/FDS_PROCESSING_FAILED를 기록한다. 이미 완료되거나 다른 시도가 된 상태를 덮어쓰지 않는다. 실패 기록 자체의 예외는 suppressed로 보존하고 Listener에서 기록한다. DB에는 원문 예외/비밀값 대신 고정 오류 코드만 저장한다.
+- begin commit 결과 불명·JVM 종료·실패 기록 불가 시 PENDING/PROCESSING이 남을 수 있다. 10단계에서 고착 회수·재시도·오래된 거래 재평가 정책을 구현한다. 이력 부족 거래는 시간이 흐른다고 과거 창이 채워지는 것이 아니다.
+- 이번 범위는 컴파일·관련 빠른 단위 테스트뿐이다. 실제 잠금 경쟁·트랜잭션 rollback·Redis 실행·이체 후 전체 연결은 9단계 종료 통합 검증 대상으로 남긴다. Docker·전체 build·커밋·푸시는 하지 않았다.
+- 검증: `.\gradlew.bat compileJava test --offline --tests '*FdsStateServiceTest' --tests '*FdsProcessingServiceTest' --tests '*FraudAlertServiceTest' --tests '*TransferCompletedEventListenerTest' --tests '*TransferPostCommitServiceTest' --tests '*AccountTransferTest'` 성공(53초). 6개 클래스·38개 테스트, 실패/오류/건너뜀 0. 거래 Entity는 실제 객체, 외부 저장소/서비스는 대역이며 애너테이션 확인을 실제 DB 트랜잭션 검증으로 표현하지 않는다. `git diff --check`와 변경 문서 상대 링크 검사도 통과했다.
+
+## 9-5 FraudAlert 저장 — 2026-09-26
+
+- FraudAlertService가 스냅샷을 순수 평가하고 commit된 COMPLETED 거래·출금 계좌·밀리초 완료 시각을 확인한 뒤 MATCHED 규칙을 저장한다. REQUIRES_NEW/READ_COMMITTED/10초 쓰기 트랜잭션 안에 해당 호출의 Alert들을 묶는다.
+- 기존 UNIQUE에 대한 INSERT ON CONFLICT DO NOTHING 후 조회한다. 재처리 시 최초 evidence·점수·검토/알림 상태·시각을 덮어쓰지 않는다. 다른 무결성/저장 오류는 전파한다. V1/Entity는 변경하지 않았다.
+- JSONB 근거에 규칙·정확한 관측값/임계값(십진 문자열)·창 길이·평가/관측/이력 시작 시각·이력 상태·위험 점수·버전을 포함한다. 점수 기본값 40/60/50은 교육용 등급이며 사기 확률이 아니다.
+- WARMING_UP도 MATCHED만 저장하며 정상/FDS COMPLETED로 바꾸지 않는다. 빈 반환값은 정상 판정이 아니다. Listener·FDS 상태 전이·Slack은 미연결이고 기본 비활성화를 유지한다.
+- 컴파일 및 빠른 단위 검증만 수행한다. DB SQL 실행·동시 중복 경쟁·실제 rollback·JSONB 왕복·Redis/Lua는 9단계 종료 검증 대상으로 남긴다. 단위 테스트의 애너테이션 확인은 실제 트랜잭션 검증이 아니다. Docker·통합 테스트·전체 build·커밋·푸시는 하지 않았다.
+- 최종 검증: `.\gradlew.bat compileJava test --offline --tests '*FraudAlertServiceTest' --tests '*FdsRuleEvaluatorTest' --tests '*FdsAggregationConfigurationTest'` 성공(58초), 3개 클래스·32개 테스트, 실패/오류/건너뜀 0. 최초 31개 통과 뒤 기본 비활성화/명시적 활성화 Bean 검증을 추가해 위 명령으로 재확인했다. `git diff --check` 및 변경 문서 5개의 상대 파일 링크 검사 통과. 기존 9-2~9-4 변경과 사용자 생성 `bin/`은 보존했다.
+
+## 9-4 규칙 평가 — 2026-09-25
+
+- FdsRuleEvaluator가 집계 스냅샷을 입력받아 HIGH_FREQUENCY/HIGH_AMOUNT_SUM/MANY_DISTINCT_RECIPIENTS를 모두 평가한다. 횟수 5·금액 5,000,000.00·수취인 4 기본 임계값은 app.fds.rules로 설정한다. 기준과 같아도 MATCHED다.
+- 규칙별 관측값·적용 임계값·실제 창 길이·판정과 원본 스냅샷(거래/계좌/기준 시각/관측 시각/이력 시작/이력 상태)을 불변 결과로 반환한다. DB Entity나 HTTP DTO가 아니다.
+- WARMING_UP에서 기준 이상은 MATCHED, 미달은 INSUFFICIENT_HISTORY다. AVAILABLE 미달만 NOT_MATCHED이며 실제 거래가 안전하다는 확정 의미는 아니다. 빈 matches만으로 정상 판정하면 안 된다.
+- 잘못된 집계값·시각·이력 상태를 거부한다. 창 길이는 별도 평가 설정에서 재추측하지 않고 실제 집계 스냅샷에서 가져온다.
+- Redis/DB 접근·위험 점수·Alert 저장·Listener 연결·FDS 상태 변경은 추가하지 않았다. 집계 기본 비활성화와 기존 변경을 보존했다. 통합 테스트·Docker·전체 build·커밋·푸시는 실행하지 않는다.
+- 검증: `.\gradlew.bat compileJava test --offline --tests '*FdsRuleEvaluatorTest' --tests '*FdsWindowCalculatorTest' --tests '*RedisFdsWindowStoreTest' --tests '*FdsAggregationConfigurationTest' --tests '*ApplicationProfileConfigurationTest'` 성공(19초). 5개 클래스·36개 테스트, 실패/오류/건너뜀 0. 세 규칙의 직전/동일/직후, 복수 탐지, 이력 부족, 불변 근거, 설정 변경·검증과 집계 단위 회귀를 확인했다. 테스트 소스 컴파일 외 실제 Redis/Lua 통합 실행은 하지 않았다. `git diff --check`와 문서 링크 검사도 통과했다.
+
+## 9-3 Redis 집계 — 2026-09-25
+
+- 계좌별 Sorted Set + 금액/수취인 Hash + 이력 metadata와 Lua 단일 호출 저장소를 추가했다. transferId 중복 확인·충돌 거절·pruning·TTL·관측 행 조회를 묶고 Java BigDecimal로 합산한다.
+- 밀리초 `(t-window, t]`, 현재 거래 포함. 허용 지연 5분, 보관 20분, idle TTL 1시간, 계좌당 1,000건 상한을 설정으로 관리한다. 초기/전체 키 유실 후 이력 부족은 WARMING_UP, 부분 상태 손상/용량 초과/너무 오래된 거래는 오류로 처리한다.
+- `app.fds.aggregation.enabled=false`로 기본 비활성화. Listener·Alert·FDS 상태 전이는 아직 연결하지 않았다. 기존 9-2 변경과 .env를 보존했다.
+- 실제 Redis/Lua·Docker·통합 테스트·전체 build·커밋·푸시는 실행하지 않았다. 단위 검증은 Java 계산과 설정, Redis 대역 호출 계약에 한정한다.
+- 검증: `.\gradlew.bat compileJava test --offline --tests '*FdsWindowCalculatorTest' --tests '*RedisFdsWindowStoreTest' --tests '*FdsAggregationConfigurationTest' --tests '*ApplicationProfileConfigurationTest'` 최종 성공(19초), 4개 클래스·18개 테스트 통과. 전체 테스트 소스는 컴파일했으며 해당 네 클래스만 실행했다.
+- 첫 컴파일의 DefaultRedisScript 리소스 초기화 API 사용을 수정했고, 설정 테스트의 mock Bean 생명주기 호출을 실제 Redis 연결과 구분하도록 고친 뒤 통과했다. `git diff --check` 및 문서 파일 링크 확인 성공. Lua 자체 실행 성공으로 표현하지 않는다.
+
+## 9-2 Redis 연결 준비 — 2026-09-25
+
+- Boot 버전 관리에 따르는 Redis starter를 추가했다. 별도 RedisConfig나 Redis Repository는 만들지 않고 StringRedisTemplate 자동 구성을 사용한다.
+- 공통 연결/명령 timeout 2초, Redis Repository 스캔 비활성화. local은 기존 `.env`의 REDIS_PORT(기본 16379), prod는 기본값 없는 REDIS_URL을 사용한다. 실제 `.env`는 변경하지 않았다.
+- 기존 test 프로필에서 Redis/Reactive Redis 자동 구성을 제외한다. 9단계 Redis 통합 테스트 작성 시 이 제외를 격리된 Testcontainers 설정으로 대체해야 한다. 이 설정은 FDS 테스트 완료나 실제 Redis 연결 성공을 뜻하지 않는다.
+- 이번 범위는 연결 준비뿐이다. 집계/Lua/FDS 서비스·Alert 저장·TTL 정책은 추가하지 않았다. Docker·통합 테스트·전체 build·커밋·푸시는 하지 않는다.
+- 검증: `.\gradlew.bat compileJava test --tests '*ApplicationProfileConfigurationTest'` 성공(26초). local REDIS_PORT 매핑·prod REDIS_URL 매핑·test 자동 구성 제외 및 공통 timeout/Repository 설정 3개 테스트 통과. 전체 테스트 소스도 컴파일했지만 다른 테스트는 실행하지 않았다. 실제 Redis 접속 성공을 검증한 것은 아니다. `git diff --check`도 통과했다.
+
+## 이전 단계 완료 근거
 
 8-4 복구 연결과 8-5 Topic 확인 후 V3 메시지 상태·동일 트랜잭션 행 잠금을 추가했다. 실제 PostgreSQL NOWAIT의 SQLState 55P03을 STOP으로 처리하도록 보완하고 전체 검증을 완료했다. 잔액+COMPLETED 및 실패 감사+FAILED 원자성, 미완료 경합 차단, V3 backfill을 확인했다. Consumer는 명시적 실행을 위해 기본 false를 유지하며 이번에 로컬 앱을 실행하거나 기존 메시지를 소비하지 않았다.
 
@@ -492,10 +553,11 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 
 ## 다음 작업
 
-9-1 FDS 규칙·시간 정책 설계
+10-1 복구·결과 조회 정책 설계
 
-- 8단계 최종 검증·복습 문서 갱신을 완료했다. 다음 작업에서는 PROJECT_OVERVIEW 10.2절에 따라 탐지 규칙·임계값, window 기준 시각, 현재 거래 포함 여부, 경계·중복·지연 거래 정책부터 합의한다.
-- 아직 FDS/Redis 코드를 작성하지 않았다. 가이드·정책 정리부터 진행하고 명시적인 구현 요청에 따라 소단위로 구현한다. 소단계는 빠른 단위 검증만 하고 통합 검증은 9단계 종료에 모은다.
+- PENDING/FAILED/고착 PROCESSING의 회수 대상·처리 기한·최대 시도·재시도 간격·소유권 검증 정책을 먼저 정한다. 현재 최초 선점은 자동 회수 구현이 아니다.
+- 허용 지연 5분 초과, WARMING_UP, Redis TTL/유실 후 거래를 DB 이력으로 재구성할지 평가 불가로 남길지 정한다. 과거 완료 시각을 현재 시각으로 바꾸어 재실행하지 않는다.
+- requestId 결과 조회의 미조회/접수/완료/확정 실패/충돌 의미와 HTTP 계약을 설계한다. 구현은 사용자의 명시적 요청 후 소단계로 진행하며 통합 검증은 10단계 종료에 모은다.
 - 로컬 이체 데모가 필요하면 V3 적용 전 모든 구버전 Consumer/진행 중 트랜잭션을 종료하고 Topic·기존 offset을 확인한 뒤 명시적으로 Consumer를 활성화한다. 혼합 rolling 배포는 지원하지 않는다.
 - 커밋·원격 반영 여부는 `git status -sb`와 `git log -1 --oneline`으로 확인한다.
 
@@ -509,7 +571,7 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 - Docker Engine 29와 현재 Testcontainers/docker-java 조합의 자동 API 협상 문제를 피하기 위해 Gradle 테스트 작업에 `api.version=1.44`를 고정한다.
 - 애플리케이션에 입력되는 금액은 정수부 최대 17자리, 유효 소수부 최대 2자리로 제한한다.
 - Testcontainers의 Kafka 정상 경로는 실제 Settlement까지 연결했지만, 로컬·운영 Consumer는 기본 비활성화 상태다.
-- `AFTER_COMMIT` Listener는 별도 새 트랜잭션에서 commit된 거래와 이벤트의 일치 여부만 검증한다. 실제 FDS 상태 쓰기, Redis 집계, FraudAlert, Slack, 컨테이너 이미지 파이프라인과 배포 기능은 아직 구현하지 않았다.
+- `AFTER_COMMIT` Listener의 Redis 집계·규칙 평가·Alert 저장·FDS 상태 쓰기를 연결하고 실제 연결 통합 검증을 통과했다. 기본 비활성화를 유지한다. 자동 재처리/고착 회수·Slack·컨테이너 이미지 파이프라인과 배포 기능은 아직 구현하지 않았다.
 - 로컬 Topic 생성·반복 실행·설정 반영은 검증했지만 기존 메시지가 있는 Topic의 보존/운영 클러스터 준비를 대신하지 않는다.
 - 메시지 행 잠금 보호의 PostgreSQL 통합 검증을 완료했다. 자동 메시지 소비를 피하기 위해 `app.kafka.consumer.transfer-command.enabled` 기본값은 false로 유지하고 실제 실행 시 명시적으로 활성화한다.
 - Consumer 활성화 시 알려진 오류는 제한 재시도 또는 감사·DLT 복구 후 ACK한다. 미확인 오류·결과 불명·복구 실패는 offset을 넘기지 않고 정지한다.

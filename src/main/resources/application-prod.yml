@@ -6,6 +6,10 @@ spring:
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
 
+  data:
+    redis:
+      url: ${REDIS_URL}
+
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}

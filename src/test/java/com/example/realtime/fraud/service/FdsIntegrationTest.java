@@ -1,0 +1,200 @@
+package com.example.realtime.fraud.service;
+
+import com.example.realtime.account.domain.Account;
+import com.example.realtime.account.repository.AccountRepository;
+import com.example.realtime.fraud.aggregation.FdsWindowSnapshot;
+import com.example.realtime.fraud.repository.FraudAlertRepository;
+import com.example.realtime.support.PostgreSqlTestcontainersConfiguration;
+import com.example.realtime.transfer.domain.*;
+import com.example.realtime.transfer.event.TransferCompletedEvent;
+import com.example.realtime.transfer.messaging.command.TransferCommand;
+import com.example.realtime.transfer.repository.AccountTransferRepository;
+import com.example.realtime.transfer.service.SettlementService;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+import java.util.concurrent.*;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@Testcontainers
+@ActiveProfiles("test")
+@Import(PostgreSqlTestcontainersConfiguration.class)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
+        "app.fds.aggregation.enabled=true", "spring.autoconfigure.exclude=",
+        "app.fds.rules.frequency-threshold=2", "app.fds.rules.amount-threshold=5.00",
+        "app.fds.rules.recipient-threshold=2"})
+class FdsIntegrationTest {
+    @Container static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4.2-alpine").withExposedPorts(6379);
+    @DynamicPropertySource static void redisProperties(DynamicPropertyRegistry properties) {
+        properties.add("spring.data.redis.host", REDIS::getHost);
+        properties.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+    }
+    @Autowired AccountRepository accounts;
+    @Autowired AccountTransferRepository transfers;
+    @MockitoSpyBean FraudAlertRepository alerts;
+    @Autowired FraudAlertService alertService;
+    @MockitoSpyBean FdsStateService states;
+    @Autowired FdsProcessingService processing;
+    @Autowired SettlementService settlement;
+    @Autowired StringRedisTemplate redis;
+    @Autowired JdbcTemplate jdbc;
+    Account source;
+    Account target;
+
+    @BeforeEach void prepare() {
+        reset(alerts);
+        alerts.deleteAll();
+        transfers.deleteAll();
+        accounts.deleteAll();
+        try (var connection = redis.getConnectionFactory().getConnection()) { connection.serverCommands().flushDb(); }
+        source = accounts.saveAndFlush(Account.create(UUID.randomUUID().toString(), new BigDecimal("100")));
+        target = accounts.saveAndFlush(Account.create(UUID.randomUUID().toString(), BigDecimal.ZERO));
+    }
+
+    @Test void settlementAfterCommitReachesRedisAndPersistsWarmupAlert() {
+        var request = UUID.randomUUID();
+        settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));
+        var transfer = transfers.findByRequestId(request).orElseThrow();
+        assertThat(transfer.getStatus()).isEqualTo(TransferStatus.COMPLETED);
+        assertThat(transfer.getFdsStatus()).isEqualTo(FdsStatus.FAILED);
+        assertThat(transfer.getFdsFailureReason()).isEqualTo("FDS_INSUFFICIENT_HISTORY");
+        assertThat(transfer.getFdsAttemptCount()).isEqualTo(1);
+        var alert = alerts.findByTransfer_IdAndRuleCode(transfer.getId(), "HIGH_AMOUNT_SUM").orElseThrow();
+        assertThat(alert.getEvidence()).containsEntry("observedValue", "10.00").containsEntry("historyStatus", "WARMING_UP");
+        assertThat(accounts.findById(source.getId()).orElseThrow().getBalance()).isEqualByComparingTo("90");
+        processing.process(event(transfer));
+        assertThat(alerts.count()).isEqualTo(1);
+        assertThat(redis.opsForZSet().zCard("fds:{" + source.getId() + "}:transfers")).isEqualTo(1);
+    }
+
+    @Test void availableEvaluationCommitsAlertsAndFinalStateTogether() {
+        var transfer = completed();
+        var attempt = states.begin(event(transfer)).orElseThrow();
+        states.finish(attempt, snapshot(transfer, 2));
+        assertThat(transfers.findById(transfer.getId()).orElseThrow().getFdsStatus()).isEqualTo(FdsStatus.COMPLETED);
+        assertThat(alerts.count()).isEqualTo(3);
+        states.fail(attempt);
+        assertThat(transfers.findById(transfer.getId()).orElseThrow().getFdsStatus()).isEqualTo(FdsStatus.COMPLETED);
+    }
+
+    @Test void secondAlertFailureRollsBackFirstAlertAndCompletion() {
+        var transfer = completed();
+        var attempt = states.begin(event(transfer)).orElseThrow();
+        doThrow(new IllegalStateException("injected second insert failure")).when(alerts)
+                .insertIfAbsent(anyLong(), anyLong(), eq("HIGH_AMOUNT_SUM"), anyInt(), anyString());
+        assertThatThrownBy(() -> states.finish(attempt, snapshot(transfer, 2))).isInstanceOf(RuntimeException.class);
+        assertThat(alerts.count()).isZero();
+        assertThat(transfers.findById(transfer.getId()).orElseThrow().getFdsStatus()).isEqualTo(FdsStatus.PROCESSING);
+        states.fail(attempt);
+        assertThat(transfers.findById(transfer.getId()).orElseThrow().getFdsStatus()).isEqualTo(FdsStatus.FAILED);
+    }
+
+    @Test void concurrentClaimsHaveOneWinner() throws Exception {
+        var transfer = completed();
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            Callable<Boolean> claim = () -> { start.await(); return states.begin(event(transfer)).isPresent(); };
+            var first = pool.submit(claim);
+            var second = pool.submit(claim);
+            start.countDown();
+            assertThat(java.util.List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+        }
+        assertThat(transfers.findById(transfer.getId()).orElseThrow().getFdsAttemptCount()).isEqualTo(1);
+    }
+
+    @Test void concurrentDuplicateAlertInsertPreservesFirstEvidenceAndReviewState() throws Exception {
+        var transfer = completed();
+        var snapshot = snapshot(transfer, 2);
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            Callable<Long> save = () -> { start.await(); return alertService.saveMatches(snapshot).getFirst().getId(); };
+            var first = pool.submit(save);
+            var second = pool.submit(save);
+            start.countDown();
+            assertThat(first.get(15, TimeUnit.SECONDS)).isEqualTo(second.get(15, TimeUnit.SECONDS));
+        }
+        assertThat(alerts.count()).isEqualTo(3);
+        var first = alerts.findByTransfer_IdAndRuleCode(transfer.getId(), "HIGH_FREQUENCY").orElseThrow();
+        jdbc.update("update fraud_alert set status='REVIEWED', notification_status='SENT' where id=?", first.getId());
+        alertService.saveMatches(snapshot(transfer, 9));
+        var after = alerts.findById(first.getId()).orElseThrow();
+        assertThat(after.getEvidence()).containsEntry("observedValue", "2");
+        assertThat(after.getStatus().name()).isEqualTo("REVIEWED");
+        assertThat(after.getNotificationStatus().name()).isEqualTo("SENT");
+        assertThat(after.getCreatedAt()).isEqualTo(first.getCreatedAt());
+    }
+
+    @Test void brokenRedisHistoryDoesNotRollBackSettlement() {
+        redis.opsForValue().set("fds:{" + source.getId() + "}:transfers", "invalid type");
+        var request = UUID.randomUUID();
+        settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));
+        var transfer = transfers.findByRequestId(request).orElseThrow();
+        assertThat(transfer.getStatus()).isEqualTo(TransferStatus.COMPLETED);
+        assertThat(transfer.getFdsFailureReason()).isEqualTo("FDS_PROCESSING_FAILED");
+        assertThat(alerts.count()).isZero();
+        assertThat(accounts.findById(source.getId()).orElseThrow().getBalance()).isEqualByComparingTo("90");
+        assertThat(accounts.findById(target.getId()).orElseThrow().getBalance()).isEqualByComparingTo("10");
+    }
+
+    @Test void failedFailureRecordingLeavesProcessingButSettlementCommitted() {
+        FdsStateService targetService = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(states);
+        doThrow(new IllegalStateException("injected failure recording outage")).when(targetService).fail(any());
+        redis.opsForValue().set("fds:{" + source.getId() + "}:transfers", "invalid type");
+        var request = UUID.randomUUID();
+        settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));
+        var transfer = transfers.findByRequestId(request).orElseThrow();
+        assertThat(transfer.getStatus()).isEqualTo(TransferStatus.COMPLETED);
+        assertThat(transfer.getFdsStatus()).isEqualTo(FdsStatus.PROCESSING);
+        assertThat(transfer.getFdsAttemptCount()).isEqualTo(1);
+        assertThat(accounts.findById(source.getId()).orElseThrow().getBalance()).isEqualByComparingTo("90");
+        assertThat(alerts.count()).isZero();
+    }
+
+    @Test void listenerCompletesWhenHistoryFixtureCoversWindow() {
+        settlement.handle(new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(), BigDecimal.TEN));
+        // Simulate an established observation history, not proof that every historical DB event arrived.
+        redis.opsForHash().put("fds:{" + source.getId() + "}:meta", "started",
+                Long.toString(Instant.now().minusSeconds(1200).toEpochMilli()));
+        var request = UUID.randomUUID();
+        settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));
+        var transfer = transfers.findByRequestId(request).orElseThrow();
+        assertThat(transfer.getFdsStatus()).isEqualTo(FdsStatus.COMPLETED);
+        assertThat(alerts.findByTransfer_IdAndRuleCode(transfer.getId(), "HIGH_FREQUENCY")).isPresent();
+        assertThat(alerts.findByTransfer_IdAndRuleCode(transfer.getId(), "HIGH_AMOUNT_SUM")).isPresent();
+        assertThat(accounts.findById(source.getId()).orElseThrow().getBalance()).isEqualByComparingTo("80");
+    }
+
+    AccountTransfer completed() {
+        var transfer = AccountTransfer.request(UUID.randomUUID(), source, target, BigDecimal.TEN);
+        transfer.complete();
+        transfer = transfers.saveAndFlush(transfer);
+        return transfers.findById(transfer.getId()).orElseThrow();
+    }
+    TransferCompletedEvent event(AccountTransfer transfer) {
+        return new TransferCompletedEvent(UUID.randomUUID(), 1, transfer.getId(), transfer.getRequestId(),
+                source.getId(), target.getId(), transfer.getAmount(), transfer.getCompletedAt());
+    }
+    FdsWindowSnapshot snapshot(AccountTransfer transfer, int count) {
+        Instant time = Instant.ofEpochMilli(transfer.getCompletedAt().toEpochMilli());
+        return new FdsWindowSnapshot(transfer.getId(), source.getId(), time, time, time.minusSeconds(600),
+                FdsWindowSnapshot.HistoryStatus.AVAILABLE, count, BigDecimal.TEN, 2,
+                Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(10));
+    }
+}

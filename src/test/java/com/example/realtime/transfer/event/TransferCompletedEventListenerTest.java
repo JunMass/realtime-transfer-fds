@@ -1,6 +1,8 @@
 package com.example.realtime.transfer.event;
 
 import com.example.realtime.transfer.service.TransferPostCommitService;
+import com.example.realtime.fraud.service.FdsProcessingService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -20,6 +22,21 @@ class TransferCompletedEventListenerTest {
 
     @Mock
     private TransferPostCommitService postCommitService;
+
+    @Mock
+    private ObjectProvider<FdsProcessingService> fds;
+
+    @Test
+    void invokesFdsAfterVerificationAndIsolatesItsFailure() {
+        var event = completedEvent();
+        var processing = org.mockito.Mockito.mock(FdsProcessingService.class);
+        org.mockito.Mockito.when(fds.getIfAvailable()).thenReturn(processing);
+        doThrow(new IllegalStateException("FDS failed")).when(processing).process(event);
+        assertThatCode(() -> listener.onTransferCompleted(event)).doesNotThrowAnyException();
+        var order = org.mockito.Mockito.inOrder(postCommitService, processing);
+        order.verify(postCommitService).process(event);
+        order.verify(processing).process(event);
+    }
 
     @InjectMocks
     private TransferCompletedEventListener listener;

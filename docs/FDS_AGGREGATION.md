@@ -1,0 +1,67 @@
+# 9-3 FDS 집계 계약
+
+갱신: 2026-09-26. 9-3 집계부터 9-6 Listener·FDS 상태 연결까지 작성했고 단계 종료 통합 테스트를 실행했다. 최종 회귀 결과는 PROGRESS를 따른다. 기본 비활성화 상태다.
+
+## 시간과 관측 범위
+
+- 신뢰할 수 있는 완료 거래 이벤트를 입력받는다. sourceAccountId별로 집계하고 transferId를 멱등 키로 쓴다. requestId/eventId를 집계 멱등 키로 사용하지 않는다.
+- completedAt을 밀리초로 내림하여 `(t-window, t]`를 사용한다. 현재 거래 포함, 왼쪽 경계 제외다. 같은 밀리초의 거래는 별개 ID로 저장한다.
+- 같은 시각이나 순서 역전 거래도 **Lua 실행 시점까지 Redis에 반영된 거래만** 포함한다. 미래 완료 시각의 거래는 해당 평가에서 제외한다. 나중에 도착한 거래로 이전 Alert를 자동 재계산하지 않는다.
+- 재호출은 자기 거래를 다시 증가시키지 않지만 다른 거래가 추가되면 관측 집계는 달라질 수 있다. 최초 평가 결과를 영구 고정하는 스냅샷 캐시는 구현하지 않았다. 이후 Alert 저장은 실제 사용한 집계·시각·정책을 evidence로 남겨야 한다.
+- Redis TIME 기준 완료 후 **5분 이하**까지 신규/중복 호출을 허용한다. 그보다 오래된 거래는 FDS_EVENT_TOO_OLD, Redis 시각보다 미래인 입력은 FDS_FUTURE_EVENT로 거절한다. DB/앱/Redis 시계 동기화가 전제다. 10단계 장기 재처리는 DB 재구성 또는 평가 불가 정책이 필요하다.
+
+## 보존과 불완전한 이력
+
+- 거래 시간 기준 **20분**을 보관한다. Redis 현재 시각에서 retention만큼 지난 거래는 세 자료 구조에서 함께 제거한다.
+- 4개 키는 매 성공 호출 시 동일한 절대 만료 시각으로 갱신한다. 기본 idle TTL은 **1시간**이다. 창 크기는 5분/10분/10분이며 retention ≥ 최대 창 + 허용 지연, TTL > retention을 검증한다.
+- 최초 계좌 관측 또는 전체 키 만료/유실 후에는 metadata.started를 Redis 현재 시각으로 만든다. 평가 창이 이 시각 이전까지 필요하면 **WARMING_UP**을 반환한다. 적은 집계를 정상 판정으로 간주하면 안 된다. 규칙 판정과 Alert 저장은 아래 계약을 따른다.
+- AVAILABLE은 최대 창 길이만큼 관측 기반이 유지됐다는 뜻일 뿐, 모든 DB 완료 거래가 전달됐다는 보장이 아니다. 부분 키 유실·잘못된 타입·자료 개수/구성 불일치는 오류로 중단한다. 동일 개수의 값 변조·백업 시점 회귀·미전달 이벤트를 모두 탐지하지는 못한다.
+- 키 임의 삭제·수정은 지원하지 않는다. 자동 DB 재구성은 이번 범위가 아니다.
+
+## 저장 구조와 정밀도
+
+| Key | 자료 구조 | 내용 |
+| --- | --- | --- |
+| `fds:{sourceAccountId}:transfers` | Sorted Set | member=transferId 문자열, score=completedAt epoch millis |
+| `fds:{sourceAccountId}:amounts` | Hash | 거래 ID → 소수 둘째 자리의 금액 문자열 |
+| `fds:{sourceAccountId}:recipients` | Hash | 거래 ID → 입금 계좌 ID 문자열 |
+| `fds:{sourceAccountId}:meta` | Hash | 관측 시작 시각·정책 식별자 |
+
+동일 거래 ID의 시각/금액/입금 계좌가 달라지면 충돌 오류다. 계좌/거래 ID는 Lua number로 바꾸지 않아 2^53 초과 Long ID도 보존한다. 금액은 NUMERIC(19,2) 입력을 검증하고 Java BigDecimal로 합산한다. 합계는 개별 거래 컬럼 한도보다 커질 수 있으며 잘라내지 않는다.
+
+`fds-window.lua` 한 번으로 구조 검증·중복 확인·pruning·등록·TTL 갱신·관측 행 조회를 수행한다. 반환된 불변 관측 행은 Java에서 횟수/정확한 금액/수취인 수를 계산한다. 정책 식별자가 다른 기존 이력에는 쓰지 않고 중단한다. 이름의 hash tag는 키를 같은 슬롯에 묶기 위한 것이며 실제 Redis Cluster 검증은 하지 않았다.
+
+기본 한도는 계좌당 보관 거래 **1,000건**(설정 상한 10,000)이다. 초과 시 조용히 일부 거래를 누락하지 않고 FDS_CAPACITY_EXCEEDED로 거절한다. 스크립트가 Redis를 장시간 점유하지 않도록 둔 초기 안전 한도이며 처리량을 보장하는 수치가 아니다.
+
+Lua 실행 중 다른 명령이 끼어들지 않는다는 것과 오류 발생 시 쓰기가 rollback된다는 것은 다르다. 타입/구조/정책 등 예상 오류는 쓰기 전에 검사하지만 OOM·연결 장애 등 모든 부분 쓰기를 없애는 트랜잭션은 아니다. 오류는 전파하고 이후 부분 상태 검증으로 중단한다. Redis와 PostgreSQL의 원자성도 제공하지 않는다. 근거: [Redis Lua 실행](https://redis.io/docs/latest/develop/programmability/eval-intro/), [Spring Data Redis scripting](https://docs.spring.io/spring-data/redis/reference/redis/scripting.html).
+
+## 9-4 규칙 평가 계약
+
+- FdsRuleEvaluator는 스냅샷만 평가하는 순수 객체다. Redis/DB/현재 시각에 접근하지 않는다.
+- app.fds.rules의 frequency-threshold=5, amount-threshold=5000000.00, recipient-threshold=4를 사용한다. 양수 설정만 허용하고 금액 임계값은 최대 소수 둘째 자리다. 임계값과 같아도 MATCHED이며 복수 규칙을 모두 반환한다.
+- 규칙별 RuleResult는 코드·관측값·임계값·스냅샷의 실제 window·Decision을 포함한다. 전체 결과는 시각과 이력 정보를 가진 원본 스냅샷도 보존한다. 평가기 자체는 DB에 접근하지 않으며 9-5 저장 서비스가 MATCHED 결과를 evidence로 저장한다.
+- MATCHED는 관측값이 기준 이상임을 뜻한다. AVAILABLE에서 미달은 NOT_MATCHED, WARMING_UP에서 미달은 INSUFFICIENT_HISTORY다. 이력 부족이어도 양수 금액/건수의 관측값만으로 이미 기준을 넘었으면 MATCHED를 반환한다. 반환 목록이 비었다고 정상 처리하거나 FDS COMPLETED로 변경해서는 안 된다.
+- AVAILABLE도 모든 DB 거래를 관측했다는 보장은 아니며 NOT_MATCHED는 규칙 미충족이지 실제 안전성 판정이 아니다. 전체 이력이 아직 부족하면 보수적으로 모든 미달 규칙을 INSUFFICIENT_HISTORY로 남긴다(짧은 규칙 창만 먼저 정상화하지 않음).
+- 음수/0 등 불가능한 현재 거래 포함 집계, null 필드, 잘못된 시간 순서, 창 길이에 맞지 않는 이력 상태는 평가를 거부한다. FDS 상태 전이는 다음 연결 범위다.
+
+## 9-5 Alert 저장 계약
+
+FraudAlertService.saveMatches(snapshot)는 스냅샷을 평가하고 commit된 완료 거래·출금 계좌·밀리초 완료 시각을 확인한 뒤 MATCHED만 저장한다. 호출당 새 쓰기 트랜잭션(REQUIRES_NEW, READ_COMMITTED, 10초)이며 기존 UNIQUE 대상 ON CONFLICT DO NOTHING으로 재처리 시 최초 evidence·점수·검토/알림 상태·시각을 보존한다. 초기 상태는 OPEN/PENDING이다.
+
+JSONB evidence는 schemaVersion=1, 거래/계좌 ID, 규칙/판정/>=, 정확한 관측값/임계값(십진 문자열), 창 길이(ISO Duration), 평가/관측/이력 시작 시각, historyStatus, riskScore를 포함한다. 전체 계좌번호나 인증정보는 넣지 않는다. app.fds.alert.frequency-score/amount-score/recipient-score 기본 40/60/50은 설정 가능한 교육용 등급(0~100)이지 사기 확률이나 합산 점수가 아니다.
+
+WARMING_UP에서도 MATCHED 저장은 가능하지만 FDS 완료 처리를 하지 않는다. 빈 Alert 목록도 정상이라는 뜻이 아니다. 저장 서비스 직접 재호출 시 과거 Alert를 삭제/갱신하지 않으며 새롭게 충족된 규칙은 추가될 수 있다. 9-6 Listener 경로는 최초 PENDING만 처리하므로 완료/실패 거래를 자동 재평가하지 않는다. Bean은 aggregation.enabled=true일 때만 생성한다. 실제 PostgreSQL 중복 경쟁·호출 내 전체 rollback·JSONB 왕복은 대단계 종료에 검증한다.
+
+## 9-6 연결 및 상태
+
+Listener의 완료 검증 뒤 FdsProcessingService가 실행된다. FdsStateService.begin은 짧은 DB 행 잠금으로 PENDING → PROCESSING/시도 횟수 증가를 commit하고 DB 값으로 만든 완료 이벤트를 반환한다. Redis 집계는 DB 트랜잭션 밖에서 수행한다. finish는 현재 PROCESSING/시도 번호를 확인한 뒤 Alert 저장(MANDATORY)과 최종 상태를 같은 새 트랜잭션에 묶는다. AVAILABLE 성공은 COMPLETED, WARMING_UP은 Alert를 보존하면서 FAILED/FDS_INSUFFICIENT_HISTORY다.
+
+예외는 별도 트랜잭션에서 현재 소유 시도에만 FAILED/FDS_PROCESSING_FAILED를 기록한다. 이체 상태/잔액은 바꾸지 않는다. 실패 기록 자체가 실패하면 Listener 로그에 원인들을 남기며 고착 상태가 남을 수 있다. 자동 재시도·PROCESSING 회수·과거 창 재구성은 10단계 범위다. DB 선점은 Redis와 PostgreSQL 사이의 원자성을 제공하지 않는다.
+
+## 연결 및 검증 범위
+
+`app.fds.aggregation.enabled=false`가 기본이다. 로컬/운영 앱을 활성화하지 않았으며 격리된 FdsIntegrationTest에서만 활성화했다. Settlement/기존 완료 검증은 유지한다. test 프로필의 Redis 자동 구성 제외는 다른 테스트에 유지하고 FDS 테스트만 제외를 덮어써 컨테이너 접속 정보를 주입한다.
+
+소단계 단위 검증 이후 RedisFdsWindowIntegrationTest에서 실제 Lua 실행·중복/충돌·동시 동일 시각 거래·TTL·pruning·지연/미래 거절·키 손상을 확인했다. FdsIntegrationTest는 실제 PostgreSQL과 Redis의 Listener 연결·JSONB 저장·DB UNIQUE 경쟁·최초 선점·Alert와 상태의 rollback을 검증한다. 첫 신규 통합 15개 통과 후 전체 검증에서 2개 시나리오를 추가했다. 최종 명령·결과는 [진행 상태](PROGRESS.md)를 따른다.
+
+과거 경계와 이력 기반을 확인하는 일부 테스트는 격리된 키에 fixture를 직접 심는다. 실제 수십 분 연속 관측·모든 네트워크 분할/OOM·복구·Redis Cluster·운영 데이터 정확도를 검증한 것은 아니다. Lua가 PostgreSQL식 rollback이나 Redis/DB 원자성을 제공한다는 의미로 해석하지 않는다.

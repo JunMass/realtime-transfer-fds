@@ -21,12 +21,16 @@ class ApplicationProfileConfigurationTest {
                         "POSTGRES_USER=configuration_user",
                         "POSTGRES_PASSWORD=configuration_password",
                         "POSTGRES_PORT=25432",
-                        "KAFKA_EXTERNAL_PORT=29092"
+                        "KAFKA_EXTERNAL_PORT=29092",
+                        "REDIS_PORT=26379"
                 )
                 .run(context -> {
                     assertThat(context).hasNotFailed();
 
                     Environment environment = context.getEnvironment();
+                    assertThat(environment.getProperty("spring.data.redis.host")).isEqualTo("localhost");
+                    assertThat(environment.getProperty("spring.data.redis.port")).isEqualTo("26379");
+                    assertRedisDefaults(environment);
                     assertThat(environment.getProperty("spring.config.import"))
                             .isEqualTo("optional:file:.env[.sharedenv]");
                     assertThat(environment.getProperty("spring.datasource.url"))
@@ -54,12 +58,15 @@ class ApplicationProfileConfigurationTest {
                         "DB_URL=jdbc:postgresql://prod-db:5432/realtime_transfer",
                         "DB_USERNAME=prod_user",
                         "DB_PASSWORD=prod_password",
-                        "KAFKA_BOOTSTRAP_SERVERS=prod-kafka:9092"
+                        "KAFKA_BOOTSTRAP_SERVERS=prod-kafka:9092",
+                        "REDIS_URL=redis://prod-redis:6379"
                 )
                 .run(context -> {
                     assertThat(context).hasNotFailed();
 
                     Environment environment = context.getEnvironment();
+                    assertThat(environment.getProperty("spring.data.redis.url")).isEqualTo("redis://prod-redis:6379");
+                    assertRedisDefaults(environment);
                     assertThat(environment.getProperty("spring.datasource.url"))
                             .isEqualTo("jdbc:postgresql://prod-db:5432/realtime_transfer");
                     assertThat(environment.getProperty("spring.datasource.username"))
@@ -73,5 +80,28 @@ class ApplicationProfileConfigurationTest {
                             Boolean.class
                     )).isFalse();
                 });
+    }
+    @Test
+    void testProfileExcludesRedisAutoConfiguration() {
+        contextRunner
+                .withPropertyValues("spring.profiles.active=test")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    var exclusions = org.springframework.boot.context.properties.bind.Binder
+                            .get(context.getEnvironment())
+                            .bind("spring.autoconfigure.exclude",
+                                    org.springframework.boot.context.properties.bind.Bindable.listOf(String.class))
+                            .orElseThrow(IllegalStateException::new);
+                    assertThat(exclusions).containsExactly(
+                            "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration",
+                            "org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration");
+                    assertRedisDefaults(context.getEnvironment());
+                });
+    }
+
+    private static void assertRedisDefaults(Environment environment) {
+        assertThat(environment.getProperty("spring.data.redis.connect-timeout")).isEqualTo("2s");
+        assertThat(environment.getProperty("spring.data.redis.timeout")).isEqualTo("2s");
+        assertThat(environment.getProperty("spring.data.redis.repositories.enabled", Boolean.class)).isFalse();
     }
 }

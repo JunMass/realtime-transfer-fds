@@ -2,6 +2,12 @@ spring:
   config:
     activate:
       on-profile: test
+  # Non-FDS tests do not use Redis. FdsIntegrationTest overrides exclusions and
+  # supplies the isolated Testcontainer host/port explicitly.
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration
 
 server:
   port: 0

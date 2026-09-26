@@ -7,6 +7,11 @@ spring:
   kafka:
     bootstrap-servers: localhost:${KAFKA_EXTERNAL_PORT:9092}
 
+  data:
+    redis:
+      host: localhost
+      port: ${REDIS_PORT:16379}
+
   datasource:
     url: jdbc:postgresql://localhost:${POSTGRES_PORT:15432}/${POSTGRES_DB:realtime_transfer}
     username: ${POSTGRES_USER:realtime_transfer}

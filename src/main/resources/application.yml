@@ -4,6 +4,13 @@ spring:
   profiles:
     default: local
 
+  data:
+    redis:
+      connect-timeout: 2s
+      timeout: 2s
+      repositories:
+        enabled: false
+
   kafka:
     consumer:
       group-id: settlement
@@ -36,6 +43,21 @@ spring:
     enabled: true
 
 app:
+  fds:
+    rules:
+      frequency-threshold: 5
+      amount-threshold: 5000000.00
+      recipient-threshold: 4
+    aggregation:
+      # Explicit opt-in; stage-9 integration tests enable this only against isolated containers.
+      enabled: false
+      frequency-window: 5m
+      amount-window: 10m
+      recipient-window: 10m
+      allowed-lateness: 5m
+      retention: 20m
+      idle-ttl: 1h
+      max-entries: 1000
   settlement:
     transaction-timeout-seconds: 10
   kafka:
