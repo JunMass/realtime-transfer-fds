@@ -19,4 +19,8 @@ public interface AccountTransferRepository extends JpaRepository<AccountTransfer
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from AccountTransfer t where t.id = :id")
     Optional<AccountTransfer> findForFdsUpdate(@Param("id") long id);
+
+    // Missing and currently locked rows are both skipped by recovery, not declared failed.
+    @Query(value = "select * from account_transfer where id = :id for update skip locked", nativeQuery = true)
+    Optional<AccountTransfer> findForFdsRecovery(@Param("id") long id);
 }

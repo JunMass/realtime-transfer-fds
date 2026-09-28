@@ -1,12 +1,91 @@
 # 진행 상태
 
-최종 갱신: 2026-09-26
+최종 갱신: 2026-09-28
 
 ## 현재 단계
 
-9단계: FDS — **구현·대단계 통합 검증·면접 복습 문서 완료. 다음은 10-1 복구·조회 정책 설계**
+10단계: 복구·조회 — **구현·전체 자동화 검증·실제 프로세스 인수·면접 복습 완료. 다음은 11단계 정책 설계**
 
-사용자 요청으로 9-3 집계 저장소를 구현했다. 9-1의 지연/동일 시각/보존/유실 기본 정책은 [FDS 집계 계약](FDS_AGGREGATION.md)에 기록했다. 완료 시각 기반 관측 집계이며 과거 판단 자동 재계산·DB 이력 재구성은 하지 않는다. 10단계 장기 재처리 정책은 남아 있다.
+완료 시각 기반 관측 집계이며 과거 판단 자동 재계산·DB 이력 재구성은 하지 않는다. 시간·이력 정책은 [FDS 집계 계약](FDS_AGGREGATION.md), 기간 초과와 복구 제한은 [복구 정책](FDS_RECOVERY.md)을 따른다.
+
+## 10단계 최종 인수 완료 — 2026-09-28
+
+커밋 인수인계: 사용자 요청으로 10단계 구현·migration·테스트·인수 스크립트·문서를 함께 커밋 대상으로 정리했다. `.env`와 IDE 생성물 `bin/`은 제외하고 보존한다. 이번 Git 작업에서는 테스트를 재실행하지 않았으며 위 전체 563개와 별도 프로세스 인수 4개 묶음의 근거를 유지한다. 커밋 ID와 실제 원격 반영 여부는 `git log -1 --oneline` 및 `git status -sb`로 확인한다.
+
+- 사용자 요청으로 남은 CLI·JVM 재시작·commit 응답 유실 검증을 수행했다. Docker가 꺼져 있어 시작 후 엔진을 확인했고 기존 Kafka/Compose 데이터는 변경하지 않았다.
+- `scripts/verify_stage10_smoke.py` 추가. Windows pywinpty 가상 콘솔로 실제 JAR/JVM을 실행하며 새 임시 PostgreSQL/Redis와 loopback TCP 중계기를 사용한다. 수동 선점 INSERT 뒤 서버의 COMMIT 완료 응답을 관측한 정확한 연결에서 응답 보류/유실을 주입한다. 애플리케이션 예외 대역으로 대체하지 않았다.
+- `.\gradlew.bat bootJar --offline` 성공(9초, 4개 UP-TO-DATE). `python scripts/verify_stage10_smoke.py --docker '<Docker CLI 전체 경로>'` 성공: **4개 인수 묶음 통과**, 종료 코드 0. 잘못된 비밀값·숨김 입력/종료, 정상 수동 실행/새 JVM 중복 거절, JVM 종료 뒤 실제 타이머의 만료 마감/PENDING 복구, 실제 TCP commit 응답 유실 뒤 상태 보존/재시작 마감을 확인했다. 잔액 90.00/10.00 유지, 수동 감사 3건, 중단/응답 유실 거래 Alert 0건이다.
+- 이번에 애플리케이션 코드는 바꾸지 않았다. 기존 전체 58개 클래스·563개 통과와 별도의 프로세스 인수 결과이며 전체 테스트를 불필요하게 반복하지 않았다. 상세 조건·재현 방법·보장하지 않는 범위는 [인수 결과](STAGE_10_ACCEPTANCE.md)를 따른다.
+- 생성 컨테이너/임시 volume은 소유 label과 ID 확인 후 정리했다. 기존 Kafka healthy, 기존 정지된 Compose 컨테이너·.env·bin/을 보존했다. Docker Desktop은 켜 두었고 커밋·푸시는 하지 않았다.
+- 최종 문서/스크립트 점검: `git diff --check`, Python AST 구문 검사 성공. 주요 문서 9개의 상대 링크 85개에서 누락 0개이며 현재 상태·다음 작업을 10단계 완료/11단계 정책 설계로 맞췄다.
+
+## 10단계 대단계 자동화 검증 — 2026-09-28
+
+- Docker 엔진이 처음에는 꺼져 있어 Docker Desktop 시작 후 준비 상태를 확인했다. 기존 Kafka healthy는 보존하고 PostgreSQL/Redis/Kafka Testcontainers만 검증에 사용한다. 로컬 DB에 migration을 실행하거나 기존 메시지를 소비하지 않는다.
+- FdsRecoveryIntegrationTest에 V3→V5 기존 데이터 보존/CHECK, 후보 SQL, SKIP LOCKED와 동시 선점, 만료 회수/늦은 완료, 수동 기회/감사 rollback/만료 마감, 감사 정렬/완료 우선, 조회 스냅샷을 추가했다. 기존 9단계 8개 테스트를 상속하므로 전체 개수를 모두 새 시나리오라고 표현하지 않는다.
+- 첫 통합 실행: 19개 중 2개 실패(1분 4초). 실제 RedisCommandExecutionException이 `ERR FDS_WRONG_KEY_TYPE`를 반환해 분류기가 일반 실패로 기록했고, 조회 스냅샷 테스트는 abstract Repository 메서드에 callRealMethod를 시도했다.
+- Redis 명령 예외 타입에서 정확한 `ERR ` 접두사만 제거한 뒤 기존 허용 목록을 적용하도록 수정했다. 스냅샷 테스트의 count는 동일 트랜잭션에 참여하는 JdbcTemplate으로 읽도록 수정했으며 원래 Repository count 동작은 다른 실 DB 조회 테스트로 확인한다.
+- 재검증 `.\gradlew.bat test --offline --tests '*FdsRecoveryIntegrationTest' --tests '*FdsFailureClassifierTest'` 성공(1분 8초), 통합 19개+분류기 단위 22개 통과. 이후 실제 Redis 반영 후 주입 DB 잠금 실패/재시도, 결과 불명 상태 보존, 실제 Spring 타이머 호출 테스트를 추가해 전체 build에 포함했다.
+- [10단계 복습·면접 질문](STAGE_10_REVIEW.md)과 [인수 범위/잔여 항목](STAGE_10_ACCEPTANCE.md)을 작성했다. 실제 CLI 숨김 입력/프로세스 종료, 실제 JVM 재기동/commit 응답 유실 검증을 자동화 테스트와 구분한다. 전체 결과는 아래에 기록한다.
+- 최종 `.\gradlew.bat clean build --offline` 성공: **8분 28초, 58개 클래스·563개 테스트, 실패/오류/건너뜀 0**. PostgreSQL·Redis·Kafka 회귀를 포함한다. FdsRecoveryIntegrationTest는 21개(기존 상속 8개+신규 13개), 분류기 22개, 예약 설정 7개다. 실제 타이머 테스트의 DB/처리 서비스는 대역이며 실제 SQL/Redis 스캔은 별도 통합 테스트로 검증했다.
+- V4/V5는 격리된 테스트 DB에서 검증했다. 로컬 DB 이관·Consumer/FDS 활성화는 하지 않았다. 종료 시 테스트 컨테이너는 정리되고 기존 Kafka healthy만 남았다. 기존 .env·bin/과 작업 변경을 보존했으며 커밋·푸시는 하지 않았다.
+- 후속 문서 마무리: 앞선 도구 사용 한도로 누락된 최종 결과를 반영하고 기존 XML 보고서의 563개/실패 0을 재집계했다. 이번에는 문서만 수정하며 빌드·테스트·Docker 실행은 반복하지 않는다. 하위 소단계의 미검증 표기는 당시 이력이며 최신 검증 범위는 이 절과 인수 문서를 따른다.
+- 문서 검증: `git diff --check` 성공, 변경 문서 9개의 상대 파일 링크 82개에서 누락 0개. README·개요·진행·정책·API·복습의 자동화 완료/운영 인수 잔여 구분을 맞췄다. 이번 문서 정리에서도 커밋·푸시는 하지 않았다.
+
+## 10-6 수동 복구 경계/운영 안내 — 2026-09-28
+
+- 공개 HTTP 대신 opt-in 일회성 ApplicationRunner를 추가했다. non-web/FDS 활성화/자동 스캔 및 Consumer 비활성화 모드만 허용하며 대화형 콘솔의 공유 비밀값을 외부 SHA-256 설정과 비교한다. 대상 ID 재확인과 제한된 operator 라벨·고정 사유를 요구하고 context를 닫는다. 개인별 인증은 아니며 OS 접근 제한/작업 승인을 전제로 한다.
+- V5는 fds_manual_used와 거래당 PK인 수동 실행 감사 테이블만 추가한다. 기존 상태·횟수·원인은 바꾸지 않는다. metadata가 있는 완료 거래의 자동 한도 소진·재시도 시각 없음·확인된 일시 실패·기본 5분 이내 조건만 한 번 허용한다. 같은 행 잠금/기한/시도 번호와 기존 실행 경로를 사용한다.
+- 선점과 사유/시작 감사를 같은 트랜잭션에 저장하고 finish/fail/만료 마감의 결과 감사도 상태 변경과 묶었다. 감사 쓰기 건수가 1이 아니면 실패시킨다. 실제 원자성/rollback은 아직 미검증이다. 수동 시도 후 자동 한도가 변경돼도 새 예산을 주지 않으며 만료 시 재실행 없이 마감한다.
+- [수동 운영 안내](FDS_MANUAL_RECOVERY.md)에 승인·비밀값·실행 명령·결과 해석·장애/만료 대응을 기록했다. 비밀값 확인은 앱 시작/Flyway 권한을 대신하지 않고 시작 DB 접근은 프롬프트 이전에 발생할 수 있다. 실제 명령/DB 데이터는 실행·변경하지 않았다.
+- V5 실제 적용·콘솔/동시성·감사 rollback·재시작 검증은 10단계 전체 검증에 남긴다. 이번에는 소단계 단위 테스트만 수행하며 Docker·앱 실행·전체 build·커밋·푸시를 하지 않는다. 기존 변경·.env·bin/을 보존한다.
+- 최종 검증: `.\gradlew.bat compileJava test --offline --tests '*FdsManual*Test' --tests '*AccountTransferFds*Test' --tests '*FdsStateServiceTest' --tests '*FdsProcessingServiceTest' --tests '*FdsRecovery*Test' --tests '*TransferResultServiceTest'` 성공(40초). XML 기준 **10개 클래스·96개 테스트, 실패/오류/건너뜀 0**. 최초 42초 통과 후 감사 쓰기 건수 확인을 보완하고 동일 범위를 재검증했다. 모의 JDBC/설정과 Entity 전이 검증이며 실제 DB 원자성이나 콘솔 동작 검증이 아니다.
+
+## 10-5 결과 조회 — 2026-09-28
+
+- GET /api/transfers/requests/{requestId}와 응답 DTO·조회 Service를 추가했다. 완료 거래 우선, 메시지 FINAL_FAILURE만 있으면 UNKNOWN, 둘 다 없으면 404 결과 미확인이다. FDS 실패를 이체 실패로 표현하지 않으며 UNKNOWN은 응답용 enum에만 존재한다.
+- 조회 Service는 독립 readOnly/REPEATABLE_READ/10초 트랜잭션이다. 거래/FDS/Alert 수와 감사 조회를 같은 DB 스냅샷에서 읽도록 선언했다. 계좌 관계나 Alert evidence를 응답에 직렬화하지 않는다. 이체/이벤트/복구 서비스를 호출하지 않는다.
+- 메시지 감사는 requestId·FINAL_FAILURE·FAILED로 한정하고 createdAt DESC/id DESC의 첫 행을 선택한다. 완료 거래가 있으면 감사는 조회하지 않는다. FDS/메시지 코드는 기존 enum 허용 목록을 쓰고 알 수 없는 저장값은 안전한 일반 코드로 치환한다.
+- 예상 밖 거래 상태는 503, 저장소와 트랜잭션 시작/종료 오류도 조회 Controller 범위에서 503으로 변환한다. 원문 예외를 응답/해당 오류 로그에 넣지 않는다. 성공/404/503은 no-store이며 아직 인증/인가가 없어 로컬·접근 제한 데모 범위다.
+- 실제 DB 스냅샷·감사 정렬·Alert count SQL은 단계 종료 통합 검증 대상이다. 기존 변경·.env·bin/·기본 비활성화를 보존한다. Docker·V4 적용·앱 실행·통합 테스트·전체 build·커밋·푸시는 하지 않는다.
+- 검증: `.\gradlew.bat compileJava test --offline --tests '*TransferResult*Test' --tests '*TransferControllerTest' --tests '*AccountControllerTest'` 성공(1분 6초). XML 기준 **4개 클래스·40개 테스트, 실패/오류/건너뜀 0**. 조회 Service·MockMvc와 기존 접수/계좌 API 회귀를 포함한다. DB는 mock이며 트랜잭션 애너테이션 확인을 실제 DB 스냅샷 검증으로 표현하지 않는다.
+
+## 10-4 제한된 복구 스캔 — 2026-09-27
+
+- FdsRecoverySchedulingConfiguration은 aggregation.enabled와 recovery.enabled가 모두 true일 때만 스케줄러와 예약 기능을 등록한다. 기본 false는 유지한다. 최초 대기도 scan-interval(기본 30초)이며, 이후 배치 완료 후 같은 간격으로 실행하는 fixed delay다.
+- FdsRecoveryCandidates가 REQUIRES_NEW/readOnly/10초 조회에서 DB statement_timestamp() 기준 유예 PENDING·재시도 도래 일시 FAILED·non-null 기한 만료 PROCESSING의 ID만 최대 batch-size(기본 20개) 반환한다. 완료 시각/ID 순서이며 실제 선점은 기존 recover의 행 잠금 안에서 재검사한다.
+- 기간/횟수 초과 행도 후보에서 미리 제외하지 않아 기존 claim 경로가 종료할 수 있게 한다. 기한 없는 기존 PROCESSING은 제외한다. 별도 스캔 트랜잭션 종료 뒤 거래별 recover를 순차 실행하며 배치 전체를 하나의 트랜잭션에 묶지 않는다.
+- 후보 조회 실패는 해당 회차를 종료하고 다음 회차에 재조회한다. 개별 복구 실패는 나머지 후보를 계속 처리한다. 로그는 거래 ID/예외 타입만 남기고 예외 원문은 출력하지 않는다. interrupt를 보존하고 다음 후보 실행을 멈춘다.
+- 단일 인스턴스 기준이다. 여러 인스턴스의 전역 배치 상한/분산 스캔 락/공정성을 보장하지 않는다. 오래 잠긴 선두 후보나 반복 장애가 있으면 뒤 후보가 지연될 수 있다. SQL 성능·실제 DB 시간 경계·스캔/Listener 경쟁은 대단계 종료 검증 범위다.
+- 기본 비활성화·기존 변경·.env·bin/을 보존했다. V4 적용·Docker·앱 실행·통합 테스트·전체 build·커밋·푸시는 하지 않는다. 초기 단위 실행은 62개 중 2개가 mock JdbcTemplate의 Spring 초기화 호출을 DB 작업과 구분하지 못해 실패했고 해당 검증을 수정했다. 최종 결과는 아래에 기록한다.
+- 최종 검증: `.\gradlew.bat compileJava test --offline --tests '*FdsRecovery*Test' --tests '*FdsProcessingServiceTest' --tests '*FdsStateServiceTest' --tests '*ApplicationProfileConfigurationTest'` 성공(31초), XML 기준 **7개 클래스·62개 테스트, 실패/오류/건너뜀 0**. 모의 타이머로 30초/1500ms fixed delay 등록, 두 활성화 조건, 배치 상한/실패 격리/interrupt, 후보 SQL 바인딩을 확인했다. 실제 SQL 실행·시간 경과·DB 트랜잭션을 검증한 것은 아니다.
+
+## 10-3 복구 선점·오류 분류 — 2026-09-27
+
+- AccountTransfer.claimFds가 잠금 안에서 최초/복구 공통 판단을 한다. 복구 PENDING은 완료 후 30초 유예, FAILED는 확인된 일시 장애 코드와 nextRetryAt 도래, PROCESSING은 non-null 기한 만료가 필요하다. 기한 없는 기존 PROCESSING과 완료/종료 실패는 변경하지 않는다.
+- 최초 포함 최대 3회와 집계 allowedLateness(기본 5분)를 적용한다. 정확히 5분이면 선점 가능하고 초과 시 FDS_EVENT_TOO_OLD로 마감한다. 만료된 마지막 시도는 FDS_LEASE_EXPIRED로 종료해 영구 PROCESSING을 방지한다. 실패의 횟수 소진은 마지막 원인을 유지하고 nextRetryAt을 비운다. 실제 이체 상태·잔액·기존 Alert는 변경하지 않는다.
+- FdsStateService.beginRecovery는 recovery.enabled=true일 때만 동작하고 FOR UPDATE SKIP LOCKED로 단건을 선점한다. 누락/경합 행은 건너뛰고, DB 시각과 현재 상태로 재확인한다. 새 시도는 번호 증가·시작/기한 저장과 같은 짧은 트랜잭션이며 DB 정본 이벤트를 반환한다. 실제 SQL 경쟁은 아직 미검증이다.
+- FdsProcessingService.recover는 기존 실행 경로를 공유한다. Redis 호출은 DB 트랜잭션 밖, Alert/종료는 같은 새 트랜잭션이며 이전 시도·기한 만료는 쓰기를 거절한다. 새 실패 분류 후 확인된 일시 장애만 30/60초 재시도 시각을 기록한다. 자동 스캔·HTTP·수동 운영 진입점은 추가하지 않았다.
+- 오류 분류는 Redis 연결/명령 timeout의 타입과 DB SQLState 40001/40P01/55P03/08001만 재시도 허용한다. TransactionSystemException과 08006/08007/40003은 결과 불명으로 처리하고 새 트랜잭션에서 조회하되 PROCESSING을 추측 변경하지 않는다. 조회 자체가 실패해도 남은 상태는 이후 기한 회수 대상으로 둔다. Lua의 알려진 오류는 고정 안전 코드로 변환하고 기타 오류는 비재시도 FDS_PROCESSING_FAILED다.
+- 검증: `.\gradlew.bat compileJava test --offline --tests '*AccountTransferFds*Test' --tests '*FdsFailureClassifierTest' --tests '*FdsRecoveryPropertiesTest' --tests '*FdsStateServiceTest' --tests '*FdsProcessingServiceTest' --tests '*FdsAggregationConfigurationTest' --tests '*ApplicationProfileConfigurationTest'` 성공(33초), XML 기준 **8개 클래스·79개 테스트, 실패/오류/건너뜀 0**. 첫 실행은 제한된 환경에서 Wrapper 다운로드 접근이 막혔고 사용자 Gradle 캐시 접근 권한으로 재실행했다.
+- 기존 FdsIntegrationTest의 변경된 실패 기록 메서드와 원인 코드 기대값만 맞췄으며 소스 컴파일 외 통합 테스트 실행은 하지 않았다. V4 적용·실제 SKIP LOCKED/재선점 경쟁·commit 결과 불명·DB rollback·Redis 연결 통합 검증은 10단계 종료에 남긴다. Docker·전체 build·앱 실행·커밋·푸시는 하지 않았고 이전 변경·.env·bin/을 보존했다.
+
+## 10-2 복구 기반 구현 — 2026-09-27
+
+- V4에 처리 시작/기한/다음 재시도 시각과 일관성 CHECK를 추가했다. V1~V3는 변경하지 않았다. 기존 행의 상태·횟수·원인은 그대로 두고 새 열은 null로 남긴다. 기존 PROCESSING의 일괄 FAILED 변환은 안전 검토에서 차단되어 적용하지 않았고, 이관이 필요하면 별도 승인을 받는다.
+- AccountTransfer의 최초 PENDING 선점에 시도 증가와 시작/기한 기록을 묶었다. 현재 PROCESSING·시도 번호·시작 이후/기한 이전 조건으로 종료 권한을 검사한다. 기한과 같은 시각에도 종료를 거절한다. 기한 없는 기존 PROCESSING은 소유/만료로 추측하지 않으며 자동 회수하지 않는다.
+- 기존 FdsStateService에 DB clock_timestamp()와 기한 설정을 연결했다. Alert 저장 전후 기한을 확인하며 최종 검사 실패는 트랜잭션 rollback 대상이다. 실제 DB rollback은 이번 단위 테스트로 검증한 것이 아니다.
+- app.fds.recovery 기본값은 비활성화, 스캔 30초/20건, PENDING 유예 30초, 기한 60초, 최대 3회, 재시도 30/60초다. 양수 밀리초 단위·최대 1일, 배치 1~1000, 횟수 1~10과 지연 목록 길이를 검증한다. 재시도 시각 계산만 제공하며 실제 실패 분류/재선점/스케줄러/조회 API는 아직 없다.
+- 검증: `.\gradlew.bat compileJava test --offline --tests '*AccountTransferFdsMetadataTest' --tests '*FdsRecoveryPropertiesTest' --tests '*FdsStateServiceTest' --tests '*FdsProcessingServiceTest' --tests '*AccountTransferTest' --tests '*ApplicationProfileConfigurationTest'` 성공(35초). XML 기준 **6개 클래스·44개 테스트, 실패/오류/건너뜀 0**. 만료 경계·이전 시도 거절·잘못된 전이의 무변경·설정 검증·기존 처리 경로를 확인했다.
+- V4 실제 적용·DB 제약·잠금/rollback 통합 검증은 10단계 종료에 수행한다. Docker·전체 build·앱 실행·커밋·푸시는 하지 않았다. `.env`와 기존 `bin/`을 보존한다. 배포 전 구버전 FDS 실행을 모두 종료해야 하며 혼합 버전 실행은 지원하지 않는다.
+
+## 10-1 정책 정리 — 2026-09-27
+
+- [FDS 복구·조회 정책](FDS_RECOVERY.md)을 작성했다. 초기값은 30초 스캔/최대 20건, PENDING 유예 30초, 처리 기한 60초, 최초 포함 자동 3회, 실패 후 30/60초 재시도다. 측정 기반 운영 수치가 아닌 후속 구현 기준이다.
+- 확인된 일시 장애만 재시도한다. 기존 포괄 실패를 자동 재시도 대상으로 바꾸지 않는다. 이력 부족·5분 초과·유실은 DB 재구성 대신 평가 불가 사유를 남긴다. 만료/시도 번호 보호와 제한된 수동 대응의 원칙도 기록했다.
+- 조회는 완료 거래/FDS 결과와 메시지 단위 실패를 구분한다. 거래 미조회만으로 이체 실패나 접수 성공을 단정하지 않는다. API_SPEC에 미구현 계약을 분리했다.
+- 문서만 변경했다. 코드·migration·설정·테스트 실행·Docker·커밋·푸시는 하지 않았다. 마지막 전체 검증은 9단계의 432개 통과이며 이번 정책의 검증 근거가 아니다.
+- 검증: `git diff --check` 성공, 변경 문서 6개의 상대 파일 링크 정상. 현재 구현/미구현 계획 표시, 재시도 초기값, 조회의 UNKNOWN/404 의미를 문서 간 대조했다. 기존 `bin/`은 보존했다.
 
 ## 9단계 종료 검증 — 2026-09-26
 
@@ -553,11 +632,10 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 
 ## 다음 작업
 
-10-1 복구·결과 조회 정책 설계
+11단계 Slack 알림 정책 설계
 
-- PENDING/FAILED/고착 PROCESSING의 회수 대상·처리 기한·최대 시도·재시도 간격·소유권 검증 정책을 먼저 정한다. 현재 최초 선점은 자동 회수 구현이 아니다.
-- 허용 지연 5분 초과, WARMING_UP, Redis TTL/유실 후 거래를 DB 이력으로 재구성할지 평가 불가로 남길지 정한다. 과거 완료 시각을 현재 시각으로 바꾸어 재실행하지 않는다.
-- requestId 결과 조회의 미조회/접수/완료/확정 실패/충돌 의미와 HTTP 계약을 설계한다. 구현은 사용자의 명시적 요청 후 소단계로 진행하며 통합 검증은 10단계 종료에 모은다.
+- 10단계 자동화·프로세스 인수와 STAGE_10_REVIEW.md를 완료했다. 검증 한계는 [인수 결과](STAGE_10_ACCEPTANCE.md)에 보존하며 모든 운영 장애를 보장한다고 표현하지 않는다.
+- 11단계에서 알림 영속 상태·제한 재시도·최대 시도 후 처리·수동 복구, 전송 성공 후 SENT 저장 실패 시 중복 가능성을 먼저 정한다. 이번에는 Slack 코드/설정이나 Webhook 연결을 선행 구현하지 않는다.
 - 로컬 이체 데모가 필요하면 V3 적용 전 모든 구버전 Consumer/진행 중 트랜잭션을 종료하고 Topic·기존 offset을 확인한 뒤 명시적으로 Consumer를 활성화한다. 혼합 rolling 배포는 지원하지 않는다.
 - 커밋·원격 반영 여부는 `git status -sb`와 `git log -1 --oneline`으로 확인한다.
 
@@ -571,7 +649,7 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 - Docker Engine 29와 현재 Testcontainers/docker-java 조합의 자동 API 협상 문제를 피하기 위해 Gradle 테스트 작업에 `api.version=1.44`를 고정한다.
 - 애플리케이션에 입력되는 금액은 정수부 최대 17자리, 유효 소수부 최대 2자리로 제한한다.
 - Testcontainers의 Kafka 정상 경로는 실제 Settlement까지 연결했지만, 로컬·운영 Consumer는 기본 비활성화 상태다.
-- `AFTER_COMMIT` Listener의 Redis 집계·규칙 평가·Alert 저장·FDS 상태 쓰기를 연결하고 실제 연결 통합 검증을 통과했다. 기본 비활성화를 유지한다. 자동 재처리/고착 회수·Slack·컨테이너 이미지 파이프라인과 배포 기능은 아직 구현하지 않았다.
+- `AFTER_COMMIT` 연결과 10단계 복구 DB·Redis 통합 및 실제 JVM 재시작/타이머 복구를 검증했다. 수동 선점 commit의 실제 TCP 응답 유실도 확인했지만 모든 장애 지점을 망라하지 않는다. 기본 비활성화를 유지한다. Slack·컨테이너 이미지 파이프라인과 배포 기능은 아직 구현하지 않았다.
 - 로컬 Topic 생성·반복 실행·설정 반영은 검증했지만 기존 메시지가 있는 Topic의 보존/운영 클러스터 준비를 대신하지 않는다.
 - 메시지 행 잠금 보호의 PostgreSQL 통합 검증을 완료했다. 자동 메시지 소비를 피하기 위해 `app.kafka.consumer.transfer-command.enabled` 기본값은 false로 유지하고 실제 실행 시 명시적으로 활성화한다.
 - Consumer 활성화 시 알려진 오류는 제한 재시도 또는 감사·DLT 복구 후 ACK한다. 미확인 오류·결과 불명·복구 실패는 offset을 넘기지 않고 정지한다.
@@ -579,5 +657,5 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 - Settlement 실패는 트랜잭션 밖으로 전파해 잔액과 거래 저장을 rollback한다. 감사 Service의 별도 트랜잭션을 Consumer 실패 경로에 연결했으며, commit 결과 불명은 먼저 완료 거래를 재확인한다.
 - Settlement 트랜잭션 timeout 기본값은 10초이며 배포 환경의 DB 지연 특성에 맞춘 조정과 관측 지표는 12단계에서 보완한다.
 - 120초는 처리 목표 예산이지 강제 취소 SLA가 아니다. 감사 표식만으로 이미 진행 중인 다른 실행을 취소하거나 DB/Kafka 원자성을 보장하지 않는다.
-- 8-1에서 실패는 메시지별 시도 결과라는 조회 근거를 정했으나 실제 조회 HTTP 계약은 10단계에 남아 있다. FDS 시간·복구 범위, Slack 전달·중복 정책과 공개 배포 보안 모델도 해당 단계에서 결정해야 한다.
+- 10-5의 조회 HTTP 계약은 구현했다. 완료 거래와 메시지 단위 실패(UNKNOWN)를 구분하며 404를 이체 실패로 해석하지 않는다. 인증/인가 없는 접근 제한 데모 범위다. Slack 전달·중복 정책과 공개 배포 보안 모델은 후속 단계에서 결정한다.
 - Testcontainers Kafka는 현재 Confluent Platform 7.6.1 이미지를, 로컬 Compose는 Apache Kafka 3.9.0 KRaft 이미지를 사용하므로 배포 이미지 자체의 완전한 동등성은 보장하지 않는다.

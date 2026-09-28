@@ -10,6 +10,9 @@ import java.util.Optional;
 
 public interface AuditLogRepository extends JpaRepository<AuditLog, Long> {
 
+    Optional<AuditLog> findFirstByRequestIdAndEventTypeAndProcessingStatusOrderByCreatedAtDescIdDesc(
+            java.util.UUID requestId, String eventType, String processingStatus);
+
     Optional<AuditLog> findByConsumerGroupAndSourceTopicAndSourcePartitionAndSourceOffsetAndEventType(
             String consumerGroup, String sourceTopic, Integer sourcePartition, Long sourceOffset, String eventType
     );

@@ -10,6 +10,8 @@ import java.util.Optional;
 
 public interface FraudAlertRepository extends JpaRepository<FraudAlert, Long> {
 
+    long countByTransfer_Id(Long transferId);
+
     Optional<FraudAlert> findByTransfer_IdAndRuleCode(Long transferId, String ruleCode);
 
     boolean existsByTransfer_IdAndRuleCode(Long transferId, String ruleCode);

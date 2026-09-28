@@ -20,6 +20,7 @@ import jakarta.persistence.UniqueConstraint;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.Duration;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -67,6 +68,18 @@ public class AccountTransfer {
 
     @Column(name = "fds_failure_reason", length = 500)
     private String fdsFailureReason;
+
+    @Column(name = "fds_started_at")
+    private Instant fdsStartedAt;
+
+    @Column(name = "fds_lease_until")
+    private Instant fdsLeaseUntil;
+
+    @Column(name = "fds_next_retry_at")
+    private Instant fdsNextRetryAt;
+
+    @Column(name = "fds_manual_used", nullable = false)
+    private boolean fdsManualUsed;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -130,29 +143,105 @@ public class AccountTransfer {
         updatedAt = now;
     }
 
-    /** Called while holding the transfer row lock. Only the initial attempt is enabled here. */
-    public boolean beginFds() {
-        if (status != TransferStatus.COMPLETED) {
-            throw new InvalidTransferStateException();
-        }
+    /** Called while holding the transfer row lock. */
+    public boolean beginFds(Instant now, Duration leaseDuration) {
+        validateLease(now, leaseDuration);
+        if (status != TransferStatus.COMPLETED) throw new InvalidTransferStateException();
         if (fdsStatus != FdsStatus.PENDING) return false;
+        return startFds(now, leaseDuration);
+    }
+
+    private void validateLease(Instant now, Duration leaseDuration) {
+        Objects.requireNonNull(now, "now");
+        if (leaseDuration == null || leaseDuration.isNegative() || leaseDuration.isZero()
+                || leaseDuration.compareTo(Duration.ofDays(1)) > 0
+                || !leaseDuration.equals(Duration.ofMillis(leaseDuration.toMillis()))) {
+            throw new IllegalArgumentException("Lease must be positive whole milliseconds, at most one day");
+        }
+    }
+
+    private boolean startFds(Instant now, Duration leaseDuration) {
+        Instant leaseUntil = now.plus(leaseDuration);
         fdsAttemptCount = Math.incrementExact(fdsAttemptCount);
         fdsStatus = FdsStatus.PROCESSING;
         fdsFailureReason = null;
+        fdsStartedAt = now;
+        fdsLeaseUntil = leaseUntil;
+        fdsNextRetryAt = null;
         return true;
     }
 
-    public boolean ownsFdsAttempt(int attempt) {
-        return fdsStatus == FdsStatus.PROCESSING && fdsAttemptCount == attempt;
+    /** Recheck eligibility under the row lock; does not execute settlement or reset attempts. */
+    public boolean claimFds(Instant now, Duration lease, Duration pendingGrace,
+                            Duration allowedLateness, int maxAttempts, boolean recovery) {
+        validateLease(now, lease);
+        if (pendingGrace == null || pendingGrace.isNegative() || allowedLateness == null
+                || allowedLateness.isNegative() || allowedLateness.isZero() || maxAttempts < 1) {
+            throw new IllegalArgumentException("Invalid FDS claim policy");
+        }
+        if (status != TransferStatus.COMPLETED || completedAt == null) throw new InvalidTransferStateException();
+        boolean expired = fdsStatus == FdsStatus.PROCESSING && fdsStartedAt != null
+                && fdsLeaseUntil != null && !now.isBefore(fdsLeaseUntil);
+        boolean retryDue = fdsStatus == FdsStatus.FAILED && FdsFailure.isRetryableCode(fdsFailureReason)
+                && fdsNextRetryAt != null && !now.isBefore(fdsNextRetryAt);
+        if (fdsManualUsed) {
+            if (expired) return rejectFds(FdsFailure.FDS_LEASE_EXPIRED.name());
+            return false;
+        }
+        if (fdsStatus != FdsStatus.PENDING && (!recovery || !expired && !retryDue)) return false;
+        if (fdsStatus == FdsStatus.PENDING && recovery && now.isBefore(completedAt.plus(pendingGrace))) return false;
+        if (now.isBefore(completedAt)) return rejectFds(FdsFailure.FDS_EVENT_IN_FUTURE.name());
+        if (now.isAfter(completedAt.plus(allowedLateness))) return rejectFds(FdsFailure.FDS_EVENT_TOO_OLD.name());
+        if (fdsAttemptCount >= maxAttempts) {
+            return rejectFds(expired ? FdsFailure.FDS_LEASE_EXPIRED.name()
+                    : fdsFailureReason != null ? fdsFailureReason : FdsFailure.FDS_ATTEMPTS_EXHAUSTED.name());
+        }
+        return startFds(now, lease);
     }
 
-    public void finishFds(int attempt, String failureCode) {
-        if (!ownsFdsAttempt(attempt)) throw new IllegalStateException("FDS attempt no longer owns transfer");
+    private boolean rejectFds(String code) {
+        fdsStatus = FdsStatus.FAILED;
+        fdsFailureReason = code;
+        fdsNextRetryAt = null;
+        return false;
+    }
+
+    /** One lifetime manual attempt; caller holds the same row lock as automatic recovery. */
+    public boolean claimManualFds(Instant now, Duration lease, Duration allowedLateness, int maxAttempts) {
+        validateLease(now, lease);
+        if (allowedLateness == null || allowedLateness.isNegative() || allowedLateness.isZero() || maxAttempts < 1) {
+            throw new IllegalArgumentException("Invalid manual recovery policy");
+        }
+        if (fdsManualUsed || status != TransferStatus.COMPLETED || completedAt == null
+                || fdsStatus != FdsStatus.FAILED || !FdsFailure.isRetryableCode(fdsFailureReason)
+                || fdsAttemptCount < maxAttempts || fdsNextRetryAt != null
+                || fdsStartedAt == null || fdsLeaseUntil == null
+                || now.isBefore(completedAt) || now.isAfter(completedAt.plus(allowedLateness))) return false;
+        startFds(now, lease);
+        fdsManualUsed = true;
+        return true;
+    }
+
+    public boolean isFdsManualUsed() { return fdsManualUsed; }
+
+    public boolean ownsFdsAttempt(int attempt, Instant now) {
+        Objects.requireNonNull(now, "now");
+        return fdsStatus == FdsStatus.PROCESSING && fdsAttemptCount == attempt
+                && fdsStartedAt != null && !now.isBefore(fdsStartedAt)
+                && fdsLeaseUntil != null && now.isBefore(fdsLeaseUntil);
+    }
+
+    public void finishFds(int attempt, Instant now, String failureCode, Instant nextRetryAt) {
+        if (!ownsFdsAttempt(attempt, now)) throw new IllegalStateException("FDS attempt no longer owns transfer");
         if (failureCode != null && !failureCode.matches("FDS_[A-Z_]{1,100}")) {
             throw new IllegalArgumentException("Invalid FDS failure code");
         }
+        if (nextRetryAt != null && (fdsManualUsed || failureCode == null || !nextRetryAt.isAfter(now))) {
+            throw new IllegalArgumentException("Retry requires failure and a future retry time");
+        }
         fdsStatus = failureCode == null ? FdsStatus.COMPLETED : FdsStatus.FAILED;
         fdsFailureReason = failureCode;
+        fdsNextRetryAt = nextRetryAt;
     }
 
     @PreUpdate
@@ -199,6 +288,12 @@ public class AccountTransfer {
     public String getFdsFailureReason() {
         return fdsFailureReason;
     }
+
+    public Instant getFdsStartedAt() { return fdsStartedAt; }
+
+    public Instant getFdsLeaseUntil() { return fdsLeaseUntil; }
+
+    public Instant getFdsNextRetryAt() { return fdsNextRetryAt; }
 
     public Instant getCreatedAt() {
         return createdAt;

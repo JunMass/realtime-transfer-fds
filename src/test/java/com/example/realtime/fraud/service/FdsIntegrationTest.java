@@ -147,7 +147,7 @@ class FdsIntegrationTest {
         settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));
         var transfer = transfers.findByRequestId(request).orElseThrow();
         assertThat(transfer.getStatus()).isEqualTo(TransferStatus.COMPLETED);
-        assertThat(transfer.getFdsFailureReason()).isEqualTo("FDS_PROCESSING_FAILED");
+        assertThat(transfer.getFdsFailureReason()).isEqualTo("FDS_HISTORY_INVALID");
         assertThat(alerts.count()).isZero();
         assertThat(accounts.findById(source.getId()).orElseThrow().getBalance()).isEqualByComparingTo("90");
         assertThat(accounts.findById(target.getId()).orElseThrow().getBalance()).isEqualByComparingTo("10");
@@ -155,7 +155,7 @@ class FdsIntegrationTest {
 
     @Test void failedFailureRecordingLeavesProcessingButSettlementCommitted() {
         FdsStateService targetService = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(states);
-        doThrow(new IllegalStateException("injected failure recording outage")).when(targetService).fail(any());
+        doThrow(new IllegalStateException("injected failure recording outage")).when(targetService).fail(any(), any());
         redis.opsForValue().set("fds:{" + source.getId() + "}:transfers", "invalid type");
         var request = UUID.randomUUID();
         settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));

@@ -2,13 +2,15 @@
 
 Kafka 기반 비동기 이체 처리와 이체 완료 후 규칙 기반 이상거래 탐지(FDS)를 목표로 하는 Spring Boot 백엔드 프로젝트입니다. 사후 탐지와 알림을 다루며, 이체 실행 전 차단이나 실제 금융기관 수준의 탐지 정확도를 보장하는 프로젝트는 아닙니다.
 
-2026-09-26 9단계 FDS까지 구현하고 전체 빌드와 **47개 클래스·432개 테스트**를 통과했습니다(실패/오류/건너뜀 0, 13분 10초). PostgreSQL·Kafka 회귀와 새 Redis/FDS 통합 17개를 포함합니다. 다음은 10-1 복구·결과 조회 정책 설계입니다. Consumer와 FDS 기본값은 명시적 실행을 위해 false로 유지하며 앱을 자동 실행하지 않습니다. V3 적용 전에는 구버전 Consumer와 진행 중 트랜잭션을 모두 종료해야 합니다. [9단계 복습](docs/STAGE_9_REVIEW.md), [프로젝트 개요](docs/PROJECT_OVERVIEW.md), [진행 상태](docs/PROGRESS.md), [설계 결정](docs/DECISIONS.md), [API 명세](docs/API_SPEC.md)에서 근거와 한계를 확인합니다.
+2026-09-28 **10단계 구현·검증·복습을 완료했습니다.** 전체 빌드의 **58개 클래스·563개 테스트**를 통과했습니다(실패/오류/건너뜀 0, 8분 28초). 별도로 실제 CLI·JVM 재시작·수동 선점 commit의 TCP 응답 유실 등 4개 인수 묶음도 통과했습니다. [10단계 복습](docs/STAGE_10_REVIEW.md), [인수 결과와 한계](docs/STAGE_10_ACCEPTANCE.md)를 확인합니다. 로컬 DB 이관이나 운영 활성화는 하지 않았습니다. Consumer와 FDS/자동·수동 복구 기본값은 false로 유지합니다. V3 적용 전 구버전 Consumer와 진행 중 트랜잭션을, V4/V5 배포 전 구버전 FDS 작업을 종료해야 합니다. [프로젝트 개요](docs/PROJECT_OVERVIEW.md), [진행 상태](docs/PROGRESS.md), [설계 결정](docs/DECISIONS.md), [API 명세](docs/API_SPEC.md)에서 근거와 한계를 확인합니다.
 
 처리 흐름은 감사 표식 조회 → Settlement(최대 3회) → 성공 ACK 또는 실패 감사 저장 → DLT broker ACK → 발행 확인 감사 저장 → 원본 ACK입니다. 결과 불명·복구 장애는 offset을 넘기지 않고 정지합니다. DLT 발행과 DB 기록 사이 장애에는 DLT 중복이 가능하며 exactly-once를 보장하지 않습니다.
 
-이체 commit 뒤 Redis 이동 시간 창 집계·규칙 평가·멱등 Alert 저장·FDS 상태 전이를 실행합니다. 실제 Redis/Lua와 PostgreSQL에서 중복·동시성·이력 부족·rollback·이체 실패 격리를 검증했습니다. [FDS 집계 계약](docs/FDS_AGGREGATION.md)에 시간·이력·저장 정책과 검증 한계를 기록했습니다. 자동 재처리/고착 회수는 아직 없으며 10단계 범위입니다.
+이체 commit 뒤 Redis 이동 시간 창 집계·규칙 평가·멱등 Alert 저장·FDS 상태 전이를 실행합니다. 실제 Redis/Lua와 PostgreSQL에서 중복·동시성·이력 부족·rollback·이체 실패 격리와 10단계 복구 경로를 검증했습니다. [FDS 집계 계약](docs/FDS_AGGREGATION.md)에 시간·이력·저장 정책과 검증 한계를 기록했습니다. 자동 스캔은 실제 DB 경로와 타이머 호출을 별도로 검증했으며 로컬/운영 환경에 활성화하지 않았습니다.
 
 ## 시작하기
+
+현재 다음 작업은 **11단계 Slack 알림 정책 설계**입니다. 10단계 자동화·프로세스 인수·면접 복습을 완료했습니다. [복구·조회 정책](docs/FDS_RECOVERY.md)에 따라 자동 스캔·결과 조회·[수동 실행](docs/FDS_MANUAL_RECOVERY.md)을 구현했습니다. 조회는 인증/인가 전까지 접근 제한 데모 범위이고 수동 실행은 OS 접근 제한·공유 비밀값 검증을 전제로 합니다. 기존 데이터는 보존하고 기한 없는 기존 PROCESSING의 일괄 이관은 하지 않습니다.
 
 다음 도구가 필요합니다.
 
@@ -123,6 +125,7 @@ $env:REDIS_URL = "redis://redis.example:6379"
 | 7 | [완료 이벤트 경계](docs/STAGE_7_REVIEW.md) | `AFTER_COMMIT`, `REQUIRES_NEW`, 후속 실패와 복구 한계 |
 | 8 | [Retry·DLT·감사 복구](docs/STAGE_8_REVIEW.md) | 재시도 분류, 실패 표식, DLT 중복, ACK 순서, 메시지 잠금과 재할당 한계 |
 | 9 | [Redis 집계·FDS](docs/STAGE_9_REVIEW.md) | 이동 시간 창, Lua, 금액 정밀도, 이력 부족, 멱등 Alert, 상태와 트랜잭션 |
+| 10 | [FDS 복구·조회](docs/STAGE_10_REVIEW.md) | 기한/시도 번호, 재시도 분류, 조회 스냅샷, 수동 1회·감사; [인수 결과와 한계](docs/STAGE_10_ACCEPTANCE.md) 별도 확인 |
 
 1~6단계 가이드는 2026-09-13 기준 코드로 작성한 복습 자료이며, 단계 이후 안정화와 7단계에서 추가된 부분을 구분합니다. 이후 후속 리뷰 항목의 수정·검증 상태는 [진행 상태의 후속 리뷰 보완](docs/PROGRESS.md)을 함께 확인합니다.
 

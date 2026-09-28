@@ -1,6 +1,6 @@
 # API 명세
 
-이 문서는 현재 구현 단계에서 확정한 HTTP API 계약을 기록한다. Entity는 API에 직접 노출하지 않으며 요청과 응답은 별도의 DTO를 사용한다.
+이 문서는 구현된 HTTP API 계약과 명시적으로 구분한 미구현 계획을 기록한다. Entity는 API에 직접 노출하지 않으며 요청과 응답은 별도의 DTO를 사용한다.
 
 이체 결과 조회와 보안의 미결정 사항은 [프로젝트 개요 10절](PROJECT_OVERVIEW.md)에서 관리한다. 조회 계약은 10단계, 보안 범위는 12단계에서 결정 후 반영한다. 로드맵의 목표를 현재 제공되는 API로 해석하지 않는다.
 
@@ -172,10 +172,46 @@ Kafka Broker가 이체 명령 저장을 확인하면 `202 Accepted`를 반환한
 
 Kafka 발행 제한 시간이 지난 뒤 메시지가 뒤늦게 저장될 가능성이 있으므로 클라이언트는 재시도할 때 동일한 `requestId`를 사용해야 한다.
 
+## 이체 결과 조회 — 10-5 구현
+
+`GET /api/transfers/requests/{requestId}`. UUID 형식 오류는 400 INVALID_REQUEST로 한다. 인증/인가 전까지 로컬/접근 제한 데모 범위이며 공개 운영 API로 제공하지 않는다. 2026-09-28 MockMvc 계약 테스트와 실제 DB 감사 정렬·완료 우선·UNKNOWN·조회 스냅샷 검증을 통과했다. 최종 전체 빌드 근거는 [PROGRESS](PROGRESS.md)를 따른다.
+
+| 조회 근거 | HTTP | 응답 의미 |
+| --- | --- | --- |
+| COMPLETED 거래 존재 | 200 | requestId, transferId, transferStatus=COMPLETED, fds 결과, alertCount |
+| 거래 없음 + FINAL_FAILURE 감사 존재 | 200 | transferStatus=UNKNOWN, transferId/fds=null, alertCount=null, messageFailure에 scope=MESSAGE와 안전한 code |
+| 거래/해당 실패 감사 모두 없음 | 404 | code=TRANSFER_RESULT_NOT_AVAILABLE; 접수 전/대기/진행/실패를 확정하지 않음 |
+| 저장소 조회 장애 | 503 | code=TRANSFER_RESULT_UNAVAILABLE; 미존재나 실패로 바꾸지 않음 |
+
+현재 정상 저장 경로와 다른 REQUESTED/FAILED 거래 행 등 예상 밖 상태를 발견해도 완료/미존재로 해석하지 않는다. 503 TRANSFER_RESULT_UNAVAILABLE로 응답하고 운영 확인 대상으로 기록한다.
+
+fds 객체는 status, failureCode(없으면 null), attemptCount, nextRetryAt(없으면 null)을 포함한다. COMPLETED는 FDS 평가 완료이지 안전한 거래 판정이 아니다. UNKNOWN은 응답의 결과 표현이며 기존 TransferStatus Entity enum에 추가한다는 뜻이 아니다. messageFailure는 완료 거래 응답에서는 null로 두고, 거래가 없을 때 가장 최근의 해당 FINAL_FAILURE 감사에서 안전한 코드만 제공한다. 원문 메시지/예외·계좌번호·Kafka 내부 위치·인증정보는 반환하지 않는다.
+
+완료 거래가 있으면 다른 payload 충돌의 실패 감사보다 우선한다. requestId 단독 조회는 호출자가 보낸 payload와 완료 거래의 동일성을 증명하지 않는다. 메시지 실패 감사도 요청 전체의 최종 FAILED 근거가 아니다. 404는 이체 실패나 취소를 뜻하지 않으며 재전송한다면 같은 requestId와 같은 payload를 사용해야 한다. 조회는 부수 효과 없이 한 시점의 결과만 반환한다.
+
+복구 정책과 구현 순서는 [FDS_RECOVERY](FDS_RECOVERY.md)를 따른다. Alert 상세/evidence와 공개 재처리 endpoint는 이번 최소 조회 계약에 포함하지 않는다.
+
+조회는 REQUIRES_NEW/readOnly/REPEATABLE_READ/10초 트랜잭션으로 한 DB 스냅샷을 사용한다. 감사는 FINAL_FAILURE와 processingStatus=FAILED로 제한하고 createdAt 내림차순, 동률이면 id 내림차순의 첫 행을 선택한다. 저장된 코드가 허용 목록 밖이면 FDS_PROCESSING_FAILED 또는 MESSAGE_PROCESSING_FAILED로 치환한다. 성공·결과 미확인·조회 불가 응답은 Cache-Control: no-store를 사용한다. 접근 제어나 호출자 소유권 검증을 제공한다는 뜻은 아니다.
+
+완료 응답 예시:
+
+```json
+{
+  "requestId": "6a8f4bd1-4c37-4b45-87fd-0de43e0bc190",
+  "transferId": 1,
+  "transferStatus": "COMPLETED",
+  "fds": {"status": "PENDING", "failureCode": null, "attemptCount": 0, "nextRetryAt": null},
+  "alertCount": 0,
+  "messageFailure": null
+}
+```
+
 ## 현재 API 범위 제외
+
+10-6 수동 FDS 실행은 [대화형 운영 명령](FDS_MANUAL_RECOVERY.md)으로만 제공한다. HTTP 재처리 endpoint는 없다. 조회 API가 이를 호출하거나 실행 기회를 부여하지 않는다.
 
 - 계좌 목록 조회
 - 계좌 수정과 삭제
 - 잔액 직접 변경, 입금과 출금
-- 이체 처리 결과 조회와 취소
+- 이체 취소
 - 인증과 인가

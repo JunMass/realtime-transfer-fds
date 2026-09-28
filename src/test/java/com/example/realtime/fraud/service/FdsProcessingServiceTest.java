@@ -3,6 +3,7 @@ package com.example.realtime.fraud.service;
 import com.example.realtime.fraud.aggregation.RedisFdsWindowStore;
 import com.example.realtime.fraud.aggregation.FdsWindowSnapshot;
 import com.example.realtime.transfer.event.TransferCompletedEvent;
+import com.example.realtime.transfer.domain.FdsFailure;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.annotation.*;
 import java.math.BigDecimal;
@@ -29,7 +30,7 @@ class FdsProcessingServiceTest {
         order.verify(states).begin(event);
         order.verify(windows).recordAndSnapshot(event);
         order.verify(states).finish(attempt, snapshot);
-        verify(states, never()).fail(any());
+        verify(states, never()).fail(any(), any());
     }
 
     @Test void skippedClaimDoesNotTouchRedis() {
@@ -44,7 +45,7 @@ class FdsProcessingServiceTest {
         var failure = new IllegalStateException("redis");
         when(windows.recordAndSnapshot(event)).thenThrow(failure);
         assertThatThrownBy(() -> service.process(event)).isSameAs(failure);
-        verify(states).fail(attempt);
+        verify(states).fail(attempt, FdsFailure.FDS_PROCESSING_FAILED);
         verify(states, never()).finish(any(), any());
     }
 
@@ -55,7 +56,7 @@ class FdsProcessingServiceTest {
         var failure = new IllegalStateException("save");
         var recording = new IllegalStateException("recording");
         doThrow(failure).when(states).finish(attempt, snapshot);
-        doThrow(recording).when(states).fail(attempt);
+        doThrow(recording).when(states).fail(attempt, FdsFailure.FDS_PROCESSING_FAILED);
         assertThatThrownBy(() -> service.process(event)).isSameAs(failure);
         assertThat(failure.getSuppressed()).containsExactly(recording);
     }
@@ -64,11 +65,43 @@ class FdsProcessingServiceTest {
         when(states.begin(event)).thenThrow(new IllegalStateException("commit unknown"));
         assertThatThrownBy(() -> service.process(event)).isInstanceOf(IllegalStateException.class);
         verifyNoInteractions(windows);
-        verify(states, never()).fail(any());
+        verify(states, never()).fail(any(), any());
     }
 
     @Test void orchestrationSuspendsOuterTransaction() throws Exception {
         assertThat(FdsProcessingService.class.getMethod("process", TransferCompletedEvent.class)
                 .getAnnotation(Transactional.class).propagation()).isEqualTo(Propagation.NOT_SUPPORTED);
+        assertThat(FdsProcessingService.class.getMethod("recover", long.class)
+                .getAnnotation(Transactional.class).propagation()).isEqualTo(Propagation.NOT_SUPPORTED);
+    }
+
+    @Test void recoveryUsesSameExecutionPathAndClassifiesTransientFailure() {
+        when(states.beginRecovery(1)).thenReturn(Optional.of(attempt));
+        var failure = new org.springframework.data.redis.RedisConnectionFailureException("hidden");
+        when(windows.recordAndSnapshot(event)).thenThrow(failure);
+        assertThatThrownBy(() -> service.recover(1)).isSameAs(failure);
+        verify(states).fail(attempt, FdsFailure.FDS_REDIS_UNAVAILABLE);
+        verify(states, never()).begin(any());
+    }
+
+    @Test void manualUsesSharedExecutionAndRejectedClaimDoesNotTouchRedis() {
+        var request = new FdsManualRequest(1, "operator", FdsManualRequest.Reason.REDIS_RESTORED);
+        when(states.beginManual(request)).thenReturn(Optional.empty());
+        assertThat(service.recoverManually(request)).isFalse();
+        verifyNoInteractions(windows);
+        when(states.beginManual(request)).thenReturn(Optional.of(attempt));
+        var snapshot = mock(FdsWindowSnapshot.class);
+        when(windows.recordAndSnapshot(event)).thenReturn(snapshot);
+        assertThat(service.recoverManually(request)).isTrue();
+        verify(states).finish(attempt, snapshot);
+    }
+
+    @Test void skippedOrUncertainRecoveryDoesNotExecuteOrGuessFailure() {
+        when(states.beginRecovery(1)).thenReturn(Optional.empty());
+        service.recover(1);
+        when(states.beginRecovery(1)).thenThrow(new IllegalStateException("commit unknown"));
+        assertThatThrownBy(() -> service.recover(1)).isInstanceOf(IllegalStateException.class);
+        verifyNoInteractions(windows);
+        verify(states, never()).fail(any(), any());
     }
 }

@@ -44,6 +44,17 @@ spring:
 
 app:
   fds:
+    manual:
+      enabled: false
+    recovery:
+      # Scheduler requires both recovery.enabled and aggregation.enabled; opt in explicitly.
+      enabled: false
+      scan-interval: 30s
+      batch-size: 20
+      pending-grace: 30s
+      lease-duration: 60s
+      max-attempts: 3
+      retry-delays: [30s, 60s]
     rules:
       frequency-threshold: 5
       amount-threshold: 5000000.00
