@@ -4,9 +4,17 @@
 
 ## 현재 단계
 
-**13단계 로컬 인수 완료 — 사용자 요청으로 커밋·푸시와 원격 CI 최종 확인 진행 중**
+**13단계 완료 — 커밋·푸시, GitHub 전체 테스트·이미지 빌드·보안 검사·SHA 산출물 확인 완료. 다음은 14단계 배포 설계**
 
 완료 시각 기반 관측 집계이며 과거 판단 자동 재계산·DB 이력 재구성은 하지 않는다. 시간·이력 정책은 [FDS 집계 계약](FDS_AGGREGATION.md), 기간 초과와 복구 제한은 [복구 정책](FDS_RECOVERY.md)을 따른다.
+
+## 13단계 원격 인수 완료 — 2026-10-04
+
+- 코드 커밋 `5851f2b`를 `origin/main`에 푸시했다. [GitHub CI 37190222044](https://github.com/JunMass/realtime-transfer-fds/actions/runs/37190222044)의 build와 image job 모두 success다. 원격 `clean build` 7분 40초, 이미지 내부 빌드 40초를 로그로 확인했다. 로컬 전체 테스트는 반복하지 않았다.
+- artifact를 내려받아 revision이 코드 커밋과 일치하고 image-id와 Grype source image ID가 동일함을 확인했다. 235개 패키지, Critical 0/High 0/Medium 73/Low 16/Negligible 3, 제외 매칭 0개. DB v6.1.10/built 2026-10-04T08:11:47Z/valid true이며 차단 기준·DB 갱신 확인을 유지했다.
+- [인수 기록](STAGE_13_ACCEPTANCE.md)·[면접 복습](STAGE_13_REVIEW.md)·현재 상태 문서를 원격 완료로 동기화했다. 실제 검증 SHA는 위 코드 커밋이며 결과만 담은 후속 Markdown 커밋은 `[skip ci]`로 중복 전체 검사를 생략한다.
+- 후속 변경은 Markdown 8개뿐이며 `git diff --check`와 관련 문서 9개의 상대 링크 165개/누락 0개 확인을 완료했다. 로컬 전체 빌드·컨테이너 검사는 다시 실행하지 않았다.
+- 로컬 서버·DB·사용자가 만든 계좌·실제 `.env`·Slack은 변경하지 않았다. registry 게시·배포는 하지 않았다. 다음은 14단계 배포 범위와 비용/접근 제한/TLS/백업·복구 계획 결정이며 인프라를 선행 생성하지 않는다.
 
 ## 13단계 원격 마무리 착수 — 2026-10-04
 
@@ -21,7 +29,7 @@
 - 패치 이미지 build 성공, `Test-ContainerImage.ps1` **약 45초 성공**: HTTP 8개·V1~V6·non-root/read-only·SIGTERM 종료. 새 합성 DB와 전용 스택만 정리했으며 기존 Compose 4개 동일 ID·healthy다.
 - 같은 이전 이미지 config/DB를 Linux Grype 0.118.0으로 대조해 Critical 4/High 7(Java archive 11)만 남고 Windows binary/CPE 45개는 재현되지 않음을 확인했다. dpkg 파일 소유권도 확인했다. source adapter도 다르므로 내부 원인 확정은 하지 않는다. 비교용 DB 고정과 최종 gate의 갱신 확인을 구분한다.
 - 최종 Linux gate **exit 0, Critical 0/High 0/Medium 73/Low 16/Negligible 3**. DB v6.1.10/built 2026-10-03T06:31:58Z/valid true, 자동 갱신·나이 검증·갱신 확인 필수 모두 유지했다. DB 다운로드/검증 포함 약 13분이며 경고 ignore나 gate 완화는 없다. 상세 이미지 ID·원본 보고서·비교 한계는 [인수 기록](STAGE_13_ACCEPTANCE.md)에 기록했다.
-- **13단계 로컬 인수와 면접 복습 완료**, 원격 CI/SHA 산출물은 아직 확인 전이다. Medium 이하 결과를 취약점 0건으로 표현하지 않는다. `.env`/업무 코드/기존 DB/Slack/원격 Git은 변경하지 않았으며 커밋·푸시·배포는 하지 않았다.
+- 이 로컬 검증 당시 **13단계 로컬 인수와 면접 복습을 완료**했고 원격 CI/SHA 산출물은 확인 전이었다. 이후 위 원격 인수 절에서 완료했다. Medium 이하 결과를 취약점 0건으로 표현하지 않는다. 당시 `.env`/업무 코드/기존 DB/Slack/원격 Git은 변경하지 않았으며 커밋·푸시·배포는 하지 않았다.
 - `git diff --check`, actionlint, PowerShell Parser 통과. 변경 문서 9개 상대 링크 163개/누락 0개를 확인했다. 시험용 자원은 정리했고 기존 Compose 4개만 healthy로 남아 있다.
 
 ## 13-5 종료 검증 1차 결과 — 2026-10-03
@@ -836,12 +844,12 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 
 ## 다음 작업
 
-13단계 로컬 인수 완료 → 사용자 요청 시 커밋·푸시와 원격 CI 확인 → 14단계 배포 설계
+13단계 완료 → 14단계 배포 범위·비용·접근 제한·TLS·백업/복구 설계
 
 - 10단계 자동화·프로세스 인수와 STAGE_10_REVIEW.md를 완료했다. 검증 한계는 [인수 결과](STAGE_10_ACCEPTANCE.md)에 보존하며 모든 운영 장애를 보장한다고 표현하지 않는다.
 - [11단계 인수 기록](STAGE_11_ACCEPTANCE.md)에 자동화·프로세스·사용자 실제 Slack 수신/SENT 결과를 구분해 기록했다. 복습/면접 문서도 갱신했다.
 - [데모 보안 계약](DEMO_SECURITY.md)의 역할 제어·헤더 Bearer·로컬 바인딩을 구현했다. 웹 실행에는 두 역할 토큰의 해시가 필요하며 실제 `.env`나 토큰은 에이전트가 변경하지 않았다. 소단계 검증은 컴파일·빠른 테스트로 제한했다.
-- 12단계 [인수 기록](STAGE_12_ACCEPTANCE.md)·[면접 복습](STAGE_12_REVIEW.md)을 완료했다. 13단계 [이미지 계획](CONTAINER_IMAGE.md)·[격리 실행](CONTAINER_RUN.md)·[CI build/scan](IMAGE_CI.md)을 작성하고 [로컬 인수](STAGE_13_ACCEPTANCE.md)/[면접 복습](STAGE_13_REVIEW.md)을 완료했다. 보안 패치 후 전체 회귀 819개·이미지 실행·Linux HIGH/CRITICAL gate를 통과했다. 사용자 요청 후 커밋·푸시와 원격 CI/SHA 산출물을 확인하며 공개 배포는 별도 단계다. 소단계는 정적/빠른 검증만 하고 전체 회귀는 단계 종료에 모아서 한다. 외부 TLS/방화벽·백업/복구는 14단계에서 결정·검증하며 기존 MDC/외부 대시보드 장기 목표를 이번 완료로 취급하지 않는다.
+- 12단계 [인수 기록](STAGE_12_ACCEPTANCE.md)·[면접 복습](STAGE_12_REVIEW.md)을 완료했다. 13단계 [이미지 계획](CONTAINER_IMAGE.md)·[격리 실행](CONTAINER_RUN.md)·[CI build/scan](IMAGE_CI.md)을 작성하고 [로컬 인수](STAGE_13_ACCEPTANCE.md)/[면접 복습](STAGE_13_REVIEW.md)을 완료했다. 보안 패치 후 전체 회귀 819개·이미지 실행·Linux HIGH/CRITICAL gate를 통과했다. 코드 커밋 5851f2b의 원격 CI/SHA 산출물도 확인했고, 공개 배포는 별도 14단계다. 소단계는 정적/빠른 검증만 하고 전체 회귀는 단계 종료에 모아서 한다. 외부 TLS/방화벽·백업/복구는 14단계에서 결정·검증하며 기존 MDC/외부 대시보드 장기 목표를 이번 완료로 취급하지 않는다.
 - 로컬 이체 데모가 필요하면 V3 적용 전 모든 구버전 Consumer/진행 중 트랜잭션을 종료하고 Topic·기존 offset을 확인한 뒤 명시적으로 Consumer를 활성화한다. 혼합 rolling 배포는 지원하지 않는다.
 - 커밋·원격 반영 여부는 `git status -sb`와 `git log -1 --oneline`으로 확인한다.
 

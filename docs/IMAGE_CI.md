@@ -1,6 +1,6 @@
 # 이미지 CI — 13-4
 
-2026-10-04: workflow 정적 검사와 [13단계 로컬 인수](STAGE_13_ACCEPTANCE.md)를 완료했다. 보안 패치 후 전체 회귀 819개·이미지 실행·Linux Grype gate(Critical/High 0)를 통과했다. **원격 GitHub CI는 아직 실행하지 않았으며 커밋·푸시 후 별도 확인해야 한다.**
+2026-10-04: workflow 정적 검사와 [13단계 로컬 인수](STAGE_13_ACCEPTANCE.md)를 완료했다. 보안 패치 후 전체 회귀 819개·이미지 실행·Linux Grype gate(Critical/High 0)를 통과했다. **코드 커밋 5851f2b의 [GitHub CI](https://github.com/JunMass/realtime-transfer-fds/actions/runs/37190222044)도 모두 성공했고, 내려받은 artifact의 revision·image ID를 대조했다.**
 
 ## 실행 흐름
 
@@ -28,12 +28,12 @@ GitHub → Actions → CI 실행 → `Build and scan image`의 결과와 artifac
 - `revision.txt`: 검사 대상 소스 revision.
 - `image-id.txt`: 빌드한 로컬 이미지 ID. registry에 게시하지 않았으므로 RepoDigest로 표현하지 않는다.
 - `scan-requested-at.txt`: 검사 요청 직전 UTC 시각. 완료 시각이나 취약점 DB 생성 시각이 아니다.
-- `grype.json`: 발견된 항목, 패키지 정보, scanner descriptor의 버전·DB 메타데이터를 포함한 원본 보고서. 13-5 Windows 최초 실패와 Linux 비교/패치 후 성공 보고서에서 버전·DB·이미지 식별자를 확인했다. Linux 원격 CI 결과는 아직 없다.
+- `grype.json`: 발견된 항목, 패키지 정보, scanner descriptor의 버전·DB 메타데이터를 포함한 원본 보고서. 13-5 Windows 최초 실패와 Linux 비교/패치 후 성공 보고서에서 버전·DB·이미지 식별자를 확인했다. Linux 원격 CI도 Critical/High 0을 확인했으며 Medium 73/Low 16/Negligible 3 매칭은 남아 있다.
 
 이미지 빌드/검사 초기 단계에서 실패하면 보고서가 없거나 증거 일부만 남을 수 있다. 이 경우 job 로그와 실패 원인을 확인하고 '취약점 없음'으로 해석하지 않는다. artifact 보관 기간이 지나기 전에 필요한 인수 결과를 문서에 요약한다. 이미지 자체는 업로드하지 않는다.
 
 ## 권한과 검증 범위
 
-`contents: read`만 사용한다. 새 image job의 checkout은 Git credential 저장을 끈다. registry login/push, packages/security-events 쓰기 권한, Slack/DB/데모 토큰과 배포 명령은 추가하지 않았다. 보고서 업로드는 실행 증거 저장이지 이미지 게시가 아니다. 현재 작업에서는 push하지 않았으므로 원격 workflow는 실행하지 않았다.
+`contents: read`만 사용한다. 새 image job의 checkout은 Git credential 저장을 끈다. registry login/push, packages/security-events 쓰기 권한, Slack/DB/데모 토큰과 배포 명령은 추가하지 않았다. 보고서 업로드는 실행 증거 저장이지 이미지 게시가 아니다. 2026-10-04 코드 커밋 5851f2b를 푸시해 원격 workflow를 실행·검증했다. 결과만 기록하는 후속 Markdown 커밋은 [skip ci]로 같은 전체 검사를 반복하지 않으며 검증 코드 SHA와 구분한다.
 
-공식 릴리스에서 확인한 scan/upload Action SHA와 입력을 사용했다. 체크섬을 확인한 임시 actionlint 1.7.12로 workflow YAML·GitHub 표현식·Action 입력을 검사했다(`-shellcheck= -pyflakes=`). shellcheck/pyflakes와 GitHub runner 실행은 하지 않았다. 이후 13-5 최초 gate 실패를 보안 패치와 Linux 대조로 보완했고, 갱신된 DB로 Critical/High 0·exit 0을 확인했다. 원격 CI 실행 결과와는 구분한다. 기존 `.env`, 로컬 서비스와 데이터는 변경하지 않았다.
+공식 릴리스에서 확인한 scan/upload Action SHA와 입력을 사용했다. 체크섬을 확인한 임시 actionlint 1.7.12로 workflow YAML·GitHub 표현식·Action 입력을 검사했다(`-shellcheck= -pyflakes=`). shellcheck/pyflakes는 실행하지 않았다. 이후 13-5 최초 gate 실패를 보안 패치와 Linux 대조로 보완했고, 갱신된 DB로 Critical/High 0·exit 0을 확인했다. 이후 원격 GitHub runner에서도 전체 테스트·이미지 검사와 artifact 저장 성공을 확인했다. 기존 `.env`, 로컬 서비스와 데이터는 변경하지 않았다.

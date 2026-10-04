@@ -1,6 +1,16 @@
 # 13단계 인수 결과
 
-**2026-10-04: 보안 패치 후 13단계 로컬 인수 완료. 전체 회귀 819개·격리 이미지 실행·Linux 보안 gate를 통과했다.** 원격 GitHub CI/커밋 SHA 산출물 확인은 아직이며, 공개 배포를 승인한 것은 아니다.
+**2026-10-04: 13단계 완료. 로컬 회귀 819개·격리 이미지 실행에 이어 GitHub의 전체 빌드/테스트·이미지 빌드·보안 검사와 SHA 산출물까지 확인했다.** 공개 배포는 하지 않았으며 다음은 14단계 배포 설계다.
+
+## GitHub 원격 인수 완료 — 2026-10-04
+
+- 검증 코드 커밋: `5851f2bb8b93180757467459dbf5a69f33ac4238` (`main`). 미커밋 상태였던 선행 11~12단계와 13단계 구현·문서·테스트를 함께 포함했다. `bin/`은 Git 제외에 추가하고 실제 파일은 보존했다. `.env`/IDE 설정/빌드 증거는 제외했다.
+- [CI 실행 37190222044](https://github.com/JunMass/realtime-transfer-fds/actions/runs/37190222044): **success**. `build`와 `Build and scan image` 모두 성공했다. 원격 Gradle `clean build --no-daemon` **7분 40초**, 이미지 내부 bootJar **40초**를 로그로 확인했다. 원격 테스트 XML은 별도로 업로드하지 않으므로 819개라는 정확한 집계는 앞선 로컬 XML 결과다.
+- 이미지 `realtime-transfer-fds:sha-5851f2bb8b93180757467459dbf5a69f33ac4238`. artifact의 `revision.txt`가 검증 커밋과 같고, `image-id.txt`와 Grype source image ID 모두 `sha256:a0f367ee428ef09147a0a54bd126ca2ad0e9adbc551eede83db08b44bd1b0485`로 일치했다. registry 게시 이미지가 아니라 CI runner 로컬 이미지다.
+- Grype **0.118.0**, 패키지 **235개** 검사, **Critical 0 / High 0 / Medium 73 / Low 16 / Negligible 3**. DB schema **v6.1.10**, built **2026-10-04T08:11:47Z**, valid true. 보고서 시각 `2026-10-04T09:00:40.927022612Z`(한국 시각 18:00:40). `only-fixed=false`, `fail-on-severity=high`, `exclude=[]`, DB 자동 갱신/나이 검사/갱신 확인 필수 true, 제외된 매칭 0개를 확인했다.
+- artifact `image-scan-5851f2bb8b93180757467459dbf5a69f33ac4238-1`(ID `11298752197`)의 보고서·이미지 ID·revision·검사 요청 시각을 직접 내려받았다. 원격 보존 만료 예정은 `2026-10-18T09:00:41Z`다. 로컬 사본은 `build/stage13-evidence/remote-ci-37190222044/`의 scan 폴더와 build.log/image.log이며 Git 제외·clean 시 소실 가능하다.
+- 최초 CI 성공 후 이 결과만 Markdown 문서 커밋으로 추가한다. 검증 코드 SHA는 위 커밋이며 문서 전용 후속 커밋에는 `[skip ci]`를 사용해 같은 전체 검사를 불필요하게 반복하지 않는다. 실패 검사를 우회한 것이 아니며 코드/설정 변경이 있으면 CI를 생략하지 않는다.
+- 사용자가 별도로 로컬 health UP·계좌 생성 API·SQLTools 저장 조회를 확인했다. 이번 원격 인수 작업은 사용자 서버·기존 계좌/DB·Slack 설정을 변경하지 않았다. 이미지 push/배포/14단계 인프라 구현도 하지 않았다.
 
 ## 보안 보완·재검증 — 2026-10-04
 
@@ -24,8 +34,8 @@
 - 새 이미지 inspect ID: `sha256:64e6b87d5c418e21202472038eda9d483be0aa89689c26405723742b489f7804`. config ID: `sha256:0a37489beadaa777095b4da6c99763acce1f639935ef14a279ff7ef9b81cb97e`. local-dirty이며 커밋 재현 산출물은 아니다.
 - Linux 최종 gate **exit 0: Critical 0 / High 0 / Medium 73 / Low 16 / Negligible 3**. DB schema **v6.1.10**, built **2026-10-03T06:31:58Z**, valid true, 검사 보고서 시각 `2026-10-04T01:53:37.429741202Z`. `auto-update/validate-age/require-update-check` 모두 true를 보고서에서 확인했다. ignore 없음·high 차단·수정본 없는 항목 포함 정책은 그대로다. DB 갱신을 포함해 약 13분이 걸렸으며 순수 이미지 검사 시간과 구분한다.
 - 원본 자료는 `build/stage13-evidence/grype-initial.json`, `grype-linux-initial.json`, `grype-linux-patched.json`, `image-smoke.json`과 `build/test-results/test/`다. build 아래는 Git 제외이므로 다음 clean 전에 보존한다. 이전 image/JAR와 최초 실패 자료는 위 임시 백업에 있다.
-- 13단계 **로컬 인수는 완료**, 다음은 사용자 요청에 따른 커밋·푸시 후 원격 Linux CI와 SHA 산출물 확인이다. Medium 이하 92개 매칭은 보고서에 남아 있으며 전체 취약점 부재·실제 공격 가능성 검증·공개 운영 보안 인증을 뜻하지 않는다. 별도 DB/Redis/Kafka 이미지 검사는 포함하지 않는다.
-- 실제 `.env`/기존 DB/Slack/서버, Git 원격은 변경하지 않았다. 원격 workflow/registry 게시·배포도 실행하지 않았다.
+- 이 로컬 검증 당시에는 원격 CI와 SHA 산출물 확인 전이었으며, 이후 위 원격 인수 절에서 완료했다. Medium 이하 92개 매칭은 보고서에 남아 있으며 전체 취약점 부재·실제 공격 가능성 검증·공개 운영 보안 인증을 뜻하지 않는다. 별도 DB/Redis/Kafka 이미지 검사는 포함하지 않는다.
+- 이 로컬 검증 당시 실제 `.env`/기존 DB/Slack/서버, Git 원격은 변경하지 않았다. 이후 커밋·푸시와 원격 workflow만 수행했고 registry 게시·배포는 하지 않았다.
 
 최종 검사는 Linux Grype 바이너리를 읽기 전용 Temurin 컨테이너에 바인드하고 `docker image save` 산출물에 `grype docker-archive:/evidence/patched-image.tar --config /config/grype.yaml --fail-on high --output json --file /evidence/grype-linux-patched.json`을 실행했다. `GRYPE_DB_CACHE_DIR`만 지정하고 DB 자동 갱신을 끄는 비교용 변수를 전달하지 않았다. Docker 소켓이나 실제 자격 증명은 마운트하지 않았다. 최종 image config ID가 새 이미지와 일치함을 확인했으며 원격 Action의 실행 성공을 대신하지 않는다.
 

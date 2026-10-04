@@ -220,7 +220,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 10 | FDS 원자적 선점·고착 복구·수동 재처리와 이체 결과 조회 | 완료: 자동화/프로세스 인수와 복습 |
 | 11 | 영속 상태 기반 Slack 알림과 실패 격리 | 완료: 자동화/프로세스 인수와 사용자 실제 채널 확인 |
 | 12 | 데모 보안·readiness/info·최소 지표/적체·성능/장애 인수 (MDC·외부 대시보드는 후속) | 합의 범위 완료: 전체 819개 + 보완 재검증 + 부하/장애 인수 |
-| 13 | Dockerfile, 이미지·의존성 검사와 GitHub Actions 이미지 파이프라인 | 로컬 인수 완료: 보안 패치·819개 회귀·Linux gate 통과, 원격 CI 확인 전 |
+| 13 | Dockerfile, 이미지·의존성 검사와 GitHub Actions 이미지 파이프라인 | 완료: 로컬 819개 회귀·이미지 인수 + GitHub build/scan·SHA 산출물 확인 |
 | 14 | Nginx·EC2 배포, secret·rollback·backup/restore | 예정 |
 | 15 | 상세 README, Mermaid, ADR·Runbook·성능 결과와 데모 자료 | 예정 |
 
@@ -269,7 +269,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 
 ### 10.5 12단계: 보안·관측성·성능과 장애 검증
 
-2026-10-02 **12단계의 합의된 최소 범위를 완료**했다. [데모 보안](DEMO_SECURITY.md), [운영 상태](OPERATIONS_HEALTH.md), [처리 지표](PROCESSING_METRICS.md), [PENDING 관측](PENDING_BACKLOG.md)을 구현하고 전체 회귀 819개·null 응답 보완 후 범위 재검증·부하 본 회차 2,400건과 분리된 장애 인수를 확인했다. [인수 기록](STAGE_12_ACCEPTANCE.md)에 최초 실패/보완·측정 조건·실제 범위와 한계를, [면접 복습](STAGE_12_REVIEW.md)에 코드 기반 설명을 남겼다. 공개 서비스 승인이나 고객 인증/고가용성/최대 TPS 인증은 아니다. 아래 항목의 실제 달성 범위는 인수 기록을 우선하며 MDC/구조화 로그·Prometheus/Grafana·상시 lag 수집은 후속이다. 이후 2026-10-04 보안 패치를 적용하고 13단계 로컬 회귀·이미지 실행·Linux HIGH/CRITICAL gate를 통과했다. 원격 CI 확인과 공개 배포는 남아 있다.
+2026-10-02 **12단계의 합의된 최소 범위를 완료**했다. [데모 보안](DEMO_SECURITY.md), [운영 상태](OPERATIONS_HEALTH.md), [처리 지표](PROCESSING_METRICS.md), [PENDING 관측](PENDING_BACKLOG.md)을 구현하고 전체 회귀 819개·null 응답 보완 후 범위 재검증·부하 본 회차 2,400건과 분리된 장애 인수를 확인했다. [인수 기록](STAGE_12_ACCEPTANCE.md)에 최초 실패/보완·측정 조건·실제 범위와 한계를, [면접 복습](STAGE_12_REVIEW.md)에 코드 기반 설명을 남겼다. 공개 서비스 승인이나 고객 인증/고가용성/최대 TPS 인증은 아니다. 아래 항목의 실제 달성 범위는 인수 기록을 우선하며 MDC/구조화 로그·Prometheus/Grafana·상시 lag 수집은 후속이다. 이후 2026-10-04 보안 패치를 적용하고 13단계 로컬 회귀·이미지 실행·Linux HIGH/CRITICAL gate를 통과했다. 원격 CI 확인도 완료했으며 공개 배포는 14단계에 남아 있다.
 
 - 합성 데이터 기반 접근 제한 데모로 진행한다. 조회는 READER/OPERATOR, 계좌 생성·초기 잔액 지정·이체 요청은 OPERATOR로 제한한다. 재처리는 기존 non-web CLI와 별도 운영 비밀 검증을 유지한다. 고객별 계좌 소유권·회원가입·외부 Identity Provider는 범위에서 제외한다. 토큰 만료/개인별 회수는 없으며 역할 토큰 교체·웹 프로세스 재시작으로 폐기한다.
 - API 접수 지연, 실제 이체 완료 지연, FDS 탐지 지연을 구분한다. Consumer 정지·lag, PENDING 적체·실패 횟수, DB 잠금·connection pool 대기를 관측하고 readiness 의미를 정의한다.
@@ -281,7 +281,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 
 13단계에서는 커밋과 연결된 이미지 생성·검사·실행 방법을 남긴다. 14단계에서는 12단계에서 정한 접근 정책을 배포에 적용하고, 재현 가능한 기동·health 확인·secret 주입·rollback·backup/restore 절차와 실행 결과를 기록한다. 단일 EC2와 단일 DB·broker의 가용성 한계도 데모 설명에 포함한다.
 
-2026-10-04 [13단계 이미지 구성](CONTAINER_IMAGE.md)·[격리 실행](CONTAINER_RUN.md)·[CI build/scan 설정](IMAGE_CI.md)을 작성하고 로컬 인수를 완료했다. 최초 보안 검사 실패 후 라이브러리 패치를 적용하고 OS 판정을 대조했다. 전체 회귀 819개·이미지 실행·갱신된 DB의 Linux gate(Critical/High 0)를 통과했으며 [인수 기록](STAGE_13_ACCEPTANCE.md)과 [면접 복습](STAGE_13_REVIEW.md)에 근거·한계를 남겼다. 다음은 요청에 따른 커밋·푸시와 원격 CI/SHA 산출물 확인이다. Medium 이하 경고는 남아 있고 원격 workflow·registry 게시·배포는 실행하지 않았다. 14단계의 TLS/방화벽/백업·복구는 별도 결정·검증한다.
+2026-10-04 [13단계 이미지 구성](CONTAINER_IMAGE.md)·[격리 실행](CONTAINER_RUN.md)·[CI build/scan 설정](IMAGE_CI.md)을 작성하고 로컬·원격 CI 인수를 완료했다. 최초 보안 검사 실패 후 라이브러리 패치를 적용하고 OS 판정을 대조했다. 전체 회귀 819개·이미지 실행·갱신된 DB의 Linux gate(Critical/High 0)를 통과했으며 [인수 기록](STAGE_13_ACCEPTANCE.md)과 [면접 복습](STAGE_13_REVIEW.md)에 근거·한계를 남겼다. 코드 커밋 5851f2b의 원격 CI/SHA 산출물 확인도 완료했다. Medium 이하 경고는 남아 있고 registry 게시·배포는 실행하지 않았다. 14단계의 TLS/방화벽/백업·복구는 별도 결정·검증한다.
 
 ### 10.7 15단계: 취업 포트폴리오 전달 자료
 

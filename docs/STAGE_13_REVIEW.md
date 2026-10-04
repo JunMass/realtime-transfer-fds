@@ -1,6 +1,6 @@
 # 13단계 복습·면접 질문
 
-2026-10-04. 최초 검사 실패 후 보안 패치를 적용했고 전체 회귀 819개·격리 이미지 인수·Linux 보안 gate(Critical/High 0)를 통과해 로컬 인수를 완료했다. 근거는 [현재 인수 결과](STAGE_13_ACCEPTANCE.md)를 따른다. 원격 CI·배포 완료로 확대하지 않는다.
+2026-10-04. 최초 검사 실패 후 보안 패치를 적용했고 전체 회귀 819개·격리 이미지 인수·Linux 보안 gate(Critical/High 0)를 통과했고, 코드 커밋 5851f2b의 원격 CI·SHA 산출물까지 확인해 13단계를 완료했다. 근거는 [현재 인수 결과](STAGE_13_ACCEPTANCE.md)를 따른다. 이미지 registry 게시·공개 배포 완료로 확대하지 않는다.
 
 ## 구현한 흐름
 
@@ -56,8 +56,8 @@
 
 ## 1~2분 설명 예시
 
-“기능 구현 뒤 배포 가능한 실행 단위를 만들기 위해 Java 빌드용 JDK와 실행용 JRE를 분리했습니다. 필수 소스만 build context에 넣고 비밀값은 runtime에 전달했으며 non-root와 읽기 전용 파일시스템으로 실행했습니다. 기존 DB와 격리된 Compose에서 인증, 계좌 저장, migration, 정상 종료를 확인했습니다. 최초 보안 검사에서는 경고가 나와 완료를 보류한 뒤 Tomcat/Jackson/Netty/JDBC 패치를 적용하고 OS 패키지 판정을 Linux와 대조했습니다. 이후 전체 회귀 819개와 이미지 실행을 다시 통과했고, 갱신된 DB의 Linux 검사에서도 Critical/High 0건을 확인했습니다. 무시 규칙으로 통과시킨 것은 아닙니다. Medium 이하 경고와 원격 CI·배포·TLS·백업 검증은 남아 있으며, 로컬 인수와 공개 운영 준비를 구분하고 있습니다.”
+“기능 구현 뒤 배포 가능한 실행 단위를 만들기 위해 Java 빌드용 JDK와 실행용 JRE를 분리했습니다. 필수 소스만 build context에 넣고 비밀값은 runtime에 전달했으며 non-root와 읽기 전용 파일시스템으로 실행했습니다. 기존 DB와 격리된 Compose에서 인증, 계좌 저장, migration, 정상 종료를 확인했습니다. 최초 보안 검사에서는 경고가 나와 완료를 보류한 뒤 Tomcat/Jackson/Netty/JDBC 패치를 적용하고 OS 패키지 판정을 Linux와 대조했습니다. 이후 전체 회귀 819개와 이미지 실행을 다시 통과했고, 갱신된 DB의 Linux 검사에서도 Critical/High 0건을 확인했습니다. 무시 규칙으로 통과시킨 것은 아닙니다. 같은 코드 커밋의 GitHub 전체 테스트·이미지 검사도 통과하고 SHA 산출물을 확인했습니다. Medium 이하 경고와 배포·TLS·백업 검증은 남아 있으며, 로컬 인수와 공개 운영 준비를 구분하고 있습니다.”
 
 ## 남은 한계
 
-로컬 Linux gate는 통과했지만 Medium 73/Low 16/Negligible 3 매칭은 남아 있다. Windows/Linux source adapter 차이의 내부 원인 확정, 원격 workflow/artifact와 커밋 SHA 이미지 확인, 단일 인스턴스의 운영 TLS/backup/rollback 검증은 남는다. 별도 DB/Kafka/Redis 이미지 취약점까지 검사한 것은 아니다. 다음은 요청에 따른 커밋·푸시와 원격 CI 확인, 이후 14단계 배포 설계다.
+로컬 Linux gate는 통과했지만 Medium 73/Low 16/Negligible 3 매칭은 남아 있다. Windows/Linux source adapter 차이의 내부 원인 확정, 단일 인스턴스의 운영 TLS/backup/rollback 검증은 남는다. 별도 DB/Kafka/Redis 이미지 취약점까지 검사한 것은 아니다. 원격 workflow/artifact와 커밋 SHA 이미지 확인은 완료했다. 다음은 14단계 배포 설계다.

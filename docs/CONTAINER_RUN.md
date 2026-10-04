@@ -79,4 +79,4 @@ docker @smokeCompose down --volumes
 if ($LASTEXITCODE -ne 0) { throw '전용 스택 정리 실패' }
 ```
 
-정리 후에는 위에서 만든 셸의 `IMAGE_SMOKE_*`와 `$imageReader`, `$imageOperator`, `$imageDb` 변수를 삭제하거나 창을 닫는다. DB를 보존했다면 비밀번호를 안전하게 보관해야 재사용할 수 있다. 13-4 [CI 연결](IMAGE_CI.md)은 작성했고 13-5 실제 빌드·실행은 확인했다. 보안 패치 후 Linux gate 재검증도 통과했다. 원격 CI 실제 확인은 남아 있다.
+정리 후에는 위에서 만든 셸의 `IMAGE_SMOKE_*`와 `$imageReader`, `$imageOperator`, `$imageDb` 변수를 삭제하거나 창을 닫는다. DB를 보존했다면 비밀번호를 안전하게 보관해야 재사용할 수 있다. 13-4 [CI 연결](IMAGE_CI.md)은 작성했고 13-5 실제 빌드·실행은 확인했다. 보안 패치 후 Linux gate 재검증도 통과했다. 원격 CI 실제 확인도 완료했으며 공개 배포는 별도 14단계다.
