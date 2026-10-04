@@ -2,7 +2,7 @@
 
 이 문서는 구현된 HTTP API 계약과 명시적으로 구분한 미구현 계획을 기록한다. Entity는 API에 직접 노출하지 않으며 요청과 응답은 별도의 DTO를 사용한다.
 
-이체 결과 조회와 보안의 미결정 사항은 [프로젝트 개요 10절](PROJECT_OVERVIEW.md)에서 관리한다. 조회 계약은 10단계, 보안 범위는 12단계에서 결정 후 반영한다. 로드맵의 목표를 현재 제공되는 API로 해석하지 않는다.
+조회 계약은 10단계, Bearer 인증과 역할별 접근 제어는 2026-10-01 12-2에서 구현했다. [접근 제한 데모 보안 계약](DEMO_SECURITY.md)에 자격 증명 준비·교체와 검증 한계를 기록한다. 원격 공개 배포 승인을 뜻하지 않는다.
 
 ## 공통 규칙
 
@@ -10,9 +10,29 @@
 - 시간은 UTC 기준 ISO 8601 문자열로 표현한다.
 - 금액은 JSON number로 표현하며 정수부 최대 17자리, 소수부 최대 2자리로 제한한다.
 - 오류 응답은 `code`와 `message`를 포함한다.
-- 존재하지 않는 경로는 `404 NOT_FOUND`, 지원하지 않는 메서드는 `405 METHOD_NOT_ALLOWED`(`Allow` 헤더 유지), 지원하지 않는 요청 Content-Type은 `415 UNSUPPORTED_MEDIA_TYPE`를 반환한다. 내부 오류 500으로 바꾸지 않는다.
+- 보안 allowlist 밖의 경로/메서드는 MVC의 404/405보다 앞서 미인증 `401`, 인증 사용자 `403`으로 거절한다. 허용된 API 내부의 리소스 미존재 `404`와 잘못된 Content-Type `415 UNSUPPORTED_MEDIA_TYPE` 등 업무 계약은 유지한다.
 - 이체 요청의 계좌 ID는 Long 범위의 양수 JSON 정수다. `2.9`, `2.0`, `2e0`, 문자열 `"2"`는 자동 변환하지 않고 `400 INVALID_REQUEST`로 거부한다.
-- 아직 인증과 인가를 적용하지 않는다.
+- 보호 API는 `Authorization: Bearer <token>` 헤더가 필요하다. URL/query/form/cookie로 토큰을 전달하지 않는다.
+
+### 접근 제어 — 12-2 구현
+
+- 합성 데이터만 다루는 승인된 데모 참가자 대상이다. 고객별 계좌 소유권/회원가입 API는 추가하지 않는다.
+- 계좌/이체 결과 GET은 READER 또는 OPERATOR, 계좌 생성/이체 POST는 OPERATOR에게만 허용한다.
+- 보호 경로의 미인증/잘못된 토큰은 `401 UNAUTHORIZED`, 역할 부족/미등록 경로·메서드는 `403 FORBIDDEN`이다. JSON은 각각 `{"code":"UNAUTHORIZED","message":"인증이 필요합니다."}`, `{"code":"FORBIDDEN","message":"접근 권한이 없습니다."}`다. 모두 no-store, 401에는 `WWW-Authenticate: Bearer`를 포함한다. CORS 거절은 프레임워크의 고정 문자열 403, firewall 거절은 400으로 구분한다.
+- 최소 health/liveness GET 이외 Actuator는 제한하며 FDS/알림 수동 처리는 기존 non-web CLI로 유지한다.
+- health/liveness는 정확한 GET만 익명 허용하며 readiness/info GET은 두 역할에 허용한다. 나머지는 기본 거절한다. 전체 표와 로컬 바인딩·원격 TLS 전제는 [DEMO_SECURITY](DEMO_SECURITY.md)를 따른다. 이 문서의 아래 요청 본문 예시에는 별도로 인증 헤더를 붙여야 한다.
+
+## 운영 상태 API
+
+운영 상태 API는 [12-3 운영 상태 계약](OPERATIONS_HEALTH.md)을 따른다. `/actuator/health/readiness`는 Boot 준비 상태·DB·활성 Consumer 생명주기를 반영하며 DOWN/OUT_OF_SERVICE면 503이다. `/actuator/info`의 `operations`에 Consumer/FDS 복구 스캔/알림 작업자·목적지 상태를 제공한다. 두 경로는 READER/OPERATOR 전용이고 health 상세는 숨긴다. 준비 신호는 API 직접 호출을 자동 차단하지 않으며 전체 이체·FDS·Slack 성공 보장도 아니다.
+
+### 최초 처리 대기 관측 — 12-5
+
+기존 `GET /actuator/info`에 `backlog`를 추가한다. FDS 완료 거래와 알림의 PENDING만 관측하며 각 대상에 상태·최대 1,000건/하한 여부·최장 대기 초·DB 관측 시각을 제공한다. 처리 활성화 설정도 별도 표시한다. 조회 실패는 UNKNOWN/null이고 0건으로 표시하지 않는다. 결과는 JVM별 10초 캐시이며 비활성 기능의 적체도 조회한다. 필드·비용·제외 범위는 [PENDING 관측 계약](PENDING_BACKLOG.md)을 따른다. 추가 권한/공개 경로/자동 복구는 없고 FAILED·PROCESSING·Kafka lag를 포함하지 않는다.
+
+### 처리 지표 — 12-4
+
+READER/OPERATOR에게 `GET /actuator/metrics/fds.transfer.request`, `GET /actuator/metrics/fds.transfer.consume`, `GET /actuator/metrics/fds.processing`, `GET /actuator/metrics/fds.transfer.retry`만 허용한다. 익명 401, 인증 후 다른 메서드·전체 지표 목록·다른 metric 경로는 403이다. 아직 등록되지 않은 지표/필터에 맞는 지표가 없으면 허용된 경로에서도 404일 수 있다. Timer의 count/time과 Counter를 반환하며 예시·결과별 의미·한계는 [처리 지표 계약](PROCESSING_METRICS.md)을 따른다. 호출 수를 고유 거래 수나 DB 확정 성공 수로 해석하지 않는다.
 
 ## Account API
 
@@ -174,7 +194,7 @@ Kafka 발행 제한 시간이 지난 뒤 메시지가 뒤늦게 저장될 가능
 
 ## 이체 결과 조회 — 10-5 구현
 
-`GET /api/transfers/requests/{requestId}`. UUID 형식 오류는 400 INVALID_REQUEST로 한다. 인증/인가 전까지 로컬/접근 제한 데모 범위이며 공개 운영 API로 제공하지 않는다. 2026-09-28 MockMvc 계약 테스트와 실제 DB 감사 정렬·완료 우선·UNKNOWN·조회 스냅샷 검증을 통과했다. 최종 전체 빌드 근거는 [PROGRESS](PROGRESS.md)를 따른다.
+`GET /api/transfers/requests/{requestId}`. READER/OPERATOR 인증 후 UUID 형식 오류는 400 INVALID_REQUEST로 한다. 고객 계좌 소유권 검증이 아닌 합성 데이터 데모 역할 제어이며 공개 운영 API로 제공하지 않는다. 2026-09-28 MockMvc 계약 테스트와 실제 DB 감사 정렬·완료 우선·UNKNOWN·조회 스냅샷 검증을 통과했다. 최신 검증 근거는 [PROGRESS](PROGRESS.md)를 따른다.
 
 | 조회 근거 | HTTP | 응답 의미 |
 | --- | --- | --- |
@@ -191,7 +211,7 @@ fds 객체는 status, failureCode(없으면 null), attemptCount, nextRetryAt(없
 
 복구 정책과 구현 순서는 [FDS_RECOVERY](FDS_RECOVERY.md)를 따른다. Alert 상세/evidence와 공개 재처리 endpoint는 이번 최소 조회 계약에 포함하지 않는다.
 
-조회는 REQUIRES_NEW/readOnly/REPEATABLE_READ/10초 트랜잭션으로 한 DB 스냅샷을 사용한다. 감사는 FINAL_FAILURE와 processingStatus=FAILED로 제한하고 createdAt 내림차순, 동률이면 id 내림차순의 첫 행을 선택한다. 저장된 코드가 허용 목록 밖이면 FDS_PROCESSING_FAILED 또는 MESSAGE_PROCESSING_FAILED로 치환한다. 성공·결과 미확인·조회 불가 응답은 Cache-Control: no-store를 사용한다. 접근 제어나 호출자 소유권 검증을 제공한다는 뜻은 아니다.
+조회는 REQUIRES_NEW/readOnly/REPEATABLE_READ/10초 트랜잭션으로 한 DB 스냅샷을 사용한다. 감사는 FINAL_FAILURE와 processingStatus=FAILED로 제한하고 createdAt 내림차순, 동률이면 id 내림차순의 첫 행을 선택한다. 저장된 코드가 허용 목록 밖이면 FDS_PROCESSING_FAILED 또는 MESSAGE_PROCESSING_FAILED로 치환한다. 성공·결과 미확인·조회 불가 응답은 Cache-Control: no-store를 사용한다. 12-2 역할 접근 제어는 적용하지만 고객별 계좌 소유권 검증을 제공하지는 않는다.
 
 완료 응답 예시:
 
@@ -214,4 +234,4 @@ fds 객체는 status, failureCode(없으면 null), attemptCount, nextRetryAt(없
 - 계좌 수정과 삭제
 - 잔액 직접 변경, 입금과 출금
 - 이체 취소
-- 인증과 인가
+- 고객별 인증 및 계좌 소유권 인가(데모 역할별 접근 제어는 12-2에 구현)

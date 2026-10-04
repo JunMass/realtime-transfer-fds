@@ -20,11 +20,11 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(TransferController.class)
+@com.example.realtime.security.OperatorApiTest
 class TransferControllerTest {
 
     private static final UUID REQUEST_ID =
@@ -120,11 +120,10 @@ class TransferControllerTest {
     }
 
     @Test
-    void preservesMethodNotAllowedAndAllowHeader() throws Exception {
+    void deniesUnlistedMethodBeforeController() throws Exception {
         mockMvc.perform(get("/api/transfers"))
-                .andExpect(status().isMethodNotAllowed())
-                .andExpect(header().string("Allow", org.hamcrest.Matchers.containsString("POST")))
-                .andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         verifyNoInteractions(transferRequestService);
     }
 
@@ -137,10 +136,10 @@ class TransferControllerTest {
     }
 
     @Test
-    void preservesMissingPathStatus() throws Exception {
+    void deniesUnlistedPathBeforeController() throws Exception {
         mockMvc.perform(get("/api/does-not-exist"))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         verifyNoInteractions(transferRequestService);
     }
 

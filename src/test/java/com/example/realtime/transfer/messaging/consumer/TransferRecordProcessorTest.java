@@ -33,8 +33,42 @@ class TransferRecordProcessorTest {
     private final AtomicLong clock = new AtomicLong();
     private final ObjectMapper mapper = new ObjectMapper();
     private final TransferCommand command = new TransferCommand(UUID.randomUUID(), 1L, 2L, new BigDecimal("10.00"));
+    private final io.micrometer.core.instrument.simple.SimpleMeterRegistry registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
     private final TransferRecordProcessor processor = new TransferRecordProcessor(handler, lookup, audits,
-            recovery, mapper, "settlement", transactions, clock::get, pause);
+            recovery, mapper, "settlement", transactions, clock::get, pause,
+            new com.example.realtime.operations.ProcessingMetrics(registry));
+
+    private long count(String outcome) {
+        var timer = registry.find("fds.transfer.consume").tag("outcome", outcome).timer();
+        return timer == null ? 0 : timer.count();
+    }
+
+    @Test void metricsCountReplaysAsInvocationsNotNewTransfers() throws Exception {
+        doReturn(TransferMessageStateStore.State.COMPLETED).when(transactions).settle(any(), any(), same(handler));
+        processor.process(record());
+        processor.process(record());
+        assertThat(count("COMPLETED_STATE")).isEqualTo(2);
+        verifyNoInteractions(handler);
+    }
+
+    @Test void metricsSeparateRecoveryReturnAndRecoveryFailureFromCompletedState() throws Exception {
+        doThrow(new AccountNotFoundException()).when(handler).handle(any());
+        processor.process(record());
+        assertThat(count("RECOVERY_RETURNED")).isEqualTo(1);
+        assertThat(count("COMPLETED_STATE")).isZero();
+        doThrow(new IllegalStateException("dlt unavailable")).when(recovery).recoverCommand(any(), anyString(), any(), anyInt());
+        assertThatThrownBy(() -> processor.process(record())).isInstanceOf(IllegalStateException.class);
+        assertThat(count("ERROR")).isEqualTo(1);
+        assertThat(count("RECOVERY_RETURNED")).isEqualTo(1);
+    }
+
+    @Test void metricsCountRetryDecisionsButOnlyOneFinalProcessingTimer() throws Exception {
+        doThrow(transientFailure("40001")).doNothing().when(handler).handle(any());
+        processor.process(record());
+        assertThat(count("COMPLETED_STATE")).isEqualTo(1);
+        assertThat(count("ERROR")).isZero();
+        assertThat(registry.get("fds.transfer.retry").counter().count()).isEqualTo(1);
+    }
 
     @org.junit.jupiter.api.BeforeEach void delegateSettlement() {
         when(transactions.settle(any(), any(), same(handler))).thenAnswer(invocation -> {

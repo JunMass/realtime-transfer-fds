@@ -10,7 +10,11 @@ Kafka 기반 비동기 이체 처리와 이체 완료 후 규칙 기반 이상�
 
 ## 시작하기
 
-현재 다음 작업은 **11단계 Slack 알림 정책 설계**입니다. 10단계 자동화·프로세스 인수·면접 복습을 완료했습니다. [복구·조회 정책](docs/FDS_RECOVERY.md)에 따라 자동 스캔·결과 조회·[수동 실행](docs/FDS_MANUAL_RECOVERY.md)을 구현했습니다. 조회는 인증/인가 전까지 접근 제한 데모 범위이고 수동 실행은 OS 접근 제한·공유 비밀값 검증을 전제로 합니다. 기존 데이터는 보존하고 기한 없는 기존 PROCESSING의 일괄 이관은 하지 않습니다.
+2026-10-02 **12단계의 합의된 최소 보안·운영 관측·성능/장애 검증 범위를 완료했습니다.** 전체 회귀 **87개 클래스·819개 테스트(8분 6초)**를 통과했고, 실제 HTTP에서 발견한 null 응답 보완 뒤 관련 11개 및 장애 인수를 재검증했습니다. 부하 본 회차 **2,400건 모두 완료·계좌별 잔액 일치**를 확인했습니다. 최초 실패·보완·측정 조건·한계는 [12단계 인수 기록](docs/STAGE_12_ACCEPTANCE.md), 설계 이유와 예상 질문은 [면접 복습](docs/STAGE_12_REVIEW.md)에 있습니다. 2026-10-04 **13단계 로컬 인수를 완료했습니다.** 보안 패치 후 전체 회귀 **819개(7분 31초)**·격리 이미지 실행·Linux Grype gate(**Critical 0/High 0**)를 통과했습니다. Medium 이하 매칭은 남아 있으며 원격 CI/SHA 이미지 확인은 커밋·푸시 요청 후 진행합니다. [13단계 인수 결과](docs/STAGE_13_ACCEPTANCE.md)와 [면접 복습](docs/STAGE_13_REVIEW.md)에 최초 실패·보완·한계를 기록했습니다. 공개 배포는 아직 하지 않았습니다.
+
+[데모 보안](docs/DEMO_SECURITY.md)의 역할별 Bearer·로컬 접속을 기본으로 하며 [운영 상태](docs/OPERATIONS_HEALTH.md), [처리 지표](docs/PROCESSING_METRICS.md), [PENDING 관측](docs/PENDING_BACKLOG.md)을 구분합니다. 원격 TLS/접근 제한 검증 전 인터넷에 공개하지 않습니다. 11단계의 사용자 실제 Slack 확인은 [기존 인수](docs/STAGE_11_ACCEPTANCE.md)와 [알림 운영 안내](docs/NOTIFICATION_OPERATIONS.md)를 참고하며 이번 테스트에서 실제 Slack을 재발송하지 않았습니다. 기본 알림/자동·수동 명령 비활성화와 기존 데이터는 유지합니다. 비밀값은 채팅/Git/로그에 올리지 않습니다.
+
+10단계 자동화·프로세스 인수·면접 복습을 완료했고 [복구·조회 정책](docs/FDS_RECOVERY.md)에 따라 자동 스캔·결과 조회·[수동 실행](docs/FDS_MANUAL_RECOVERY.md)을 구현했습니다. 조회는 READER/OPERATOR 인증이 필요한 합성 데이터 데모 범위이고 수동 실행은 별도 OS 접근 제한·공유 비밀값 검증을 전제로 합니다. 기존 데이터는 보존하고 기한 없는 기존 PROCESSING의 일괄 이관은 하지 않습니다.
 
 다음 도구가 필요합니다.
 
@@ -30,7 +34,7 @@ docker version
 
 이 문서의 실행 예시는 Windows PowerShell 기준입니다. Linux와 macOS에서는 `.\gradlew.bat` 대신 `./gradlew`, `Copy-Item .env.example .env` 대신 `cp .env.example .env`를 사용합니다. Gradle 배포 파일은 Wrapper에 기록한 SHA-256 checksum으로 검증합니다.
 
-빌드가 성공하면 로컬 실행용 `.env`와 Compose 인프라를 준비한 뒤 애플리케이션을 실행합니다.
+빌드가 성공하면 로컬 실행용 `.env`와 Compose 인프라를 준비합니다. 기존 `.env`는 덮어쓰지 않습니다. **웹 기동 전 [데모 토큰 준비](docs/DEMO_SECURITY.md)의 두 역할 해시를 환경변수 또는 `.env`에 설정해야 합니다.** 누락 시 의도적으로 기동을 거절합니다. 기존 non-web 운영 CLI에는 이 웹 토큰 설정이 필요 없습니다.
 
 ```powershell
 Copy-Item .env.example .env
@@ -84,6 +88,8 @@ docker compose ps
 | `KAFKA_BOOTSTRAP_SERVERS` | 예 | 운영 Kafka bootstrap server 목록 |
 | `REDIS_URL` | 예 | 운영 Redis 접속 URL. 인증정보는 환경에서 주입하고 Git에 저장하지 않음 |
 | `SERVER_PORT` | 아니요 | 애플리케이션 포트, 기본값 `8080` |
+| `DEMO_READER_TOKEN_SHA256` | 웹 실행 시 | 조회용 고엔트로피 토큰의 SHA-256 hex, 기본값 없음 |
+| `DEMO_OPERATOR_TOKEN_SHA256` | 웹 실행 시 | 실행용 별도 토큰의 SHA-256 hex, 기본값 없음 |
 | `APP_SETTLEMENT_TRANSACTION_TIMEOUT_SECONDS` | 아니요 | Settlement 트랜잭션 timeout(초), 기본값 `10` |
 
 예시는 다음과 같습니다.

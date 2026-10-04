@@ -1,0 +1,98 @@
+# Standalone, disposable image smoke stack. Do not merge with docker-compose.yml.
+name: fds-image-smoke
+
+services:
+  app:
+    image: ${IMAGE_SMOKE_APP_IMAGE:-realtime-transfer-fds:local-dirty}
+    pull_policy: never
+    platform: linux/amd64
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: "8080"
+      DB_URL: jdbc:postgresql://postgres:5432/image_smoke
+      DB_USERNAME: image_smoke
+      DB_PASSWORD: ${IMAGE_SMOKE_DB_PASSWORD:?Set a disposable IMAGE_SMOKE_DB_PASSWORD}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REDIS_URL: redis://redis:6379
+      DEMO_READER_TOKEN_SHA256: ${IMAGE_SMOKE_READER_HASH:?Set IMAGE_SMOKE_READER_HASH}
+      DEMO_OPERATOR_TOKEN_SHA256: ${IMAGE_SMOKE_OPERATOR_HASH:?Set IMAGE_SMOKE_OPERATOR_HASH}
+      APP_KAFKA_CONSUMER_TRANSFER_COMMAND_ENABLED: "false"
+      APP_FDS_AGGREGATION_ENABLED: "false"
+      APP_FDS_RECOVERY_ENABLED: "false"
+      APP_FDS_MANUAL_ENABLED: "false"
+      APP_NOTIFICATION_ENABLED: "false"
+      APP_NOTIFICATION_DISPATCH_ENABLED: "false"
+      APP_NOTIFICATION_MANUAL_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m
+    ports:
+      - "127.0.0.1:${IMAGE_SMOKE_HTTP_PORT:-18080}:8080"
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=134217728,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
+    stop_grace_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16.4-alpine
+    environment:
+      POSTGRES_DB: image_smoke
+      POSTGRES_USER: image_smoke
+      POSTGRES_PASSWORD: ${IMAGE_SMOKE_DB_PASSWORD:?Set a disposable IMAGE_SMOKE_DB_PASSWORD}
+    volumes:
+      - smoke-postgres:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U image_smoke -d image_smoke"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7.4.2-alpine
+    command: [redis-server, --save, "", --appendonly, "no"]
+    mem_limit: 128m
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  kafka:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    mem_limit: 1g
+    healthcheck:
+      test: [CMD-SHELL, "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  smoke-postgres:

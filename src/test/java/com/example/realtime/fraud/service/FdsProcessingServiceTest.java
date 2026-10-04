@@ -16,10 +16,47 @@ import static org.mockito.Mockito.*;
 class FdsProcessingServiceTest {
     final FdsStateService states = mock(FdsStateService.class);
     final RedisFdsWindowStore windows = mock(RedisFdsWindowStore.class);
-    final FdsProcessingService service = new FdsProcessingService(states, windows);
+    final io.micrometer.core.instrument.simple.SimpleMeterRegistry registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+    final FdsProcessingService service = new FdsProcessingService(states, windows,
+            new com.example.realtime.operations.ProcessingMetrics(registry));
     final TransferCompletedEvent event = new TransferCompletedEvent(UUID.randomUUID(), 1, 1,
             UUID.randomUUID(), 2, 3, BigDecimal.TEN, Instant.parse("2026-09-26T00:00:00Z"));
     final FdsStateService.Attempt attempt = new FdsStateService.Attempt(event, 1);
+
+    private long count(String source, String outcome) {
+        var timer = registry.find("fds.processing").tags("source", source, "outcome", outcome).timer();
+        return timer == null ? 0 : timer.count();
+    }
+
+    @Test void metricsDistinguishSkippedWarmupAndFinishReturned() {
+        when(states.begin(event)).thenReturn(Optional.empty());
+        service.process(event);
+        assertThat(count("EVENT", "SKIPPED")).isEqualTo(1);
+        when(states.begin(event)).thenReturn(Optional.of(attempt));
+        var snapshot = mock(FdsWindowSnapshot.class);
+        when(windows.recordAndSnapshot(event)).thenReturn(snapshot);
+        when(snapshot.historyStatus()).thenReturn(FdsWindowSnapshot.HistoryStatus.WARMING_UP);
+        service.process(event);
+        assertThat(count("EVENT", "INSUFFICIENT_HISTORY")).isEqualTo(1);
+        assertThat(count("EVENT", "FINISH_RETURNED")).isZero();
+        when(snapshot.historyStatus()).thenReturn(FdsWindowSnapshot.HistoryStatus.AVAILABLE);
+        service.process(event);
+        assertThat(count("EVENT", "FINISH_RETURNED")).isEqualTo(1);
+        assertThat(registry.getMeters()).allSatisfy(meter -> assertThat(meter.getId().toString())
+                .doesNotContain(event.requestId().toString(), event.eventId().toString()));
+    }
+
+    @Test void metricsCountBeginAndFinishErrorsOnlyOnceWithoutClaimingCompletion() {
+        when(states.beginRecovery(1)).thenThrow(new IllegalStateException("commit unknown"));
+        assertThatThrownBy(() -> service.recover(1)).isInstanceOf(IllegalStateException.class);
+        assertThat(count("RECOVERY", "ERROR")).isEqualTo(1);
+        when(states.begin(event)).thenReturn(Optional.of(attempt));
+        when(windows.recordAndSnapshot(event)).thenReturn(mock(FdsWindowSnapshot.class));
+        doThrow(new IllegalStateException("commit unknown")).when(states).finish(any(), any());
+        assertThatThrownBy(() -> service.process(event)).isInstanceOf(IllegalStateException.class);
+        assertThat(count("EVENT", "ERROR")).isEqualTo(1);
+        assertThat(count("EVENT", "FINISH_RETURNED")).isZero();
+    }
 
     @Test void processesClaimedCanonicalEventInOrder() {
         var snapshot = mock(FdsWindowSnapshot.class);
@@ -88,11 +125,13 @@ class FdsProcessingServiceTest {
         var request = new FdsManualRequest(1, "operator", FdsManualRequest.Reason.REDIS_RESTORED);
         when(states.beginManual(request)).thenReturn(Optional.empty());
         assertThat(service.recoverManually(request)).isFalse();
+        assertThat(count("MANUAL", "SKIPPED")).isEqualTo(1);
         verifyNoInteractions(windows);
         when(states.beginManual(request)).thenReturn(Optional.of(attempt));
         var snapshot = mock(FdsWindowSnapshot.class);
         when(windows.recordAndSnapshot(event)).thenReturn(snapshot);
         assertThat(service.recoverManually(request)).isTrue();
+        assertThat(count("MANUAL", "FINISH_RETURNED")).isEqualTo(1);
         verify(states).finish(attempt, snapshot);
     }
 

@@ -1,12 +1,216 @@
 # 진행 상태
 
-최종 갱신: 2026-09-28
+최종 갱신: 2026-10-04
 
 ## 현재 단계
 
-10단계: 복구·조회 — **구현·전체 자동화 검증·실제 프로세스 인수·면접 복습 완료. 다음은 11단계 정책 설계**
+**13단계 로컬 인수 완료 — 사용자 요청으로 커밋·푸시와 원격 CI 최종 확인 진행 중**
 
 완료 시각 기반 관측 집계이며 과거 판단 자동 재계산·DB 이력 재구성은 하지 않는다. 시간·이력 정책은 [FDS 집계 계약](FDS_AGGREGATION.md), 기간 초과와 복구 제한은 [복구 정책](FDS_RECOVERY.md)을 따른다.
+
+## 13단계 원격 마무리 착수 — 2026-10-04
+
+- 사용자 요청으로 미커밋 11~13단계 구현·문서·테스트를 함께 버전 관리한다. 13단계가 사용하는 선행 기능을 누락하지 않으며 실제 `.env`/로컬 IDE 설정/빌드 증거는 커밋하지 않는다.
+- VS Code 생성 `bin/`을 Git 제외에 추가했다. 파일 자체는 삭제하지 않았고 사용자 실행 서버·계좌 데이터·Docker 서비스는 유지한다.
+- 로컬 전체 회귀 819개·이미지 실행·Linux gate는 앞 절의 기존 결과를 사용한다. 이번 마무리에서는 불필요한 로컬 전체 빌드 대신 GitHub 원격 CI의 실제 실행·산출물을 확인한다. 완료 결과는 확인 후 추가한다.
+
+## 13-5 보안 보완 — 2026-10-04
+
+- 사용자 승인 후 Boot 3.5.16은 유지하고 Tomcat 10.1.60/Jackson BOM 2.21.7/Netty 4.1.137.Final/PostgreSQL JDBC 42.7.12로 보안 패치를 적용했다. Tomcat 후보 10.1.58은 Maven Central에 없어 실제 릴리스·공식 공지를 확인해 10.1.60을 선택했다. 실행 JAR 내부의 실제 모듈 버전도 확인했다.
+- `.\gradlew.bat clean build` **7분 31초, 87개 클래스·819개 테스트 통과(실패/오류/건너뜀 0)**. clean 전 기존 stage13 증거를 별도 임시 폴더에 복사했다. stage12Load는 반복하지 않았다.
+- 패치 이미지 build 성공, `Test-ContainerImage.ps1` **약 45초 성공**: HTTP 8개·V1~V6·non-root/read-only·SIGTERM 종료. 새 합성 DB와 전용 스택만 정리했으며 기존 Compose 4개 동일 ID·healthy다.
+- 같은 이전 이미지 config/DB를 Linux Grype 0.118.0으로 대조해 Critical 4/High 7(Java archive 11)만 남고 Windows binary/CPE 45개는 재현되지 않음을 확인했다. dpkg 파일 소유권도 확인했다. source adapter도 다르므로 내부 원인 확정은 하지 않는다. 비교용 DB 고정과 최종 gate의 갱신 확인을 구분한다.
+- 최종 Linux gate **exit 0, Critical 0/High 0/Medium 73/Low 16/Negligible 3**. DB v6.1.10/built 2026-10-03T06:31:58Z/valid true, 자동 갱신·나이 검증·갱신 확인 필수 모두 유지했다. DB 다운로드/검증 포함 약 13분이며 경고 ignore나 gate 완화는 없다. 상세 이미지 ID·원본 보고서·비교 한계는 [인수 기록](STAGE_13_ACCEPTANCE.md)에 기록했다.
+- **13단계 로컬 인수와 면접 복습 완료**, 원격 CI/SHA 산출물은 아직 확인 전이다. Medium 이하 결과를 취약점 0건으로 표현하지 않는다. `.env`/업무 코드/기존 DB/Slack/원격 Git은 변경하지 않았으며 커밋·푸시·배포는 하지 않았다.
+- `git diff --check`, actionlint, PowerShell Parser 통과. 변경 문서 9개 상대 링크 163개/누락 0개를 확인했다. 시험용 자원은 정리했고 기존 Compose 4개만 healthy로 남아 있다.
+
+## 13-5 종료 검증 1차 결과 — 2026-10-03
+
+- `.\gradlew.bat clean build --offline` 8분 48초, 87개 클래스·819개 테스트 통과(실패/오류/건너뜀 0). 기존 stage12 build 증거는 clean 전에 임시 폴더로 복사했다. stage12Load 부하/장애 전용 태스크는 이번에 반복하지 않았다.
+- 실제 Linux amd64 멀티스테이지 이미지 빌드 성공. build context 352.86kB, 이미지에서 복사한 JAR에 라이브러리 95개와 migration 6개가 있음을 확인했다. 검사한 파일명/이미지 Env에 제외할 비밀 입력은 없었다. 모든 파일 내용에 대한 secret scan은 아니다.
+- `scripts/Test-ContainerImage.ps1`을 추가했다. 기존 전용 자원이 있으면 거절하고 메모리 일회용 자격 증명으로 새 스택을 기동·확인·정리한다. 첫 실행에서 PowerShell byte[] 응답의 JSON 해석이 실패하여 검사 코드만 보완했고, 두 번째 실행은 54초로 HTTP 8개·V1~V6·합성 계좌 잔액·non-root/read-only/tmpfs·SIGTERM 종료를 통과했다.
+- Grype v0.118.0의 실제 로컬 이미지 검사 **exit 2**, Critical 15/High 41/Medium 116/Low 23/Negligible 3 매칭. 차단 대상 56개는 Java archive 11 + binary/CPE 45이며 독립 공격 경로 수가 아니다. DB schema v6.1.9/built 2026-10-02T06:31:53Z/valid true. ignore 추가나 gate 완화는 하지 않았다.
+- Java 수정 후보(Tomcat/Jackson/Netty/PostgreSQL JDBC)와 실제 dpkg 패치 버전을 구분해 [인수 기록](STAGE_13_ACCEPTANCE.md)에 남겼다. Java 업데이트/호환성 검증과 Ubuntu backport·Linux scanner 판정 대조가 필요하다. 의존성 버전은 아직 변경하지 않았다.
+- [면접 복습 초안](STAGE_13_REVIEW.md)을 작성했으며 **13단계 최종 완료나 14단계 배포 진행으로 처리하지 않는다.** 기존 Compose 4개 동일 ID·healthy 확인, 시험 자원과 합성 DB만 삭제 완료. 기존 `.env`/DB/Slack/서버·원격 Git은 변경하지 않았다.
+- 원격 CI는 실행하지 않았다. 보안 의존성 업데이트와 재검증까지 이어갈지 사용자에게 확인을 요청했으며, 현재 테스트 통과를 보안 gate 통과로 확대하지 않는다.
+- 마무리 `git diff --check`, 검증 스크립트 Parser, 신규 파일 공백 검사 통과. 변경 문서 9개의 상대 링크 160개/누락 0개를 확인했다. 기존 Java 파일 CRLF 안내 외 공백 오류는 없다.
+
+## 13-4 CI 이미지 빌드·검사 연결 — 2026-10-03
+
+- 기존 `.github/workflows/ci.yml` build/test job 뒤에 `needs: build` image job을 추가했다. Linux amd64 이미지에 workflow SHA 태그/revision을 부여하고 로컬 image ID를 기록한다. PR에서는 합성 merge SHA일 수 있음을 명시했다.
+- full SHA 고정 Anchore Scan Action v7.4.2 + Grype v0.118.0으로 OS/Java 의존성을 검사하도록 설정했다. HIGH/CRITICAL 차단, 수정본 없는 항목 포함, 빈 ignore 목록과 필수 DB 갱신 확인을 `.github/grype.yaml`에 명시했다.
+- 실패 때도 JSON 보고서와 생성된 image ID/revision/검사 요청 시각을 14일 artifact로 보관한다. 원격 이미지 게시/배포·registry 자격 증명은 추가하지 않았다. [CI 안내](IMAGE_CI.md)에 결과 확인과 미검증 범위를 기록했다.
+- 공식 Action 릴리스/SHA/입력을 읽어 확인했다. 임시 actionlint 1.7.12를 공식 checksum과 대조한 뒤 `actionlint -shellcheck= -pyflakes= .github/workflows/ci.yml` 통과. YAML/표현식/Action 입력 정적 검사이며 실제 scanner/build/runner 성공은 아니다. 로컬 Python에는 PyYAML이 없어 설치하지 않았으며 전용 linter로 확인했다.
+- 이번에는 이미지 build/pull/scan, 컨테이너 실행, Gradle/통합 테스트, 원격 CI 실행·커밋·푸시를 하지 않았다. 실제 보고서/취약점 조치·전체 회귀·격리 실행·면접 복습은 13-5에서 진행한다.
+- 최종 actionlint 재확인 및 CI 정책 정적 확인 통과(테스트 선행, high 차단, 수정본 없는 항목 포함, 읽기 권한, push/login/실패 우회 없음). `git diff --check` 통과, 문서 7개의 상대 링크 145개/누락 0개를 확인했다.
+
+## 13-3 격리 이미지 실행 설정 — 2026-10-03
+
+- `compose.image-smoke.yml`을 단독 프로젝트 `fds-image-smoke`로 작성했다. 앱·DB·Redis·Kafka를 별도 네트워크/전용 DB volume으로 분리하고 앱만 loopback 18080에 공개한다. 기존 Compose와 merge하거나 기존 DB/volume을 참조하지 않는다.
+- 비밀 없는 `compose.image-smoke.env`를 명시적 `--env-file`로 사용해 실제 `.env` 자동 로드를 피한다. 비밀번호/서로 다른 역할 해시는 전용 IMAGE_SMOKE 환경변수로 요구한다. prod 내부 DNS·non-root/read-only/tmpfs·자원 한도와 Consumer/FDS/알림 비활성화를 명시했다.
+- [실행 안내](CONTAINER_RUN.md)에 일회용 메모리 자격 증명, 이미지 준비·기동·HTTP 확인·종료·전용 데이터 폐기 절차를 작성했다. 앱에는 Docker healthcheck가 없으므로 `up --wait`와 HTTP 준비 완료를 구분한다. 기존 DB 비밀번호/volume 재사용 주의도 기록했다.
+- Docker CLI `compose --env-file compose.image-smoke.env -p fds-image-smoke -f compose.image-smoke.yml config --format json`을 가짜 값으로 메모리 파싱해 구문/프로젝트/volume/포트/사용자/읽기 전용/DB/기능 비활성화를 확인했다. 필수 변수 3개를 각각 누락한 `config --quiet`도 모두 거절됨을 확인했다. 최초 샌드박스의 CLI 실행 오류 후 승인된 정적 확인으로 통과했다. 민감값/전체 config는 출력하지 않았다.
+- 실제 이미지 build/pull/up, HTTP 호출, Gradle 테스트와 전체 회귀는 실행하지 않았다. 기존 서비스·실제 `.env`·CI·Java는 변경하지 않았으며 커밋·푸시하지 않았다. 실행 가능 여부와 자원 한도 적절성은 13-5 인수에 남는다.
+- `git diff --check` 통과, 신규 파일 끝 공백 0, 변경 문서 6개의 상대 링크 137개/누락 0개. 실행 안내의 PowerShell 코드 블록 6개를 Parser로 구문 검사했으며 실행하지 않았다.
+
+## 13-2 이미지 빌드 파일 작성 — 2026-10-03
+
+- `Dockerfile`과 `.dockerignore`를 추가했다. digest 고정 Temurin Java 21 JDK/JRE 멀티스테이지, Wrapper bootJar 전용 빌드, root 소유 읽기 전용 JAR와 UID/GID 10001 실행, exec ENTRYPOINT, prod 기본 프로필과 local-dirty revision을 구성했다.
+- context는 기본 제외/필수 소스 허용 방식이다. 실제 `.env`, Git/IDE/로컬 빌드/테스트 자료를 복사하지 않는다. 기존 CI·Compose·Java·애플리케이션 설정·실행 중 서비스는 변경하지 않았다.
+- 공식 registry manifest/config 조회로 base index digest·Linux amd64·Java 21.0.12.1+1 메타데이터를 확인했다. 첫 샌드박스 네트워크 조회는 거절되어 승인된 읽기 전용 조회로 확인했다. 이미지 pull/build/run은 하지 않았다.
+- PowerShell 정적 검사 통과: Wrapper LF, COPY 입력 존재, Gradle 이름/버전과 정확한 JAR 경로 일치, USER/ENTRYPOINT, 신규 파일 끝 공백. `git diff --check` 통과(기존 Java 파일 CRLF 안내만 존재). 실제 Docker ignore 처리·기동·스캔·전체 회귀는 13-5에서 검증한다. Java 변경이 없어 Gradle 컴파일/테스트는 하지 않았다. 커밋·푸시하지 않았다.
+- 변경 문서 5개의 PowerShell 상대 링크 검사: 128개 확인, 누락 0개. 상세 참조와 미검증 범위는 [이미지 계획](CONTAINER_IMAGE.md)에 기록했다. 다음은 기존 prod를 사용하는 격리 실행 설정/안내인 13-3이다.
+
+## 13-1 이미지 빌드 범위 설계 — 2026-10-03
+
+- [이미지 계획](CONTAINER_IMAGE.md)에 Java 21 멀티스테이지, bootJar 전용 산출물, non-root 실행, context 비밀값 제외, 커밋/dirty 이미지 식별, CI 검사와 종료 인수 범위를 정리했다.
+- 기존 `prod` 프로필의 외부 DB/Kafka/Redis 설정을 재사용한다. 같은 Compose 네트워크의 내부 DNS/포트를 사용하고 컨테이너 내부 바인딩과 호스트 loopback 공개를 구분한다. 새 프로필·Dockerfile·CI 구현은 아직 하지 않았다.
+- `git diff --check` 통과, PowerShell 상대 링크 검사로 변경 문서 5개의 로컬 링크 124개/누락 0개를 확인했다. 현재/다음 단계도 일치한다. 기존 Java 파일의 CRLF→LF 안내는 있었으나 해당 파일은 수정하지 않았다. 문서만 변경하여 Gradle 테스트·이미지 빌드·스캔·컨테이너 실행은 하지 않았다. 실제 `.env`, 기존 실행 서비스/volume, 미커밋 코드는 보존했으며 커밋·푸시도 하지 않았다.
+
+## 12단계 종료 검증·보완 — 2026-10-02
+
+- `.\gradlew.bat clean build --offline` **8분 6초, 87개 클래스·819개 테스트, 실패/오류/건너뜀 0**. PostgreSQL 실제 PENDING 조회의 0/1/1000/1001 경계·상태 필터·SQL timeout/회복·10만 배경 데이터 계획을 포함했다. 현재 조건에서는 기존 인덱스를 사용해 새 인덱스/migration은 추가하지 않았다.
+- 별도 `stage12Load`를 실행해 S1 실제 HTTP 보안/운영 조회, S2 집중·분산 부하, S3 중복/잔액 부족을 통과했다. S2 본 회차 12개·**2,400건 모두 완료/계좌별 잔액 일치**, 별도 warm-up 240건도 통과했다. 단일 Consumer·공유 JVM·누적 데이터의 로컬 기준선이며 최대 TPS/운영 SLO가 아니다.
+- 최초 별도 인수 6개 중 장애 3개 실패를 분리했다. 실제 Actuator 응답이 null을 생략하는 계약 차이는 `Measurement @JsonInclude(ALWAYS)`로 수정했다. Redis 테스트의 복구 비활성 설정, 컨테이너 stop/start 준비 영향, pool validation 대기와 watchdog 경합은 테스트만 보완했다. DB/Kafka는 pause/unpause로 포트를 보존하고 Redis도 같은 방식으로 지연을 주입한다. 운영 설정/기본 활성화·잔액 로직은 바꾸지 않았다.
+- 보완 후 `.\gradlew.bat test --offline --tests '*PendingBacklogInfoContributorTest' --tests '*PendingBacklogIntegrationTest'` **1분 8초, 11개 통과**. `.\gradlew.bat stage12Load --tests '*Stage12FdsFaultIntegrationTest' --tests '*Stage12LoadIntegrationTest.owned*' bootJar --offline`에서 Kafka/Redis 인수를 통과했고, 마지막 `.\gradlew.bat stage12Load --tests '*Stage12LoadIntegrationTest.ownedDatabaseOutageAndRecovery' --offline` **59초, DB 인수 1개 통과**. 819개 전체 회귀는 null 보완 전 결과이고 이후 전체를 다시 돌렸다고 표현하지 않는다. 실패했던 범위만 재검증했다.
+- S4 readiness 503/liveness 200/조회 503/UNKNOWN과 명시적 null 및 복원 후 완료, S5 발행 timeout/동일 ID 재시도와 잔액 한 번 반영, S6 Redis timeout에도 이체 commit 유지·정책상 복구·Alert 중복 방지를 확인했다. S6은 Settlement→AFTER_COMMIT 직접 호출과 보존된 이력 fixture이며 단일 HTTP/Kafka/FDS 종단 장애 실험은 아니다.
+- [인수 기록](STAGE_12_ACCEPTANCE.md)에 명령/실패/보완/결과·부하 수치·쿼리 비용·보장하지 않는 범위를, [면접 복습](STAGE_12_REVIEW.md)에 핵심/설계/장애 꼬리 질문과 코드 기반 답변·1~2분 설명을 작성했다. 대화형 CLI 스크립트는 pywinpty 미설치로 재실행하지 않고 기존 자동 회귀와 과거 프로세스 증거를 구분했다.
+- 검증 컨테이너는 정리됐고 기존 Compose 4개는 동일 ID·healthy를 유지했다. 실제 `.env`/서버/Slack·원격 Git은 변경하지 않았고 기존 작업/bin/도 보존했다. 보완된 bootJar를 생성했다. 다음은 13-1 설계이며 커밋/푸시는 별도 요청 전 수행하지 않는다.
+- 최종 `git diff --check` 통과, 변경 문서 12개의 상대 링크 166개 누락 0개를 확인했다. API 명세에 남아 있던 인증/인가 미구현 표현도 현재의 역할 제어/고객 소유권 미구현 구분으로 바로잡았다.
+
+## 12-7 최소 검증 도구·격리 fixture — 2026-10-02
+
+- 테스트 전용 `Stage12Workload`/`Stage12LoadRunner`와 S2 전용 `Stage12LoadIntegrationTest`를 추가했다. 집중/분산·동시성 1/8·200건·3회, 분리 계좌 warm-up, 생성 DB 확인, 합성 UUID/계좌 fixture, READ_ONLY/REPEATABLE_READ 완료 관측과 계좌별 잔액 대조를 준비했다. 업무 코드·migration은 변경하지 않았다.
+- 실행 시 기존 PostgreSQL/Kafka Testcontainers 구성과 임시 loopback 웹 서버를 사용한다. 외부 URL/DB 인자는 없고 FDS/복구/알림/수동 명령은 false, 임시 역할 토큰은 메모리에만 둔다. 결과는 build/stage12-load 아래 합성 fixture/허용된 환경 정보/요약 JSON이며 원문 예외·응답·헤더를 저장하지 않는다. 실제 기동/격리 동작 검증은 아직 남는다.
+- 일반 test/build에서 부하 태그를 제외하고 별도 `stage12Load` task로 분리했다. 이 task는 단계 종료 opt-in이며 일반 전체 build 성공이 S2 부하 완료를 뜻하지 않는다. S1/S3~S7까지 모두 자동화한 것은 아니며 기존 회귀/운영 절차를 재사용하고 부족한 실제 HTTP/SQL 검증은 종료 작업에서 보완한다.
+- 빠른 검증: `.\gradlew.bat test --offline --tests '*Stage12WorkloadTest' --tests '*Stage12LoadRunnerTest'` **35초 성공, XML 기준 2개 클래스·12개 테스트·실패/오류/건너뜀 0**. 전체 테스트 소스 컴파일은 했지만 통합 테스트는 실행하지 않았다. 생성 상한/분배/금액/분위수, 202와 완료 구분, 응답 불명인데 DB 반영된 경우, 관측 실패/기한, 전체 합이 같은 계좌별 오차, 비밀 제외를 대역으로 확인했다.
+- `.\gradlew.bat stage12Load --dry-run --offline` **14초 성공**으로 task 연결만 확인했다. 출력의 SKIPPED는 dry-run이며 Docker/실제 부하 성공 기록이 아니다. 실제 부하·통합/전체 build·서버/DB/Slack·`.env` 변경·커밋/푸시는 하지 않았다. 기존 변경과 bin/을 보존했다.
+- [도구 안내](STAGE_12_TOOLS.md)에 공유 JVM/누적 데이터·단일 Consumer·polling 지연·기한/관측 한계·아직 수집하지 않은 환경 증거를 명시했다. 계획 시나리오는 모두 NOT_RUN이다. 다음은 최신 전체 회귀 + 별도 S2 부하 + 나머지 필수 시나리오의 종료 검증·필수 보완·인수 기록·면접 복습이다.
+- `git diff --check` 통과, 변경 문서 6개의 상대 링크 128개 누락 0개를 확인했다. README/개요/현재 단계/다음 작업을 종료 검증 대기로 맞췄다.
+
+## 12-6 성능·장애 검증 계획 — 2026-10-02
+
+- [검증 계획](STAGE_12_VALIDATION_PLAN.md)에 실제 HTTP 보안/정상 경로, 집중·분산 부하, 멱등성/업무 실패, DB/Kafka/Redis 장애·복구, PENDING SQL/캐시/비용의 7개 시나리오를 정의했다. 모두 NOT_RUN이며 실행 성공이나 12단계 완료 기록이 아니다.
+- 부하는 동시성 1/8 × 집중/분산, 별도 계좌 warm-up 20건 후 200건씩 3회 반복으로 계획했다. requestId별 DB 완료와 payload, 계좌별/전체 잔액을 대조하고 202/실제 완료·HTTP 시간/완료 관측 지연·표본/고유 건수를 분리한다. 기한 초과/불명 결과를 실패 확정으로 바꾸지 않는다.
+- 테스트 자원만 장애 주입, 실발송 차단, 예외 시 복원, 고정 입력/시간 상한과 증거 보존을 정했다. Kafka 단절의 readiness 한계와 Redis WARMING_UP/FDS 이력 부족의 정상 정책을 반영했다. 임의 TPS 목표/성능 개선을 미리 주장하지 않는다.
+- 다음은 12-7 최소 실행 도구와 격리 fixture 구현이며 대역 기반 빠른 검증만 한다. 실제 프로세스·통합/전체 build·부하/장애 실행은 12단계 종료에 모으고 이후 인수·면접 복습 문서를 작성한다. MDC/대시보드 등 기존 장기 목표를 이번 완료로 취급하지 않는다.
+- 이번 작업은 문서 5개만 변경했다. `git diff --check` 통과, 해당 문서의 상대 링크 119개 누락 0개와 현재/다음 단계 일관성을 확인했다. 컴파일·테스트·Docker·실제 DB·HTTP·서버/Slack·`.env` 변경·커밋/푸시는 수행하지 않았다. 기존 코드 변경과 bin/은 보존했다.
+
+## 12-5 PENDING 관측 — 2026-10-02
+
+- 인증된 info에 `backlog`를 추가했다. 완료 거래의 FDS PENDING과 알림 PENDING만 독립 SELECT로 조회하며 건수·하한 여부·DB 시각 기준 최장 대기 초·관측 시각을 제공한다. 처리 설정 네 개를 함께 표시하고 기능 비활성화 중에도 적체를 관측한다. 선점/복구/발송·FAILED/PROCESSING·Kafka lag는 포함하지 않는다.
+- 시간순 최대 1,001행을 골라 count는 1,000 상한으로 표시하고 초과는 하한으로 구분한다. 성공/실패 모두 완료 후 10초 캐시하고 JVM 내 갱신을 공유한다. 조회 실패는 UNKNOWN/null이며 0건이나 이전 성공으로 위장하지 않는다. 전용 query timeout은 각 2초지만 연결 획득·직렬 조회·캐시 대기를 포함한 HTTP deadline이 아니다.
+- 검증 명령: `.\gradlew.bat test --offline --tests '*operations.*Test' --tests '*ApplicationProfileConfigurationTest' --tests '*DemoSecurity*Test'`. **40초 성공, XML 기준 11개 클래스·58개 테스트·실패/오류/건너뜀 0**. 컴파일과 빠른 단위/설정/보안 테스트만 실행했다. 빈 결과/상한 경계/실패 독립성/캐시 만료·실패 후 회복/동시 갱신 공유/JSON 필드/기동 시 DB 접근 없음/기능 플래그를 확인했다.
+- JDBC 대역과 SQL 문자열 확인이며 실제 PostgreSQL 실행·실행 계획·timeout·HTTP/부하 인수는 아니다. LIMIT가 검색/정렬 비용 상한을 보장하지 않으므로 데이터 규모별 비용과 인덱스 필요성을 단계 종료 때 확인한다. migration/인덱스·외부 모니터링 서버를 선행 추가하지 않았다.
+- [PENDING 관측 계약](PENDING_BACKLOG.md)과 README/개요/API/운영/설계 기록을 갱신했다. `git diff --check` 통과, 변경 문서 7개의 상대 링크 124개 누락 0개를 확인했다. 전체 build·Docker/Testcontainers·실제 DB/Slack·서버 재시작·커밋/푸시는 하지 않았다. 기존 변경·bin/·실제 `.env`·토큰은 보존했다. 다음은 성능·장애 검증 시나리오 설계이며 통합 실행은 12단계 종료에 모은다.
+
+## 12-4 최소 처리 지표 — 2026-10-02
+
+- 기존 Micrometer에 요청/Consumer/FDS Timer와 RETRY 결정 Counter를 추가했다. 고정 outcome/source만 태그로 사용하고 요청 ID·계좌·예외 원문·토큰은 넣지 않는다. 측정 clock은 업무 재시도 clock과 독립이며 호출당 finally에서 한 번 기록한다. registry의 등록/기록 RuntimeException은 고정 경고 한 번으로 격리하여 기존 반환/예외를 보존한다.
+- 요청 ACCEPTED는 publish 정상 반환, Consumer COMPLETED_STATE는 재전달 포함 완료 상태 반환, RECOVERY_RETURNED는 복구 경로 반환일 뿐 새 이체/DLT 건수가 아니다. FDS SKIPPED·FINISH_RETURNED·INSUFFICIENT_HISTORY·ERROR와 EVENT/RECOVERY/MANUAL을 구분했다. commit 결과 불명은 ERROR 관측이지 rollback 확정이 아니다. 트랜잭션·내부 재시도·ACK 순서·수동 boolean 의미는 변경하지 않았다.
+- metrics exposure를 추가하되 `/actuator/metrics/` 아래 이번 네 이름의 GET만 READER/OPERATOR에게 허용한다. 목록/다른 이름/다른 메서드/Prometheus는 계속 차단한다. 지표 미등록 시 404 가능성과 메모리 소실·표본/종단 지연 구분은 [처리 지표 계약](PROCESSING_METRICS.md)에 기록했다. 외부 모니터링 서버·DB count/적체 조회·lag·p95/p99는 추가하지 않았다.
+- 검증 명령: `.\gradlew.bat test --offline --tests '*ProcessingMetricsTest' --tests '*TransferRequestServiceTest' --tests '*TransferRecordProcessorTest' --tests '*FdsProcessingServiceTest' --tests '*DemoSecurity*Test' --tests '*ApplicationProfileConfigurationTest'`. 최종 **31초 성공, XML 기준 7개 클래스·72개 테스트·실패/오류/건너뜀 0**. 최초 compileTestJava에서 기존 직접 생성 테스트의 생성자 호환 오류를 확인해 호환 생성자를 유지했다. 통합 테스트 소스도 컴파일되지만 해당 테스트는 실행하지 않았다.
+- SimpleMeterRegistry/서비스 대역으로 호출·재전달·재시도·복구 반환/오류·FDS 건너뜀/이력 부족/마무리 반환·원본 예외 보존과 고정 태그를 확인했다. 보안은 대역 endpoint에 실제 필터를 적용했다. 실제 관리 endpoint HTTP·DB/Kafka/Redis/commit 이벤트·부하 검증이 아니며 12단계 종료에 모아 실행한다.
+- README/개요/설계/API/보안/운영 안내를 갱신했다. `git diff --check` 통과, 문서 8개의 상대 링크 116개 누락 0개를 확인했다. 실행 중 서버·Docker·DB·`.env`·토큰·Slack은 변경하지 않았고, 전체 build·통합 테스트·커밋/푸시는 하지 않았다. 기존 변경과 bin/은 보존했다. 새 코드는 서버 재시작 후 적용된다. 다음은 12-5 적체·지연 관측 범위 설계다.
+
+## 12-3 운영 상태·readiness — 2026-10-01
+
+- `TransferConsumerHealthIndicator`와 health 그룹 설정을 추가했다. readiness=readinessState/db/transferConsumer, liveness=livenessState다. 비활성 Consumer는 DISABLED/UP으로 중립 처리하고 활성 부모/자식의 누락·정지·일시정지·조회 오류는 DOWN이다. Kafka 연결/할당/lag 또는 전체 이체 완료를 증명하지 않으며 readiness 신호 자체가 API 직접 호출을 차단하지 않는다.
+- 인증된 info의 `operations`에 Consumer 상태, FDS 설정·복구 scan snapshot, 알림 설정·메모리 halted·DB 목적지 상태를 제공한다. FDS는 최근 시작/종료/완료 시각과 NEVER_RUN/RUNNING/COMPLETED/FAILED/INTERRUPTED를 관측하며 기존 실패 후 재시도·배치/interrupt/트랜잭션 경계를 유지한다. 스캔 완료를 전체 거래 FDS 성공으로 해석하지 않는다.
+- 목적지는 최대 한 행 SELECT와 DB 시각으로 STOPPED/COOLDOWN/OPEN을 분류한다. 누락/실패는 MISSING/UNKNOWN이고 비활성화 시 DB 조회를 생략한다. 전용 SQL timeout=2초이며 connection 획득을 포함한 HTTP 전체 deadline은 아니다. 조회로 초기화/잠금/복구/발송하지 않는다. 계좌/거래/비밀값/원문 오류를 표시하지 않는다.
+- 검증 명령: `.\gradlew.bat test --offline --tests '*operations.*Test' --tests '*FdsRecoverySchedulerTest' --tests '*FdsRecoverySchedulingConfigurationTest' --tests '*NotificationSchedulerTest' --tests '*ApplicationProfileConfigurationTest' --tests '*DemoSecurity*Test'`. 최종 **26초 성공, XML 기준 11개 클래스·63개 테스트, 실패/오류/건너뜀 0**. 초기 대역 재설정 오류와 health 그룹 테스트의 Boot probe 자동 구성 누락을 보완한 뒤 같은 범위로 통과했다.
+- 메모리 내 Boot health 그룹에서 DB/Consumer 대역 DOWN과 liveness UP, 종료 준비 상태 OUT_OF_SERVICE를 검증했다. 실제 JDBC SQL/카프카 이벤트/HTTP 응답/소켓/Slack 검증은 아니며 통합 테스트·전체 build는 12단계 마지막에 수행한다. 사용자 실행 중 서버·Docker·DB·토큰·`.env`·기존 작업을 변경하지 않았고 커밋/푸시도 하지 않았다. 새 코드는 이후 웹 서버 재시작 시 적용된다.
+- [운영 상태 계약](OPERATIONS_HEALTH.md), API/README/개요/보안/설계 결정을 갱신했다. 사용자 제공 12-2 수동 인증 결과도 아래에 기록했다. `git diff --check` 통과, 변경 문서 7개의 상대 링크 109개 누락 0개를 확인했다. 다음은 12-4 최소 처리 지표 설계다.
+
+## 12-2 API 접근 제어 — 2026-10-01
+
+사용자 수동 확인 추가: 실제 서버 시작·health 정상 응답, 무인증 계좌 조회 401, 조회자 토큰의 계좌 조회 `404 ACCOUNT_NOT_FOUND`, 조회자 빈 계좌 생성 요청 403, 실행자 같은 요청 `400 INVALID_REQUEST`(필수 필드 오류)를 확인했다. 사용자 제공 결과이며 에이전트가 서버를 재기동/직접 HTTP 호출한 검증이 아니다. 계좌 생성·실제 이체 쓰기 검증을 수행한 것으로 해석하지 않는다.
+
+- 표준 Spring Security Bearer 필터 + 로컬 `DemoTokenIntrospector`를 추가했다. 서로 다른 두 난수 토큰의 SHA-256 hex만 외부 주입하며 누락/형식 오류/동일 해시는 웹 기동을 거절한다. 고객 로그인/JWT/만료/개인별 회수는 추가하지 않는다. 토큰 원문을 principal 속성/응답/설정 오류에 넣지 않는다.
+- 조회는 READER/OPERATOR, 계좌 생성·이체 POST는 OPERATOR만 허용한다. 정확한 health/liveness GET만 공개하고 readiness/info GET은 조회 권한을 요구한다. 미등록 경로·메서드는 기본 거절한다. 401/403 JSON·no-store와 401 Bearer challenge, 내부 ERROR dispatch와 직접 /error 차단을 구현했다.
+- 헤더 인증만 허용하고 query/form/cookie·Basic·폼 로그인·세션 저장을 사용하지 않는다. 이 조건에서 CSRF 비활성화, cross-origin 거절, local 127.0.0.1 바인딩을 적용했다. non-web 컨텍스트는 웹 보안 Bean을 만들지 않는다. 실제 운영 CLI 재실행은 하지 않았다.
+- 기존 Controller 테스트는 실행자 권한으로 유지하고 별도 실제 토큰 필터 테스트에서 무인증/오토큰/역할별 조회·쓰기·서비스 호출 차단/미등록 경로·메서드/토큰 전달 위치/세션 미생성/CORS/ERROR dispatch를 확인했다. Actuator 경로 테스트는 대역 Controller를 쓰므로 실제 health contributor 연결 검증이 아니다.
+- 검증 명령: `.\gradlew.bat test --offline --tests '*DemoTokenIntrospectorTest' --tests '*DemoSecurity*Test' --tests '*AccountControllerTest' --tests '*TransferControllerTest' --tests '*TransferResultControllerTest' --tests '*ApplicationProfileConfigurationTest'`. 최종 **53초 성공, XML 기준 7개 클래스·65개 테스트·실패/오류/건너뜀 0**. 최초 의존성 다운로드 실행의 테스트 컴파일 오류와 다음 실행의 테스트 MVC 구성 누락을 수정한 뒤 같은 범위로 통과했다.
+- [데모 보안/토큰 준비](DEMO_SECURITY.md), API 계약·README·개요·설계 결정을 갱신했다. 실제 `.env` 직접 열람/수정·토큰 생성·DB/Slack·Docker·통합 테스트·전체 build·커밋/푸시는 하지 않았다. 기존 11단계 변경과 `bin/`은 보존했다. 소단계 빠른 검증이며 실제 웹 소켓/관리 endpoint·non-web CLI/DB/Kafka/Redis 회귀는 12단계 종료에 남긴다.
+- 문서 검증: `git diff --check` 통과, 문서 6개의 상대 링크 101개 누락 0개, PowerShell 예제 2개 구문 오류 0개(실제 토큰 생성/서버 실행 없이 Parser만 사용).
+
+## 12-1 보안·운영 범위 — 2026-10-01
+
+- 사용자가 접근 제한 데모를 선택해 [DEMO_SECURITY.md](DEMO_SECURITY.md)에 범위를 확정했다. READER는 합성 계좌/결과 조회, OPERATOR는 조회+계좌 생성/초기 잔액+이체 요청, 운영 CLI는 별도 호스트 접근/비밀 검증으로 분리한다. 고객 계좌 소유권·회원가입·JWT 발급/외부 IdP는 추가하지 않는다.
+- 공개 최소 health 경로와 그 밖의 기본 거절, 로컬 바인딩/원격 암호화·접근 제한, 비밀값/로그 정책, 12-2 검증 기준을 정했다. 상세 인증 방식/CSRF/CORS/설정 키는 12-2 구현 범위다.
+- 실제 Controller 4개 API, build.gradle의 보안 의존성 부재, Actuator 노출 설정과 Compose loopback 포트를 읽어 현재 상태와 계획을 구분했다. 현재 HTTP 인증/인가는 없으므로 공개 서비스로 취급하지 않는다.
+- 문서만 변경했으며 코드/의존성/환경변수/DB/방화벽 변경·실발송·컴파일/테스트·커밋/푸시는 하지 않았다. 기존 11단계 변경과 사용자 데이터는 보존했다.
+- 검증: `git diff --check` 통과, 변경 문서 6개의 상대 링크 98개 누락 0개. OWASP REST/Authorization과 Spring Security CSRF 공식 자료를 정책 근거로 확인했다.
+
+## 11단계 실발송 확인·마무리 — 2026-10-01
+
+- 사용자가 직접 격리 PostgreSQL `fds-slack-test-db`(25432/slack_test)를 준비하고 실행 JAR의 migration으로 테이블을 생성했다. 합성 Alert 1건을 직접 삽입한 뒤 notification/dispatch를 이번 실행에만 활성화했다. max-attempts=1·빈 retry-delays·batch-size=1이며 기존 Consumer/FDS는 껐다.
+- 사용자 제공 증거: Slack 실제 수신, alertId=1/transferId=1, notification_status=SENT, attempt_count=1, failure_code=NULL, sent_at=`2026-10-01 07:37:38.019147+00`(한국 16:37:38). 16:40:27의 JPA/Hikari 정상 종료 로그도 확인했다. 에이전트가 실발송을 반복하거나 DB를 다시 조회하지 않았다.
+- 합성 Alert 이후 경로의 실제 Slack 확인이며 이체/Kafka/FDS부터 시작한 통합 실발송은 아니다. 사용자는 새 Webhook을 로컬 `.env`에 넣었다고 확인했으며 비밀 URL은 문서에 기록하지 않는다. 구 URL 폐기는 안내했지만 별도 API 검증하지 않았다.
+- 인수 기록·복습·정책·운영 안내·README·개요·설계 결정의 현재 보류 표시를 완료로 갱신했다. 과거 9월 30일의 보류 기록과 726개 테스트 결과는 당시 이력으로 유지했다.
+- 이번 변경은 문서만 수정했다. 코드/설정 변경·테스트 재실행·외부 발송·커밋·푸시는 하지 않았다. 사용자 테스트 DB는 삭제하지 않았다. 다음은 12-1의 운영 모델/권한 범위 결정이며 미결정 보안을 선행 구현하지 않는다.
+- 문서 검증: `git diff --check` 통과, 변경 문서 8개의 상대 링크 92개 누락 0개. 현재 완료/다음 단계 표현과 과거 검증 이력을 구분했다.
+
+## 11-6 자동 검증·복습 — 2026-09-30
+
+- 사용자 요청으로 대단계 종료 통합 검증을 실행했다. Docker가 사용자 설치 경로로 이동해 CLI를 찾지 못했으나 사용자 기동 후 `C:\Users\jws02\AppData\Local\Programs\DockerDesktop\resources\bin\docker.exe`에서 엔진 29.6.2를 확인했다. 재설치/기존 데이터 삭제는 하지 않았다.
+- NotificationIntegrationTest와 SlackHttpIntegrationTest 추가. 최초 두 클래스 15개 테스트는 51초에 통과했다. 실제 선점 commit/트랜잭션 밖 HTTP, 동시 선점, 마지막 시도의 목적지 대기, 만료/늦은 결과, 수동 한도와 감사 실패 rollback, JSON/429/redirect/503/응답 timeout·크기 제한을 확인했다.
+- V5→V6 기존 상태/evidence 보존·후보 SQL 검증을 추가한 뒤 `.\gradlew.bat clean build --offline` **7분 30초 성공**. XML 기준 **73개 클래스·726개 테스트, 실패/오류/건너뜀 0**. 새 DB 10개·HTTP 7개 포함. 상속 테스트 재실행이 포함된 실행 수이며 고유 시나리오 수와 구분한다.
+- `python scripts/verify_stage11_smoke.py --docker '<확인한 Docker CLI 경로>'` **4개 인수 묶음 통과**: 실제 대화형 비밀 거절, ID 확인 거절, 독립 JVM의 만료된 수동 작업 복구/예산 보존, 검토 없는 resume 거절 및 cooldown 보존 재개. 성공 RETRY/Slack 전송은 실행하지 않았다. 임시 DB 컨테이너와 검증 JVM은 종료/정리했고 기존 Compose DB/.env/bin/은 보존했다.
+- [인수 기록](STAGE_11_ACCEPTANCE.md)과 [복습·예상 면접 질문](STAGE_11_REVIEW.md)을 작성했다. 사용자의 질문에 따라 [운영 안내](NOTIFICATION_OPERATIONS.md)에 직접 콘솔/DB 변화를 확인하는 방법도 추가했다.
+- 실제 Slack 채널은 사용자가 아직 준비하지 않았다고 답해 보류했다. 실제 외부 요청·기본 활성화·운영 DB V6 이관·커밋·푸시는 하지 않았다. 전체 자동 검증 성공을 실제 Slack 연동 완료로 취급하지 않는다.
+
+## 11-5 복구·수동 명령 — 2026-09-29
+
+- 스캔 시작 시 만료 PROCESSING을 FAILED/OUTCOME_UNKNOWN으로 정리하고 남은 자동 예산만 예약한다. 미기록 Retry-After 가능성 때문에 목적지를 중단하며 무조건 자동 재개하지 않는다. 수동 소진/만료에는 새 예약이나 기회 환불이 없다.
+- 결과 commit 실패에는 새 읽기 트랜잭션으로 동일 시도를 재확인하지만 재전송/추측한 FAILED 기록은 하지 않는다. 스케줄러는 보수적으로 정지한다.
+- 비공개 대화형 일회 명령 RETRY/RECOVER/RESUME을 추가했다. 대상 ID 재확인·운영 라벨/고정 사유·공유 비밀 검증과 non-web/일반 작업 비활성화/작업자 종료·중복 위험 확인을 요구한다. RESUME은 대기 제한 검토도 요구하고 기존 cooldown을 지우지 않는다. 개인 인증/RBAC나 타 JVM 종료 검증은 아니다.
+- 수동 선점/표식/시작 감사와 결과/종료 감사는 각각 같은 트랜잭션이다. Alert당 추가 한 번만 허용하며 자동 예약이 있는 FAILED·SENT·PROCESSING은 수동 선점하지 않는다. 감사 실패는 전파한다. 실제 rollback/원자성 증명은 11-6에 남긴다.
+- 검증: `.\gradlew.bat test --offline --tests '*Notification*Test' --tests '*Slack*Test' --tests '*FraudAlertServiceTest' --tests '*ApplicationProfileConfigurationTest'` 최종 성공(35초), XML 기준 **15개 클래스·160개 실행, 실패/오류/건너뜀 0**. 복구 테스트 클래스에서 상속한 기존 상태 테스트 13개 재실행을 포함한 수치다. 컴파일·대역 기반 전이/호출 순서/설정/비밀 검증이며 실제 SQL/HTTP 테스트가 아니다.
+- [운영 안내](NOTIFICATION_OPERATIONS.md)를 추가하고 정책·개요·README를 갱신했다. Docker·통합 테스트·전체 build·실제 Slack 전송·커밋·푸시는 하지 않았다. 기존 변경·`.env`·`bin/`은 보존했다.
+
+## 11-4 전송 흐름 연결 — 2026-09-29
+
+- 후보 조회 → 목적지/Alert 잠금과 선점 commit → 트랜잭션 밖 HTTP → 별도 결과 commit을 연결했다. DB 시각과 destination → alert 잠금 순서를 사용하고, 순차 스케줄러는 batch 상한을 적용한다.
+- 429 목적지 대기는 Alert 횟수 소진과 무관하게 저장한다. 만료한 시도는 Alert를 덮어쓰지 않지만 목적지 중단/대기 제한은 반영한다. 응답 이후에도 최소 전송 간격을 적용한다.
+- 저장/예상 밖 실행 오류에는 해당 스케줄러를 정지한다. 미해결 PROCESSING이 하나라도 있으면 재시작 뒤에도 새 선점을 차단한다. 만료 복구·결과 재확인·수동 실행은 11-5에 남으며 현재 자동으로 이 차단을 해제하지 않는다.
+- 자동 전송에는 `app.notification.enabled=true`와 `app.notification.dispatch.enabled=true`가 모두 필요하다. 둘 다 기본 false이며 실제 Slack 전송·기존 PENDING 소비를 활성화하지 않았다.
+- 검증: `.\gradlew.bat test --offline --tests '*Notification*Test' --tests '*Slack*Test' --tests '*FraudAlertServiceTest' --tests '*ApplicationProfileConfigurationTest'` 성공(35초). XML 기준 **13개 클래스·132개 테스트, 실패/오류/건너뜀 0**. 신규 28개를 포함하며 컴파일·대역 기반 순서/실패/설정 검증이다. 실제 DB 잠금/commit·V6 적용·네트워크 동작 검증은 아니다.
+- Docker·통합 테스트·전체 build·실제 Slack·커밋·푸시는 수행하지 않았다. 기존 변경과 `.env`, `bin/`을 보존했다.
+
+## 11-3 전송 클라이언트 완료 — 2026-09-29
+
+- SlackDeliveryResult에 성공/안전한 원인/Retry-After/목적지 중단 여부를 담고 모순된 조합을 거절한다. DB 상태나 재시도 횟수를 변경하지 않는다.
+- SlackWebhookEndpoint는 HTTPS·정확한 hooks.slack.com 호스트·정해진 services 경로만 허용한다. user-info/port/query/fragment/인코딩 우회는 거절하고 toString/오류 원인에 비밀 URL을 포함하지 않는다. 알림 true일 때만 SLACK_WEBHOOK_URL을 필수 검증하고 클라이언트/Formatter Bean을 만든다. Bean 생성만으로 전송하지 않는다.
+- SlackWebhookClient는 Jackson JSON POST, redirect 금지, 설정된 timeout과 응답 전체 완료 대기 한도, 응답 4096바이트 제한을 적용한다. 한 호출에서 sendAsync 한 번만 실행하며 자체 재시도/DB 접근/스케줄러는 없다. timeout/취소가 외부 전송 취소를 보장하지 않는다.
+- 200/ok 성공, 429 대기값 보존 또는 잘못된 헤더에 목적지 중단, 5xx 제한 재시도 분류, 입력 오류/목적지 거절/예상 밖 응답을 구분한다. 연결 거절·연결 timeout 이외 전송 오류는 보수적으로 결과 불명이다. interrupt는 취소 시도 후 interrupt 플래그와 안전한 예외로 상위에 전파한다. 원문 응답/예외/URL은 결과/로그에 담지 않는다.
+- 실제 Slack·가짜 HTTP 서버·DB/Docker·전체 build는 실행하지 않았다. 전송/헤더/timeout 검증은 HttpClient 대역을 사용하며 실제 네트워크 동작은 11-6에 남긴다. 기존 11-1/11-2 변경과 .env·bin/은 보존하고 커밋·푸시는 하지 않는다.
+- 검증: `.\gradlew.bat test --offline --tests '*Slack*Test' --tests '*NotificationPropertiesTest'` 성공(34초), XML 기준 **5개 클래스·73개 테스트, 실패/오류/건너뜀 0**. URL 거절/비밀값 비노출, 조건부 Bean, JSON POST, 성공/오류/429 헤더, timeout 취소, interrupt 플래그, 응답 크기 제한을 대역으로 확인했다. 실제 네트워크 재시도나 TLS/timeout 효력을 입증한 것은 아니다.
+
+## 11-3 첫 작업: 메시지 Formatter — 2026-09-29
+
+- 사용자 요청으로 SlackMessageFormatter만 구현했다. 저장된 Alert에서 알림/거래 ID·허용된 규칙 코드·위험 점수·UTC 생성 시각·이력 상태를 문자열로 만든다. 사기 확정/확률이 아니라는 문구를 포함한다.
+- historyStatus는 AVAILABLE/WARMING_UP만 표시하고 누락·미확인·잘못된 타입은 UNKNOWN으로 둔다. 전체 evidence·계좌·금액·임의 문자열을 출력하지 않는다. 알 수 없는 규칙과 저장 식별자/시각 누락은 안전한 고정 오류로 거절한다.
+- 순수 Formatter이며 Spring Bean/DB 조회/상태 변경/JSON 직렬화/HTTP 전송을 추가하지 않았다. 후속 서비스는 필요한 연관 ID가 읽기 가능한 상태에서 호출해야 한다. 실제 lazy loading 경로 검증은 후속 통합 범위다.
+- 11-3 전체 완료가 아니다. 다음은 SlackDeliveryResult와 Webhook 설정/HTTP 클라이언트다. 기존 11-1/11-2 변경·.env·bin/을 보존하고 Docker·통합 테스트·실제 Slack 전송·커밋·푸시는 하지 않는다.
+- 검증: `.\gradlew.bat test --offline --tests '*SlackMessageFormatterTest'` 성공(34초), 단위 11개·실패/오류/건너뜀 0. 정상 메시지·이력 부족/미확인·허용 규칙·임의 멘션/URL 거절·민감 필드 제외·필수 metadata를 확인했다. `git diff --check` 통과. 실제 HTTP/DB 동작 검증은 아니다.
+
+## 11-2 알림 저장 구조·상태 전이 — 2026-09-28
+
+- V6에 FraudAlert 알림 metadata/PROCESSING/CHECK와 단일 목적지 제어 테이블을 추가했다. 기존 V1~V5·상태·evidence는 보존하며 기존 SENT의 시각을 추측하지 않는다. 실제 migration은 실행하지 않았다.
+- FraudAlert에 자동 선점/결과/만료 전이를 추가했다. 시도 번호·기한을 검사해 늦은 쓰기를 거절하고 정확한 재시도 가능 코드/시각/횟수로 재선점을 제한한다. 수동 사용 표식은 자동 예산 부활을 막으며 실제 수동 실행/감사는 11-5 범위다.
+- NotificationDestination은 URL 없이 중단 사유와 전송 재개 시각을 보관한다. cooldown을 단축하지 않고 운영 resume 전이도 대기 시각을 보존한다. 실제 잠금/운영 승인/영속 서비스는 아직 없다.
+- app.notification 초기 설정과 유효성 검증을 추가했다. 기본 false를 유지하며 HTTP·Repository·스케줄러·Webhook 설정/연결은 추가하지 않았다. 문서에 구버전 작성자 종료와 DB 검증 보류를 명시했다.
+- 새 패키지 폴더 생성은 권한 오류 후 해당 3개 폴더 생성 권한으로 진행했다. 기존 11-1 문서 변경·.env·bin/을 보존했다. Docker·통합 테스트·전체 build·DB 적용·커밋·푸시는 하지 않는다.
+- 검증: `.\gradlew.bat compileJava test --offline --tests '*FraudAlertNotificationTest' --tests '*NotificationDestinationTest' --tests '*NotificationPropertiesTest' --tests '*FraudAlertServiceTest' --tests '*ApplicationProfileConfigurationTest'` 성공(32초). XML 기준 **5개 클래스·46개 테스트, 실패/오류/건너뜀 0**. 객체 전이·설정 바인딩과 기존 Alert 서비스 회귀이며 실제 DB 영속/동시성 검증은 아니다. `git diff --check`와 변경 문서 상대 링크 검사도 통과했다.
+
+## 11-1 Slack 알림 정책 — 2026-09-28
+
+- [Slack 알림 정책](SLACK_NOTIFICATION.md)을 정리했다. commit된 Alert당 알림 하나, DB 기반 선점/재시작 복구, 트랜잭션 밖 HTTP, 제한 재시도와 목적지 cooldown/중단, 수동 한 번과 감사 경계를 후속 구현 계약으로 정했다.
+- 초기 자동 3회·30/120초 backoff·30초 기한·단일 순차 작업자이며 응답 유실 시 중복 가능성을 허용하되 전달을 보장하지 않는다. 기존 Alert UNIQUE를 Slack exactly-once로 설명하지 않는다.
+- 기존 NotificationStatus는 PENDING/SENT/FAILED다. PROCESSING·시도 metadata·목적지 제어의 저장 구조는 11-2에서 추가하며 이번에는 구현하지 않았다. 실제 Slack 연결은 11-6 테스트 채널에서 확인한다.
+- 문서만 변경했다. 코드·migration·설정·테스트·Docker·Slack 호출·커밋·푸시는 하지 않았다. 10단계 563개/프로세스 4개 통과는 과거 근거이며 이번 정책의 검증 결과가 아니다. 기존 bin/을 보존했다.
+- 검증: `git diff --check` 성공, 변경 문서 5개의 상대 링크 73개 누락 0개. README·개요·진행·결정·정책의 11-1 설계 완료/11-2 다음 작업 및 실제 전송 미구현 표시를 대조했다. 공식 Slack Webhook/Rate limits 문서의 성공 응답·429/Retry-After·비밀값 취급을 확인했다.
 
 ## 10단계 최종 인수 완료 — 2026-09-28
 
@@ -632,10 +836,12 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 
 ## 다음 작업
 
-11단계 Slack 알림 정책 설계
+13단계 로컬 인수 완료 → 사용자 요청 시 커밋·푸시와 원격 CI 확인 → 14단계 배포 설계
 
 - 10단계 자동화·프로세스 인수와 STAGE_10_REVIEW.md를 완료했다. 검증 한계는 [인수 결과](STAGE_10_ACCEPTANCE.md)에 보존하며 모든 운영 장애를 보장한다고 표현하지 않는다.
-- 11단계에서 알림 영속 상태·제한 재시도·최대 시도 후 처리·수동 복구, 전송 성공 후 SENT 저장 실패 시 중복 가능성을 먼저 정한다. 이번에는 Slack 코드/설정이나 Webhook 연결을 선행 구현하지 않는다.
+- [11단계 인수 기록](STAGE_11_ACCEPTANCE.md)에 자동화·프로세스·사용자 실제 Slack 수신/SENT 결과를 구분해 기록했다. 복습/면접 문서도 갱신했다.
+- [데모 보안 계약](DEMO_SECURITY.md)의 역할 제어·헤더 Bearer·로컬 바인딩을 구현했다. 웹 실행에는 두 역할 토큰의 해시가 필요하며 실제 `.env`나 토큰은 에이전트가 변경하지 않았다. 소단계 검증은 컴파일·빠른 테스트로 제한했다.
+- 12단계 [인수 기록](STAGE_12_ACCEPTANCE.md)·[면접 복습](STAGE_12_REVIEW.md)을 완료했다. 13단계 [이미지 계획](CONTAINER_IMAGE.md)·[격리 실행](CONTAINER_RUN.md)·[CI build/scan](IMAGE_CI.md)을 작성하고 [로컬 인수](STAGE_13_ACCEPTANCE.md)/[면접 복습](STAGE_13_REVIEW.md)을 완료했다. 보안 패치 후 전체 회귀 819개·이미지 실행·Linux HIGH/CRITICAL gate를 통과했다. 사용자 요청 후 커밋·푸시와 원격 CI/SHA 산출물을 확인하며 공개 배포는 별도 단계다. 소단계는 정적/빠른 검증만 하고 전체 회귀는 단계 종료에 모아서 한다. 외부 TLS/방화벽·백업/복구는 14단계에서 결정·검증하며 기존 MDC/외부 대시보드 장기 목표를 이번 완료로 취급하지 않는다.
 - 로컬 이체 데모가 필요하면 V3 적용 전 모든 구버전 Consumer/진행 중 트랜잭션을 종료하고 Topic·기존 offset을 확인한 뒤 명시적으로 Consumer를 활성화한다. 혼합 rolling 배포는 지원하지 않는다.
 - 커밋·원격 반영 여부는 `git status -sb`와 `git log -1 --oneline`으로 확인한다.
 
@@ -649,13 +855,13 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 - Docker Engine 29와 현재 Testcontainers/docker-java 조합의 자동 API 협상 문제를 피하기 위해 Gradle 테스트 작업에 `api.version=1.44`를 고정한다.
 - 애플리케이션에 입력되는 금액은 정수부 최대 17자리, 유효 소수부 최대 2자리로 제한한다.
 - Testcontainers의 Kafka 정상 경로는 실제 Settlement까지 연결했지만, 로컬·운영 Consumer는 기본 비활성화 상태다.
-- `AFTER_COMMIT` 연결과 10단계 복구 DB·Redis 통합 및 실제 JVM 재시작/타이머 복구를 검증했다. 수동 선점 commit의 실제 TCP 응답 유실도 확인했지만 모든 장애 지점을 망라하지 않는다. 기본 비활성화를 유지한다. Slack·컨테이너 이미지 파이프라인과 배포 기능은 아직 구현하지 않았다.
+- `AFTER_COMMIT` 연결과 10단계 복구 DB·Redis 통합 및 실제 JVM 재시작/타이머 복구를 검증했다. 수동 선점 commit의 실제 TCP 응답 유실도 확인했지만 모든 장애 지점을 망라하지 않는다. 11단계 Slack 구현과 합성 Alert 실발송은 완료했고 기본 비활성화는 유지한다. 컨테이너 이미지 파이프라인과 배포 기능은 아직 구현하지 않았다.
 - 로컬 Topic 생성·반복 실행·설정 반영은 검증했지만 기존 메시지가 있는 Topic의 보존/운영 클러스터 준비를 대신하지 않는다.
 - 메시지 행 잠금 보호의 PostgreSQL 통합 검증을 완료했다. 자동 메시지 소비를 피하기 위해 `app.kafka.consumer.transfer-command.enabled` 기본값은 false로 유지하고 실제 실행 시 명시적으로 활성화한다.
 - Consumer 활성화 시 알려진 오류는 제한 재시도 또는 감사·DLT 복구 후 ACK한다. 미확인 오류·결과 불명·복구 실패는 offset을 넘기지 않고 정지한다.
-- 임시 fail-closed 정책으로 Consumer가 정지해도 현재 Actuator readiness에는 그 상태가 반영되지 않는다. Consumer 활성화 전 8단계 오류 복구 정책에서 안전한 offset 처리를 구성하고 12단계 관측성에서 readiness를 보완한다.
+- 12-3 readiness에 활성 Consumer 부모/자식의 누락·정지·일시정지 상태를 반영했다. 단, 컨테이너 RUNNING은 broker 연결·할당·처리 진전/lag를 증명하지 않으며 readiness 실패 자체가 API 직접 호출을 차단하지 않는다. FDS/알림 진단은 별도 info이며 비활성화는 전체 파이프라인 준비 완료가 아니다.
 - Settlement 실패는 트랜잭션 밖으로 전파해 잔액과 거래 저장을 rollback한다. 감사 Service의 별도 트랜잭션을 Consumer 실패 경로에 연결했으며, commit 결과 불명은 먼저 완료 거래를 재확인한다.
 - Settlement 트랜잭션 timeout 기본값은 10초이며 배포 환경의 DB 지연 특성에 맞춘 조정과 관측 지표는 12단계에서 보완한다.
 - 120초는 처리 목표 예산이지 강제 취소 SLA가 아니다. 감사 표식만으로 이미 진행 중인 다른 실행을 취소하거나 DB/Kafka 원자성을 보장하지 않는다.
-- 10-5의 조회 HTTP 계약은 구현했다. 완료 거래와 메시지 단위 실패(UNKNOWN)를 구분하며 404를 이체 실패로 해석하지 않는다. 인증/인가 없는 접근 제한 데모 범위다. Slack 전달·중복 정책과 공개 배포 보안 모델은 후속 단계에서 결정한다.
+- 10-5의 조회 HTTP 계약과 12-2의 READER/OPERATOR 역할 제어를 구현했다. 완료 거래와 메시지 단위 실패(UNKNOWN)를 구분하며 404를 이체 실패로 해석하지 않는다. 합성 데이터 전체 조회 권한이지 고객 계좌 소유권 보호가 아니다. 역할 토큰 만료/개인별 회수는 없으며 원격 TLS/접근 제한은 미검증이다.
 - Testcontainers Kafka는 현재 Confluent Platform 7.6.1 이미지를, 로컬 Compose는 Apache Kafka 3.9.0 KRaft 이미지를 사용하므로 배포 이미지 자체의 완전한 동등성은 보장하지 않는다.

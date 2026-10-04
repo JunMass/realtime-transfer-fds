@@ -217,10 +217,10 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 7 | 버전 있는 TransferCompletedEvent와 AFTER_COMMIT 트랜잭션·예외 경계 | 완료 |
 | 8 | Kafka Retry·DLT, AuditLog, Topic 준비와 명시적 Consumer 활성화 | 구현·인수 검증 완료: 353개 테스트 통과, 기본 false/실행 시 활성화 |
 | 9 | Redis Sliding Window FDS, 멱등 집계와 FraudAlert | 완료: 전체 47개 클래스·432개 테스트 통과(2026-09-26), 기본 비활성화 유지 |
-| 10 | FDS 원자적 선점·고착 복구·수동 재처리와 이체 결과 조회 | 예정 |
-| 11 | 영속 상태 기반 Slack 알림과 실패 격리 | 예정 |
-| 12 | MDC·구조화 로그·Micrometer·Prometheus/Grafana, 보안과 성능·장애 검증 | 예정 |
-| 13 | Dockerfile, 이미지·의존성 검사와 GitHub Actions 이미지 파이프라인 | 예정 |
+| 10 | FDS 원자적 선점·고착 복구·수동 재처리와 이체 결과 조회 | 완료: 자동화/프로세스 인수와 복습 |
+| 11 | 영속 상태 기반 Slack 알림과 실패 격리 | 완료: 자동화/프로세스 인수와 사용자 실제 채널 확인 |
+| 12 | 데모 보안·readiness/info·최소 지표/적체·성능/장애 인수 (MDC·외부 대시보드는 후속) | 합의 범위 완료: 전체 819개 + 보완 재검증 + 부하/장애 인수 |
+| 13 | Dockerfile, 이미지·의존성 검사와 GitHub Actions 이미지 파이프라인 | 로컬 인수 완료: 보안 패치·819개 회귀·Linux gate 통과, 원격 CI 확인 전 |
 | 14 | Nginx·EC2 배포, secret·rollback·backup/restore | 예정 |
 | 15 | 상세 README, Mermaid, ADR·Runbook·성능 결과와 데모 자료 | 예정 |
 
@@ -263,11 +263,15 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 
 ### 10.4 11단계: Slack 알림
 
+2026-10-01 **11단계를 완료**했다. 9월 30일 전체 clean build는 73개 클래스·726개 테스트, 실패/오류/건너뜀 0(7분 30초)이며 운영 CLI의 별도 JVM 인수 4개 묶음도 확인했다. 10월 1일에는 사용자가 격리 DB의 합성 Alert 1건을 애플리케이션으로 발송하고 실제 Slack 수신·DB SENT/시도 1회를 확인했다. 이체/FDS부터의 실발송 검증과 구분하며 [인수 기록](STAGE_11_ACCEPTANCE.md)과 [면접 복습](STAGE_11_REVIEW.md)을 따른다. [알림 정책](SLACK_NOTIFICATION.md)의 목적지 중단/대기, [수동 명령](NOTIFICATION_OPERATIONS.md)의 추가 한 번/감사 정책과 기본 false·접근 제한 데모 범위는 유지한다.
+
 영속 알림 상태와 제한 재시도·최대 시도 후 처리·수동 복구를 설계한다. Slack 전송 성공 후 DB의 SENT 저장 전에 중단되거나 응답이 유실되는 경우, 재시도로 중복 전송될 수 있는 범위와 대응을 명시한다. FraudAlert UNIQUE만으로 외부 전송 exactly-once를 보장한다고 설명하지 않는다. 전송 실패가 이체와 FraudAlert를 rollback시키지 않고, 미완료 알림이 재시작 뒤 회수되는지 검증한다.
 
 ### 10.5 12단계: 보안·관측성·성능과 장애 검증
 
-- 보안 범위는 아직 미확정이다. 사용자별 계좌 소유권을 갖는 서비스와 접근이 제한된 데모 중 운영 모델을 선택한다. 이체·조회·관리자 재처리 권한, 초기 잔액 지정 API의 데모 범위, 로그·오류 응답의 민감정보와 외부 노출 제한을 명시한다. 외부 Identity Provider 연계는 여전히 향후 확장이다.
+2026-10-02 **12단계의 합의된 최소 범위를 완료**했다. [데모 보안](DEMO_SECURITY.md), [운영 상태](OPERATIONS_HEALTH.md), [처리 지표](PROCESSING_METRICS.md), [PENDING 관측](PENDING_BACKLOG.md)을 구현하고 전체 회귀 819개·null 응답 보완 후 범위 재검증·부하 본 회차 2,400건과 분리된 장애 인수를 확인했다. [인수 기록](STAGE_12_ACCEPTANCE.md)에 최초 실패/보완·측정 조건·실제 범위와 한계를, [면접 복습](STAGE_12_REVIEW.md)에 코드 기반 설명을 남겼다. 공개 서비스 승인이나 고객 인증/고가용성/최대 TPS 인증은 아니다. 아래 항목의 실제 달성 범위는 인수 기록을 우선하며 MDC/구조화 로그·Prometheus/Grafana·상시 lag 수집은 후속이다. 이후 2026-10-04 보안 패치를 적용하고 13단계 로컬 회귀·이미지 실행·Linux HIGH/CRITICAL gate를 통과했다. 원격 CI 확인과 공개 배포는 남아 있다.
+
+- 합성 데이터 기반 접근 제한 데모로 진행한다. 조회는 READER/OPERATOR, 계좌 생성·초기 잔액 지정·이체 요청은 OPERATOR로 제한한다. 재처리는 기존 non-web CLI와 별도 운영 비밀 검증을 유지한다. 고객별 계좌 소유권·회원가입·외부 Identity Provider는 범위에서 제외한다. 토큰 만료/개인별 회수는 없으며 역할 토큰 교체·웹 프로세스 재시작으로 폐기한다.
 - API 접수 지연, 실제 이체 완료 지연, FDS 탐지 지연을 구분한다. Consumer 정지·lag, PENDING 적체·실패 횟수, DB 잠금·connection pool 대기를 관측하고 readiness 의미를 정의한다.
 - 장비·리소스·버전·데이터 크기·동시 요청 수·실행 시간·반복 조건을 기록한다. 특정 계좌 집중과 여러 계좌 분산 부하를 비교하고 처리량, p95/p99 지연, 오류율과 전체 잔액 보존을 함께 확인한다.
 - PostgreSQL·Kafka·Redis 장애 및 느린 후속 처리에서 지연·재시도·복구 결과를 기록한다. 문제를 발견해 조정한 경우 같은 조건의 전후 결과와 비용을 남기며, 확인하지 않은 성능 개선을 주장하지 않는다.
@@ -276,6 +280,8 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 ### 10.6 13~14단계: 빌드 이미지와 배포
 
 13단계에서는 커밋과 연결된 이미지 생성·검사·실행 방법을 남긴다. 14단계에서는 12단계에서 정한 접근 정책을 배포에 적용하고, 재현 가능한 기동·health 확인·secret 주입·rollback·backup/restore 절차와 실행 결과를 기록한다. 단일 EC2와 단일 DB·broker의 가용성 한계도 데모 설명에 포함한다.
+
+2026-10-04 [13단계 이미지 구성](CONTAINER_IMAGE.md)·[격리 실행](CONTAINER_RUN.md)·[CI build/scan 설정](IMAGE_CI.md)을 작성하고 로컬 인수를 완료했다. 최초 보안 검사 실패 후 라이브러리 패치를 적용하고 OS 판정을 대조했다. 전체 회귀 819개·이미지 실행·갱신된 DB의 Linux gate(Critical/High 0)를 통과했으며 [인수 기록](STAGE_13_ACCEPTANCE.md)과 [면접 복습](STAGE_13_REVIEW.md)에 근거·한계를 남겼다. 다음은 요청에 따른 커밋·푸시와 원격 CI/SHA 산출물 확인이다. Medium 이하 경고는 남아 있고 원격 workflow·registry 게시·배포는 실행하지 않았다. 14단계의 TLS/방화벽/백업·복구는 별도 결정·검증한다.
 
 ### 10.7 15단계: 취업 포트폴리오 전달 자료
 

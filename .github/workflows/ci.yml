@@ -29,3 +29,54 @@ jobs:
 
       - name: Build and test
         run: ./gradlew clean build --no-daemon
+
+  image:
+    name: Build and scan image
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      IMAGE_REF: realtime-transfer-fds:sha-${{ github.sha }}
+
+    steps:
+      - name: Checkout tested revision
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build local image and record identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/image-evidence
+          docker build --platform linux/amd64 \
+            --build-arg "VCS_REF=$GITHUB_SHA" \
+            --tag "$IMAGE_REF" .
+          docker image inspect "$IMAGE_REF" \
+            --format '{{.Id}}' > build/image-evidence/image-id.txt
+          printf '%s\n' "$GITHUB_SHA" > build/image-evidence/revision.txt
+          date -u +'%Y-%m-%dT%H:%M:%SZ' > build/image-evidence/scan-requested-at.txt
+
+      - name: Scan OS and Java dependencies
+        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        with:
+          image: docker:${{ env.IMAGE_REF }}
+          grype-version: v0.118.0
+          fail-build: 'true'
+          severity-cutoff: high
+          only-fixed: 'false'
+          output-format: json
+          output-file: build/image-evidence/grype.json
+          config: .github/grype.yaml
+          cache-db: 'false'
+
+      - name: Preserve image scan evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: image-scan-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/image-evidence/
+          if-no-files-found: warn
+          retention-days: 14

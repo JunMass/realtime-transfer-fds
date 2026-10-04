@@ -10,6 +10,12 @@ import java.util.Optional;
 
 public interface FraudAlertRepository extends JpaRepository<FraudAlert, Long> {
 
+    @Query(value = "SELECT * FROM fraud_alert WHERE id = :id FOR UPDATE SKIP LOCKED", nativeQuery = true)
+    Optional<FraudAlert> findForNotificationClaim(@Param("id") long id);
+
+    @Query(value = "SELECT * FROM fraud_alert WHERE id = :id FOR UPDATE", nativeQuery = true)
+    Optional<FraudAlert> findForNotificationResult(@Param("id") long id);
+
     long countByTransfer_Id(Long transferId);
 
     Optional<FraudAlert> findByTransfer_IdAndRuleCode(Long transferId, String ruleCode);

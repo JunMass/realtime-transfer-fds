@@ -18,7 +18,8 @@ public class FdsProcessingConfiguration {
     }
 
     @Bean
-    FdsProcessingService fdsProcessingService(FdsStateService states, RedisFdsWindowStore windows) {
-        return new FdsProcessingService(states, windows);
+    FdsProcessingService fdsProcessingService(FdsStateService states, RedisFdsWindowStore windows,
+            com.example.realtime.operations.ProcessingMetrics metrics) {
+        return new FdsProcessingService(states, windows, metrics);
     }
 }

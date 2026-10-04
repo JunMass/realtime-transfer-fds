@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 )
 public class TransferCommandConsumer {
 
-    static final String LISTENER_ID = "transfer-command-settlement";
+    public static final String LISTENER_ID = "transfer-command-settlement";
     static final String CONTAINER_FACTORY = "transferCommandKafkaListenerContainerFactory";
 
     private final TransferRecordProcessor processor;

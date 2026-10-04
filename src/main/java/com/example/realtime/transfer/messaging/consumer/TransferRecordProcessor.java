@@ -30,6 +30,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 import static com.example.realtime.transfer.messaging.recovery.TransferFailureRecoveryService.*;
+import com.example.realtime.operations.ProcessingMetrics;
+import static com.example.realtime.operations.ProcessingMetrics.ConsumerOutcome.*;
 
 /** Owns one record's retries; no transaction spans settlement, recovery and Kafka ACK. */
 @Service
@@ -46,25 +48,40 @@ public class TransferRecordProcessor {
     private final String group;
     private final LongSupplier clock;
     private final Pause pause;
+    private final ProcessingMetrics metrics;
     private final TransferFailureClassifier classifier = new TransferFailureClassifier();
     private final TransferRetryPolicy retry = new TransferRetryPolicy(classifier);
 
     @FunctionalInterface
     interface Pause { void sleep(Duration duration) throws InterruptedException; }
 
+    public TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
+                                   AuditLogService audits, TransferFailureRecoveryService recovery,
+                                   ObjectMapper mapper, String group, TransferMessageTransactions transactions) {
+        this(handler, completed, audits, recovery, mapper, group, transactions, ProcessingMetrics.noop());
+    }
+
     @Autowired
     public TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
                                    AuditLogService audits, TransferFailureRecoveryService recovery,
                                    ObjectMapper mapper, @Value("${spring.kafka.consumer.group-id}") String group,
-                                   TransferMessageTransactions transactions) {
+                                   TransferMessageTransactions transactions, ProcessingMetrics metrics) {
         this(handler, completed, audits, recovery, mapper, group, transactions, System::nanoTime,
-                duration -> TimeUnit.NANOSECONDS.sleep(duration.toNanos()));
+                duration -> TimeUnit.NANOSECONDS.sleep(duration.toNanos()), metrics);
     }
 
     TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
                             AuditLogService audits, TransferFailureRecoveryService recovery,
                             ObjectMapper mapper, String group, TransferMessageTransactions transactions,
                             LongSupplier clock, Pause pause) {
+        this(handler, completed, audits, recovery, mapper, group, transactions, clock, pause, ProcessingMetrics.noop());
+    }
+
+    TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
+                            AuditLogService audits, TransferFailureRecoveryService recovery,
+                            ObjectMapper mapper, String group, TransferMessageTransactions transactions,
+                            LongSupplier clock, Pause pause, ProcessingMetrics metrics) {
+        this.metrics = metrics;
         this.transactions = transactions;
         this.handler = handler;
         this.completed = completed;
@@ -77,6 +94,16 @@ public class TransferRecordProcessor {
     }
 
     public void process(ConsumerRecord<byte[], byte[]> original) {
+        long measured = metrics.start();
+        var outcome = ERROR;
+        try {
+            outcome = processRecord(original);
+        } finally {
+            metrics.consumer(outcome, measured);
+        }
+    }
+
+    private ProcessingMetrics.ConsumerOutcome processRecord(ConsumerRecord<byte[], byte[]> original) {
         long started = clock.getAsLong();
         checkInterruption();
         var identity = new TransferMessageIdentity(group, original.topic(), original.partition(), original.offset());
@@ -90,7 +117,7 @@ public class TransferRecordProcessor {
             // Recovery validates persisted records and freezes the original decision/count.
             recovery.recoverRaw(original, group, TransferDltErrorCode.INVALID_MESSAGE, null, 1);
             checkInterruption();
-            return;
+            return RECOVERY_RETURNED;
         }
 
         TransferCommand command;
@@ -104,13 +131,13 @@ public class TransferRecordProcessor {
             throw new IllegalStateException("Transfer command decoder is misconfigured");
         } catch (JsonProcessingException | CharacterCodingException invalid) {
             recoverInvalid(original);
-            return;
+            return RECOVERY_RETURNED;
         } catch (java.io.IOException unexpected) {
             throw new IllegalStateException("Cannot decode transfer command");
         }
         if (command == null) {
             recoverInvalid(original);
-            return;
+            return RECOVERY_RETURNED;
         }
         var record = new ConsumerRecord<>(original.topic(), original.partition(), original.offset(), key, command);
         var session = retry.newSession();
@@ -126,6 +153,7 @@ public class TransferRecordProcessor {
                 var decision = session.onFailure(exception);
                 switch (decision.action()) {
                     case RETRY -> {
+                        metrics.retry();
                         try {
                             pause.sleep(decision.delay());
                         } catch (InterruptedException interrupted) {
@@ -158,7 +186,7 @@ public class TransferRecordProcessor {
                 recovery.recoverRaw(original, group, TransferDltErrorCode.INVALID_MESSAGE, command.requestId(), 1);
             }
             checkInterruption();
-            return;
+            return state == TransferMessageStateStore.State.COMPLETED ? COMPLETED_STATE : RECOVERY_RETURNED;
         }
     }
 

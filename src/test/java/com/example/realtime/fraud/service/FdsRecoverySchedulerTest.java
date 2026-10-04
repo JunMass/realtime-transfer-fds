@@ -13,6 +13,44 @@ class FdsRecoverySchedulerTest {
     final FdsRecoveryCandidates candidates = mock(FdsRecoveryCandidates.class);
     final FdsProcessingService processing = mock(FdsProcessingService.class);
 
+    @Test void observationTracksScanNotIndividualBusinessSuccessAndRecoversAfterFailure() {
+        var scheduler = new FdsRecoveryScheduler(candidates, processing, policy(true, 20));
+        assertThat(scheduler.observation().state()).isEqualTo(FdsRecoveryScheduler.ScanState.NEVER_RUN);
+        when(candidates.find()).thenAnswer(call -> {
+            assertThat(scheduler.observation().state()).isEqualTo(FdsRecoveryScheduler.ScanState.RUNNING);
+            assertThat(scheduler.observation().startedAt()).isNotNull();
+            return List.of();
+        });
+        scheduler.scan();
+        var completed = scheduler.observation();
+        assertThat(completed.state()).isEqualTo(FdsRecoveryScheduler.ScanState.COMPLETED);
+        assertThat(completed.finishedAt()).isNotNull();
+        assertThat(completed.lastCompletedAt()).isEqualTo(completed.finishedAt());
+        doThrow(new IllegalStateException("secret")).when(candidates).find();
+        scheduler.scan();
+        assertThat(scheduler.observation().state()).isEqualTo(FdsRecoveryScheduler.ScanState.FAILED);
+        assertThat(scheduler.observation().lastCompletedAt()).isEqualTo(completed.lastCompletedAt());
+        assertThat(scheduler.observation().toString()).doesNotContain("secret");
+        doReturn(List.of()).when(candidates).find();
+        scheduler.scan();
+        assertThat(scheduler.observation().state()).isEqualTo(FdsRecoveryScheduler.ScanState.COMPLETED);
+    }
+
+    @Test void itemFailureAndLastItemInterruptAreNotReportedAsCompletedScan() {
+        var scheduler = new FdsRecoveryScheduler(candidates, processing, policy(true, 20));
+        when(candidates.find()).thenReturn(List.of(1L));
+        doThrow(new IllegalStateException("secret")).when(processing).recover(1L);
+        scheduler.scan();
+        assertThat(scheduler.observation().state()).isEqualTo(FdsRecoveryScheduler.ScanState.FAILED);
+        assertThat(scheduler.observation().lastCompletedAt()).isNull();
+        doAnswer(call -> { Thread.currentThread().interrupt(); return null; }).when(processing).recover(1L);
+        try {
+            scheduler.scan();
+            assertThat(scheduler.observation().state()).isEqualTo(FdsRecoveryScheduler.ScanState.INTERRUPTED);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally { Thread.interrupted(); }
+    }
+
     static FdsRecoveryProperties policy(boolean enabled, int size) {
         return new FdsRecoveryProperties(enabled, Duration.ofSeconds(30), size, Duration.ofSeconds(30),
                 Duration.ofSeconds(60), 3, List.of(Duration.ofSeconds(30), Duration.ofSeconds(60)));

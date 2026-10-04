@@ -43,6 +43,24 @@ spring:
     enabled: true
 
 app:
+  security:
+    reader-token-sha256: ${DEMO_READER_TOKEN_SHA256:}
+    operator-token-sha256: ${DEMO_OPERATOR_TOKEN_SHA256:}
+  notification:
+    # Client and automatic dispatch require separate explicit opt-ins.
+    enabled: false
+    dispatch:
+      enabled: false
+    manual:
+      enabled: false
+    scan-interval: 5s
+    batch-size: 10
+    max-attempts: 3
+    retry-delays: [30s, 120s]
+    lease-duration: 30s
+    connect-timeout: 2s
+    request-timeout: 5s
+    minimum-send-interval: 1s
   fds:
     manual:
       enabled: false
@@ -89,7 +107,13 @@ management:
       probes:
         enabled: true
       show-details: never
+      show-components: never
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,transferConsumer
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics

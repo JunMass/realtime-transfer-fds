@@ -1,0 +1,39 @@
+# 이미지 CI — 13-4
+
+2026-10-04: workflow 정적 검사와 [13단계 로컬 인수](STAGE_13_ACCEPTANCE.md)를 완료했다. 보안 패치 후 전체 회귀 819개·이미지 실행·Linux Grype gate(Critical/High 0)를 통과했다. **원격 GitHub CI는 아직 실행하지 않았으며 커밋·푸시 후 별도 확인해야 한다.**
+
+## 실행 흐름
+
+[기존 CI](../.github/workflows/ci.yml)의 main push/PR 조건을 유지한다.
+
+1. `build`: 기존 Java 21 `./gradlew clean build --no-daemon` 테스트를 그대로 수행한다.
+2. `image`: `needs: build`로 앞 작업 성공 시에만 Linux amd64 앱 이미지를 빌드한다. Dockerfile 안에서는 테스트를 중복 실행하지 않는다.
+3. runner 로컬의 `realtime-transfer-fds:sha-<GITHUB_SHA>`를 Grype로 검사한다. `docker:` source로 지정하여 같은 이름의 원격 이미지를 대신 검사하지 않는다.
+4. 성공/실패와 관계없이 생성된 검사 증거를 artifact로 14일 보관한다. 취약점/검사 오류로 실패한 job을 업로드 성공으로 통과시키지 않는다.
+
+PR의 `GITHUB_SHA`는 기본 checkout이 사용하는 합성 merge commit일 수 있다. PR head SHA로 표시하지 않는다. 두 job은 같은 workflow revision을 사용하지만 컨테이너 안에서 JAR를 다시 빌드하므로 테스트 job의 JAR와 바이트 단위 동일성을 보증하지 않는다.
+
+## 검사 정책
+
+- [Anchore Scan Action](https://github.com/anchore/scan-action/tree/27805bf3b4e84b4a5c980df22ed233c00390a439) v7.4.2를 full commit SHA로 고정하고 Grype v0.118.0을 명시한다. 앱 최종 이미지의 OS 패키지와 포함된 Java JAR를 검사한다. 별도 DB/Kafka/Redis 이미지·builder 전용 도구는 이번 검사 대상이 아니다.
+- HIGH 또는 CRITICAL이면 실패한다. `only-fixed: false`여서 수정본이 없는 항목도 자동 제외하지 않는다. LOW/MEDIUM은 보고서에서 확인하며 gate 통과가 취약점 0건이라는 뜻은 아니다.
+- [명시적 Grype 설정](../.github/grype.yaml)은 ignore 목록을 비워 두고 DB 자동 갱신·나이 검증·갱신 확인 필수를 사용한다. 설치/DB 조회/검사 오류는 실패다. 자동 ignore 생성이나 `continue-on-error`는 사용하지 않는다. [Grype 설정 근거](https://oss.anchore.com/docs/reference/grype/configuration/).
+- 취약점 발견 시 패키지/현재 버전/수정 버전/실제 사용 경로를 확인한다. 기본 이미지 또는 의존성 갱신 후 다시 검사하며 수정본 없는 항목도 영향·근거·기한이 있는 별도 검토 없이 무시하지 않는다.
+- scanner release 설치물과 최신 취약점 DB 다운로드에는 네트워크가 필요하다. Action SHA 고정이 모든 전이 의존성/취약점 DB의 불변성이나 공급망 안전을 보증하지는 않는다.
+
+## 증거 확인
+
+GitHub → Actions → CI 실행 → `Build and scan image`의 결과와 artifact `image-scan-<SHA>-<attempt>`를 확인한다.
+
+- `revision.txt`: 검사 대상 소스 revision.
+- `image-id.txt`: 빌드한 로컬 이미지 ID. registry에 게시하지 않았으므로 RepoDigest로 표현하지 않는다.
+- `scan-requested-at.txt`: 검사 요청 직전 UTC 시각. 완료 시각이나 취약점 DB 생성 시각이 아니다.
+- `grype.json`: 발견된 항목, 패키지 정보, scanner descriptor의 버전·DB 메타데이터를 포함한 원본 보고서. 13-5 Windows 최초 실패와 Linux 비교/패치 후 성공 보고서에서 버전·DB·이미지 식별자를 확인했다. Linux 원격 CI 결과는 아직 없다.
+
+이미지 빌드/검사 초기 단계에서 실패하면 보고서가 없거나 증거 일부만 남을 수 있다. 이 경우 job 로그와 실패 원인을 확인하고 '취약점 없음'으로 해석하지 않는다. artifact 보관 기간이 지나기 전에 필요한 인수 결과를 문서에 요약한다. 이미지 자체는 업로드하지 않는다.
+
+## 권한과 검증 범위
+
+`contents: read`만 사용한다. 새 image job의 checkout은 Git credential 저장을 끈다. registry login/push, packages/security-events 쓰기 권한, Slack/DB/데모 토큰과 배포 명령은 추가하지 않았다. 보고서 업로드는 실행 증거 저장이지 이미지 게시가 아니다. 현재 작업에서는 push하지 않았으므로 원격 workflow는 실행하지 않았다.
+
+공식 릴리스에서 확인한 scan/upload Action SHA와 입력을 사용했다. 체크섬을 확인한 임시 actionlint 1.7.12로 workflow YAML·GitHub 표현식·Action 입력을 검사했다(`-shellcheck= -pyflakes=`). shellcheck/pyflakes와 GitHub runner 실행은 하지 않았다. 이후 13-5 최초 gate 실패를 보안 패치와 Linux 대조로 보완했고, 갱신된 DB로 Critical/High 0·exit 0을 확인했다. 원격 CI 실행 결과와는 구분한다. 기존 `.env`, 로컬 서비스와 데이터는 변경하지 않았다.

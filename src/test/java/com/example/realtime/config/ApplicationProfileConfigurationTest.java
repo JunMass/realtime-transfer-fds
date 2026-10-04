@@ -28,6 +28,7 @@ class ApplicationProfileConfigurationTest {
                     assertThat(context).hasNotFailed();
 
                     Environment environment = context.getEnvironment();
+                    assertThat(environment.getProperty("server.address")).isEqualTo("127.0.0.1");
                     assertThat(environment.getProperty("spring.data.redis.host")).isEqualTo("localhost");
                     assertThat(environment.getProperty("spring.data.redis.port")).isEqualTo("26379");
                     assertRedisDefaults(environment);
@@ -100,6 +101,13 @@ class ApplicationProfileConfigurationTest {
     }
 
     private static void assertRedisDefaults(Environment environment) {
+        assertThat(environment.getProperty("management.endpoints.web.exposure.include")).isEqualTo("health,info,metrics");
+        assertThat(environment.getProperty("management.endpoint.health.group.readiness.include"))
+                .isEqualTo("readinessState,db,transferConsumer");
+        assertThat(environment.getProperty("management.endpoint.health.group.liveness.include"))
+                .isEqualTo("livenessState");
+        assertThat(environment.getProperty("management.endpoint.health.show-details")).isEqualTo("never");
+        assertThat(environment.getProperty("management.endpoint.health.show-components")).isEqualTo("never");
         assertThat(environment.getProperty("spring.data.redis.connect-timeout")).isEqualTo("2s");
         assertThat(environment.getProperty("spring.data.redis.timeout")).isEqualTo("2s");
         assertThat(environment.getProperty("spring.data.redis.repositories.enabled", Boolean.class)).isFalse();

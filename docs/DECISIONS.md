@@ -1,5 +1,153 @@
 # 설계 결정
 
+## 13-5 보안 패치와 검사 환경 대조 — 2026-10-04
+
+사용자 승인으로 Boot 3.5.16을 유지하면서 Tomcat 10.1.60, Jackson BOM 2.21.7, Netty 4.1.137.Final, PostgreSQL JDBC 42.7.12를 관리 속성으로 지정했다. 취약점 수정 때문에 Boot 4로 전환하거나 개별 전이 모듈만 강제하지 않는다. Boot BOM이 수정본을 포함하면 override 제거 여부를 검토한다. JAR 실제 버전·전체 회귀 819개·격리 이미지 기동을 재검증했다.
+
+OS 경고는 일괄 ignore나 base 이미지 변경으로 우회하지 않는다. 동일 image config/동일 DB의 Linux archive 검사에서 이전 Windows binary/CPE HIGH/CRITICAL 45개가 재현되지 않았고 Java 11개만 남았다. 검사 OS와 source adapter가 다르므로 내부 원인까지 확정하지 않으며 배포판 패키지 소유권·버전과 함께 증거를 기록한다. 비교 실행의 DB 고정과 최종 gate의 최신 DB 확인을 구분하고 CI의 빈 ignore·high 차단·DB 확인 필수 정책은 유지한다. [인수 결과](STAGE_13_ACCEPTANCE.md)의 최신 검증 결과를 따른다.
+
+## 13-5 기능 통과와 보안 gate 실패를 분리 — 2026-10-03
+
+전체 회귀 819개·실제 이미지 빌드·격리 HTTP/DB/종료는 통과했지만 Grype가 HIGH/CRITICAL 56개를 보고했다. 완료 표시나 무시 규칙으로 통과시키지 않는다. Java 버전 경고와 배포판 패치를 고려해야 하는 binary/CPE 결과를 분리하고 후속 업데이트·검증 대상으로 남긴다. 현 조건에서 경고가 있다는 사실을 실제 공격 가능성 확정으로 설명하지도 않는다.
+
+검증 스크립트의 byte[] 응답 처리만 보완했고 앱 기능·의존성은 바꾸지 않았다. 결과·최초 실패·시험 데이터 정리는 [인수 기록](STAGE_13_ACCEPTANCE.md), 선택 이유와 한계는 [복습 초안](STAGE_13_REVIEW.md)에 남긴다. 보안 보완 전 단계 완료·공개 배포는 보류한다.
+
+## 13-4 테스트 gate 뒤 이미지 검사 — 2026-10-03
+
+기존 build/test job을 유지하고 별도 image job에서 같은 workflow revision으로 이미지를 빌드한다. Grype로 최종 이미지의 OS/Java 취약점을 검사하고 HIGH/CRITICAL은 수정본 유무와 무관하게 차단한다. scanner Action은 SHA, CLI는 버전을 고정하며 명시적 설정으로 ignore를 비워 두고 DB 갱신 확인 실패를 허용하지 않는다.
+
+registry 공개 없이 로컬 이미지 ID와 SHA·JSON 보고서를 artifact로 보존한다. 실패한 검사 결과를 보존하되 실패 자체는 그대로 유지한다. clean CI와 local-dirty 산출물을 구분하며 이미지 게시·배포/실제 자격 증명은 연결하지 않는다. [이미지 CI](IMAGE_CI.md)는 작성·정적 확인 상태이며 실제 검사는 13-5에 남는다.
+
+## 13-3 기존 데이터와 분리한 이미지 smoke — 2026-10-03
+
+기존 인프라 Compose에 앱을 붙이는 대신 독립 Compose 프로젝트를 선택했다. Flyway 기동과 이미지 검증이 기존 DB/메시지/Slack에 영향을 주지 않도록 전용 DB/네트워크, 내부 DNS, loopback 앱 포트와 기능 비활성화를 명시한다. 기존 인프라 이미지 버전은 재사용하되 이를 취약점 검사 통과로 간주하지 않는다.
+
+추가 비밀 파일 대신 추적 가능한 비밀 없는 `--env-file`과 전용 셸 변수로 실행한다. 필수 값은 Compose에서 빈 값이면 중단하고 역할 해시는 앱에서도 검증한다. 전체 config/inspect 출력은 피한다. 앱은 로컬에 준비된 이미지로만 실행하며 컨테이너 RUNNING과 HTTP readiness는 별도로 확인한다. [안내](CONTAINER_RUN.md)는 작성된 절차이며 실제 실행 결과는 13-5에 남는다.
+
+## 13-2 빌드 입력과 실행 권한 — 2026-10-03
+
+Dockerfile은 확인한 Temurin Java 21 noble index digest로 builder/runtime을 고정한다. Wrapper로 bootJar만 생성하고 현재 프로젝트 이름·버전의 실행 JAR를 명시적으로 선택해 plain JAR 혼입을 막는다. 버전 변경 시 COPY 경로도 변경한다. runtime에는 root 소유 0444 JAR와 숫자 UID/GID 10001을 사용하고 Java exec ENTRYPOINT로 실행한다. prod를 기본 선택하되 접속 정보나 비밀값은 포함하지 않는다.
+
+`.dockerignore` 기본 제외 후 필요한 빌드 입력만 허용하고 Dockerfile COPY도 명시한다. revision은 local-dirty가 기본이며 검증된 CI 소스만 실제 SHA를 주입한다. 정적 확인만 했으며 빌드·취약점 검사·실제 권한/종료/기동 인수는 단계 종료에 남는다. [작성 결과](CONTAINER_IMAGE.md)를 따른다.
+
+## 13-1 이미지 빌드와 실행 범위 — 2026-10-03
+
+Java 21 JDK builder에서 Wrapper로 bootJar를 만들고 JRE runtime에는 실행 JAR만 넣는 멀티스테이지를 선택한다. 테스트는 기존 CI gate에서 수행하며 Dockerfile 내부에 Testcontainers나 Docker socket을 넣지 않는다. non-root·명시적 COPY·context 허용 목록으로 실행 권한과 비밀값 포함 범위를 줄인다.
+
+새 프로필 대신 기존 prod의 외부 접속 설정을 재사용한다. 컨테이너 내부 주소/포트와 호스트 공개 범위를 구분하고 기존 인프라·실제 `.env`는 변경하지 않는다. clean commit과 dirty 로컬 이미지를 구분하고 CI는 build/scan까지만 계획한다. 원격 게시·배포는 별도 결정이다. [이미지 계획](CONTAINER_IMAGE.md)에 소단계와 종료 인수를 분리했으며 이번에는 문서만 작성했다.
+
+## 12단계 종료 인수와 필수 보완 — 2026-10-02
+
+전체 회귀 819개와 별도 부하·장애 인수를 분리했다. S2 2,400건은 고유 완료/계좌별 잔액을 확인했지만 단일 Consumer·공유 JVM·누적 데이터 조건의 기준선이다. 측정 없이 비동기 실행기·인덱스·추가 관측 인프라를 도입하지 않았다. 10만 배경 행 fixture의 PENDING 조회는 기존 인덱스를 활용했으며 다른 선택도까지의 보장은 아니다.
+
+실제 Actuator mapper의 null 생략을 발견해 `PendingBacklogObservation.Measurement`에 ALWAYS 포함을 지정했다. 전체 회귀 이후의 작은 응답 보완은 단위/실제 PostgreSQL 11개와 실제 HTTP 장애 응답으로 재검증했으며 전체 회귀 재실행으로 포장하지 않는다. 장애 인수의 복구 활성화·유효성 검사 대기 설정은 테스트만 수정하고 pause/unpause로 생성 자원의 포트를 유지한다.
+
+[인수 기록](STAGE_12_ACCEPTANCE.md)에 최초 실패와 재검증, 관측 시간/실제 완료·정확한 null·보장하지 않는 영역을 남겼다. [면접 복습](STAGE_12_REVIEW.md)을 작성했으며 다음은 13-1 이미지 빌드 범위 설계다. MDC/구조화 로그/외부 대시보드/고객별 인증은 이번 합의 범위 완료와 구분해 후속으로 남긴다.
+
+## 12-7 최소 검증 도구 — 2026-10-02
+
+별도 부하 도구 설치나 외부 서버 URL 대신 기존 Java/JUnit/Testcontainers를 사용한다. 테스트 전용 Gateway로 HTTP/DB를 분리하여 소단계에서는 대역만 실행한다. S2 진입점은 Testcontainers DB/Kafka와 임시 loopback 서버를 소유하며 생성 DB 확인 후 fixture를 삽입한다. FDS/알림/운영 명령과 실제 비밀 주입은 끈다. 새로운 서비스 API나 업무 구현은 추가하지 않는다.
+
+반복 가능한 고정 수 입력·HTTP와 완료 관측 지연 분리·계좌별 대조·미해결 보존을 우선한다. 별도 warm-up 계좌를 사용하되 JVM/DB/broker는 공유하고 데이터가 누적되는 한계를 기록한다. 하나의 Consumer와 기존 테스트 Kafka 버전이므로 결과를 운영 병렬 처리량으로 일반화하지 않는다. 정확한 commit 지연/모든 환경 증거/개별 원시 표본을 수집했다고 주장하지 않는다.
+
+실제 부하는 명시적 `stage12Load`에만 연결하고 일반 test/build에서 태그를 제외한다. 소단계는 빠른 12개 단위 테스트와 dry-run만 확인했다. S1/S3~S7 전체 자동화 엔진을 만들지 않고 기존 회귀·운영 인수와 종료 작업의 부족한 검증 보완을 활용한다. [도구 안내](STAGE_12_TOOLS.md)에 실행 명령·범위·미검증 사항을 기록했다.
+
+## 12-6 성능·장애 검증 계획 — 2026-10-02
+
+장기 모니터링 인프라보다 격리된 재현 실험을 먼저 준비한다. 고정 동시성의 집중/분산 입력과 반복 조건을 명시하고, HTTP 접수와 DB 고유 완료·계좌별/전체 잔액·후속 FDS 결과를 구별한다. p95/p99는 클라이언트 표본에서 구하며 Micrometer 기본 Timer가 제공한다고 가정하지 않는다. polling 완료 관측은 실제 commit 지연과 구분한다.
+
+DB/Kafka/Redis 장애를 한 번에 하나씩 주입하며 전용 자원·입력/시간 상한·복원/중단 조건을 먼저 확인한다. 실발송은 하지 않는다. Kafka 단절을 로컬 readiness DOWN과 동일시하지 않고 Redis 초기 이력 부족을 복구 실패로 오판하지 않는다. 속도 수치는 측정 전 목표 성능으로 확정하지 않는다.
+
+[검증 계획](STAGE_12_VALIDATION_PLAN.md)의 7개 시나리오는 모두 미실행이다. 다음 소단계는 최소 도구/fixture와 빠른 대역 테스트, 실제 통합·부하·장애 실험은 12단계 종료다. 인수 결과·면접 복습 문서를 미리 완료 상태로 생성하지 않는다.
+
+## 12-5 PENDING 관측 — 2026-10-02
+
+기존 인증된 info에 별도 backlog contributor를 추가한다. 완료 거래의 FDS PENDING과 알림 PENDING만 읽고 FAILED/PROCESSING·실행 후보 필터·Kafka lag는 제외한다. 기능 비활성화와 적체를 구분하기 위해 설정 플래그와 수치를 함께 제공하며, 관측은 처리/재발송을 활성화하지 않는다.
+
+고정 SELECT로 시간순 최대 1,001행을 골라 1,000건 상한/초과 여부와 가장 오래된 대기 시간을 집계한다. 시각은 DB 기준, 빈 적체의 대기 시간은 null이다. 조회 실패는 UNKNOWN/null이며 이전 성공을 새 성공으로 위장하지 않는다. 성공/실패 모두 완료 후 10초 캐시하고 JVM 내 갱신을 직렬화한다. query timeout은 대상별 2초이지만 connection 획득·기존 contributor·대기까지 합친 HTTP deadline은 아니다.
+
+LIMIT가 검색/정렬 비용을 제한하지 않는다는 한계를 보존한다. 새 migration/인덱스는 선행 추가하지 않으며 단계 종료 때 실제 SQL·실행 계획·HTTP·장애/부하를 검증한다. 소단계는 빠른 대역 테스트만 수행한다. [PENDING 관측 계약](PENDING_BACKLOG.md)에 필드·캐시·비용·제외 범위를 기록했다.
+
+## 12-4 최소 처리 지표 — 2026-10-02
+
+기존 Micrometer로 요청 접수·Consumer 호출·FDS 처리 Timer와 RETRY 결정 Counter를 기록한다. Timer count를 재사용하고 outcome/source는 고정 enum만 허용한다. requestId/계좌/원문 오류 등을 태그로 쓰지 않는다. 재시도 예산 clock과 독립인 nanoTime으로 측정하고 지표 등록/기록의 RuntimeException이 업무 결과를 바꾸지 않게 한다. 기존 트랜잭션·ACK·실패 기록·수동 boolean 계약은 유지한다.
+
+Consumer 정상 반환을 새 이체 성공으로 단정하지 않는다. COMPLETED_STATE는 재전달도 포함하고 RECOVERY_RETURNED는 복구 정상 반환일 뿐 실패 확정/새 DLT 건수가 아니다. FDS 선점 실패는 SKIPPED, 이력 부족은 INSUFFICIENT_HISTORY, 상태 마무리 정상 반환은 FINISH_RETURNED로 분리한다. ERROR는 commit 결과 불명도 포함한다. 지표는 원장/고유 거래 수/정확히 한 번 보장이 아니다.
+
+Actuator metrics exposure를 추가하되 이번 네 이름의 GET만 기존 조회자/실행자에게 허용한다. 전체 목록·다른 지표·Prometheus는 계속 차단한다. 영속 집계·외부 모니터링 서버·지연 분포·DB 대량 count는 만들지 않는다. 측정 구간·보장하지 않는 범위·조회 예시는 [처리 지표 계약](PROCESSING_METRICS.md)을 따른다.
+
+## 12-3 운영 상태와 readiness 분리 — 2026-10-01
+
+readiness에는 Boot 준비 상태·DB·활성 Consumer의 로컬 컨테이너 상태를 포함한다. 비활성화는 의도한 접수 전용 구성으로 중립 처리하고, 활성화된 부모/자식의 누락·정지·일시정지·관측 오류는 DOWN으로 한다. broker 연결/lag까지 증명하지 않는다. liveness에는 외부 DB/Redis/Kafka/Slack 상태를 넣지 않아 공유 장애 시 재시작 연쇄를 피한다. readiness 자체가 API 트래픽을 자동 거절하지 않으며 배포 프록시 연결은 별도다.
+
+FDS/알림 상태는 기존 인증된 /actuator/info의 operations로 제공해 후속 장애와 이체 API 준비를 분리한다. FDS는 불변 메모리 scan snapshot을 관측하고, 알림은 메모리 halted와 DB 한 행의 중단/쿨다운을 구분한다. 목적지 조회는 쓰기·잠금·초기화·복구·발송 없이 SQL timeout이 있는 SELECT만 실행한다. 상태 판정에 대량 count 쿼리나 실제 Slack probe를 넣지 않는다. 설명/한계/후속 지표 범위는 [운영 상태 계약](OPERATIONS_HEALTH.md)을 따른다. 이번 검증은 빠른 대역/컨텍스트 테스트로 한정한다.
+
+## 12-2 API 접근 제어 — 2026-10-01
+
+Spring Security의 표준 Bearer 필터와 로컬 OpaqueTokenIntrospector를 사용한다. 헤더 토큰의 SHA-256을 외부 주입한 두 역할의 digest와 비교한다. 32바이트 이상의 난수 토큰을 전제로 하며 비밀번호 저장/JWT 발급/외부 OAuth 서버를 만들지 않는다. Basic은 브라우저 자동 인증과 CSRF 고려가 늘고, JWT/IdP는 이번 제한 데모 범위를 넘으므로 선택하지 않았다. 토큰 만료/개인별 회수·책임 추적은 제공하지 않고 역할 공유 토큰 교체+웹 프로세스 재시작으로 폐기한다.
+
+세션·Basic·폼 인증 없이 Authorization 헤더만 사용하므로 CSRF를 비활성화한다. 모든 cross-origin 요청은 거절하고 미등록 경로·메서드는 기본 거절한다. MVC보다 필터가 먼저 실행되어 미등록 경로의 기존 404/405 대신 401/403을 반환한다. ERROR dispatch는 허용하되 직접 /error 요청은 거절한다. health/liveness GET만 공개하고 readiness/info GET은 조회 권한을 요구한다. 누락/잘못된/동일 credential digest는 웹 기동을 거절하며 non-web CLI는 이 보안 설정을 생성하지 않는다.
+
+로컬 서버를 127.0.0.1에 바인딩한다. 실제 .env·토큰·DB·Slack·방화벽은 수정하지 않는다. 빠른 테스트와 통합 인수 범위를 분리하며 실제 관리 endpoint/서버 바인딩·DB/Kafka/Redis 회귀와 원격 TLS는 이번 검증이 아니다. 상세 계약·PowerShell 준비 방법·공식 근거는 [DEMO_SECURITY](DEMO_SECURITY.md)를 따른다.
+
+## 12-1 접근 제한 데모 선택 — 2026-10-01
+
+사용자가 고객별 계좌 소유권 서비스 대신 접근 제한 포트폴리오 데모를 선택했다. 합성 데이터 전체 조회(READER)와 생성/이체 실행(OPERATOR)을 구분하고, 호스트 운영 CLI는 별도 권한 경계로 유지한다. 계좌 생성의 초기 잔액은 데모 준비 기능이다. 회원가입/사용자 Entity/토큰 발급 서버를 추가하지 않아 이체 정합성·FDS·복구의 학습 범위를 유지한다.
+
+고객 소유권 보호를 구현했다는 주장은 하지 않는다. 현재 API에는 인증/인가가 없고 웹 서버 loopback 바인딩도 명시되지 않았다. [데모 보안 계약](DEMO_SECURITY.md)은 12-2 구현 목표이며 기존 코드/네트워크 설정을 바꾸지 않았다. 구체 인증/CSRF/CORS/비밀 주입은 12-2에서 정하고, 외부 데모는 네트워크 제한·암호화 전송 검증 전까지 허용하지 않는다.
+
+## 11단계 실제 채널 확인과 다음 범위 — 2026-10-01
+
+사용자 직접 실습에서 격리 DB의 합성 Alert 1건을 애플리케이션 스케줄러로 발송하고 Slack 수신·SENT/시도 1회·오류 없음·확인 시각을 확인했다. 사용자 제공 DB 출력/수신 보고/정상 종료 로그를 인수 증거로 보존하며 에이전트가 재발송한 것으로 표현하지 않는다. 실제 이체/Kafka/FDS부터의 전체 경로 검증과 구분한다. 기본 false는 변경하지 않는다.
+
+이로써 11단계를 마무리한다. 다음 12-1은 보안·운영 모델과 권한 범위를 정하는 작업이다. 접근 제한 데모인지 사용자별 계좌 소유권 서비스인지 아직 확정하지 않았으므로 인증/사용자 도메인을 선행 구현하지 않는다. 구 Webhook 노출 대응은 폐기·새 값 사용 안내로 다루었고 비밀 URL을 문서/로그에 복사하지 않는다.
+
+## 11-6 검증과 완료 범위 — 2026-09-30
+
+실제 PostgreSQL/loopback HTTP와 전체 build(73개 클래스·726개 테스트, 7분 30초), 별도 JVM 운영 인수 4개 묶음을 통과했다. 감사 실패는 테스트 CHECK 제약으로 주입하며 실제 TCP commit 응답 유실과 구분한다. 운영 스크립트는 성공 RETRY/외부 발송 없이 권한/복구/재개를 검증한다. 기존 DB/.env는 변경하지 않고 이번 생성 테스트 자원만 정리했다.
+
+사용자가 실제 Slack 채널을 아직 준비하지 않아 외부 발송은 보류한다. 코드/자동화 검증을 실제 연동 완료로 표시하지 않고 기본 false를 유지한다. [인수 기록](STAGE_11_ACCEPTANCE.md), [복습](STAGE_11_REVIEW.md)에 증거와 한계를 분리했다.
+
+## 11-5 만료 복구와 운영 승인 — 2026-09-29
+
+만료 PROCESSING은 무한 방치하지 않고 OUTCOME_UNKNOWN/FAILED로 닫는다. 예산이 남으면 다음 시각을 예약하지만 목적지는 중단한다. HTTP 응답/결과 commit 사이 유실된 Retry-After의 길이를 추측할 수 없으므로 자동 재개보다 운영 확인을 선택했다. 정상적으로 저장된 일시 실패는 기존 자동 재시도를 유지한다. 결과 commit 오류 뒤에는 새 읽기 트랜잭션으로 상태를 확인하되 SENT를 되돌리거나 HTTP를 반복하지 않고 실행을 멈춘다.
+
+수동 RETRY는 예약 없는 FAILED에 한 번만 추가 기회를 준다. manual_used·시도·시작 감사는 같은 트랜잭션이며 결과/종료 감사도 같다. JdbcTemplate을 기존 JPA 트랜잭션/DataSource에 참여시켜 기존 REQUIRES_NEW 감사 서비스로 원자성을 깨지 않는다. 실제 rollback 검증은 11-6 대상이다. alertId/attempt 기반 정제된 감사 요약을 사용하고 비밀 URL·원문 응답/예외는 남기지 않는다.
+
+HTTP 관리 API 대신 non-web 일회 CLI를 사용한다. 기존 FdsManualAuthorization의 공유 비밀 검증 알고리즘을 재사용하되 전용 NOTIFICATION_MANUAL_TOKEN_SHA256을 받는다. 개인 인증/RBAC가 아니며 작업자 종료/중복 위험/대기 제한 검토는 운영자의 확인이다. RESUME은 저장된 cooldown을 단축하지 않으며 미해결 PROCESSING이 있으면 거절한다. 예전 JVM의 늦은 HTTP를 강제로 취소하거나 외부 중복을 막지는 못한다. 실행 방법과 알려진 한계는 [운영 안내](NOTIFICATION_OPERATIONS.md)에 기록했다.
+
+## 11-4 DB 기반 순차 전송 — 2026-09-29
+
+NotificationStateService의 REQUIRES_NEW 경계에서 목적지 → Alert 순서로 잠그고 DB 시각으로 선점/결과를 기록한다. NotificationDispatchService는 NOT_SUPPORTED로 HTTP를 트랜잭션 밖에서 실행한다. 선점 commit 실패에는 HTTP를 호출하지 않으며 결과 저장 실패를 추측한 FAILED로 덮지 않는다. 후보는 PENDING 또는 재시도 시각이 지난 재시도 가능 FAILED만 조회한다.
+
+429 cooldown은 마지막 자동 시도에서도 목적지에 저장한다. 늦은 결과는 Alert를 변경할 권한을 잃지만 목적지 제한은 적용한다. 최소 간격은 응답 시점에도 연장하므로 batch 크기는 처리량 보장이 아닌 후보 상한이다. 알림 enabled와 dispatch enabled를 분리해 클라이언트 설정만으로 자동 발송하지 않는다.
+
+저장 오류/예상 밖 예외에는 스케줄러를 정지한다. 재시작이 미기록 Retry-After를 우회하지 않도록 PROCESSING이 하나라도 남으면 목적지 잠금 아래 새 선점을 거절한다. 만료 복구와 결과 재확인/운영 재개는 11-5 범위이며 현재 자동 해제하지 않는다. 단일 활성 작업자 정책, 외부 중복 가능성, 실제 DB/HTTP 검증 전이라는 한계를 유지한다.
+
+## 11-3 Slack 클라이언트 — 2026-09-29
+
+JDK HttpClient와 Jackson으로 요청을 구성하고 전송 결과는 SlackDeliveryResult로 분리한다. DB·재시도 루프를 클라이언트에 넣지 않아 11-4에서 영속 시도/기한과 연결한다. 실제 수신 여부 불명은 성공/미수신으로 추측하지 않는다. 임의 2xx를 성공 처리하지 않고 200/ok만 인정한다.
+
+Webhook은 활성화할 때만 검증하며 URL/파싱 예외 원인/toString을 노출하지 않는다. 정확한 Slack HTTPS 목적지·redirect 금지·응답 4096바이트·전체 응답 완료 대기 한도를 적용한다. 429 헤더가 모호하면 임의 backoff 대신 목적지 중단을 반환한다. 이 중단/대기 값의 DB 반영은 아직 없다.
+
+이번에는 HTTP 대역 단위 테스트만 수행한다. 실제 Slack·TLS·DB/가짜 서버 통합은 11-6에 남기고 기본 알림 false를 유지한다. 상세 분류와 제한은 [Slack 알림 정책](SLACK_NOTIFICATION.md)을 따른다.
+
+## 11-2 알림 영속 기반 — 2026-09-28
+
+V6는 기존 FraudAlert의 상태/evidence를 보존하고 알림 횟수·기한·재시도·안전한 enum 원인·확인 시각·수동 표식을 추가한다. 이전 SENT의 전송 시각은 만들어내지 않는다. 목적지별 제어는 비밀 URL이 없는 단일 SLACK 행으로 분리해 cooldown과 명시적 중단을 보관한다. 재개가 cooldown을 초기화하지 않는다.
+
+Entity는 선점/현재 시도 종료/만료 전이만 제공한다. DB 잠금·현재 시각·목적지 제한을 묶는 트랜잭션 서비스는 후속이다. 만료 시 실패/결과 불명으로 닫고 지연 후 재선점하며 수동 표식이 있으면 새 자동 기회를 주지 않는다. 전송/수동 감사·운영 명령은 아직 구현하지 않는다.
+
+기본 알림 false와 검증 가능한 초기 시간/횟수 설정을 추가했다. 실제 V6 적용·SQL CHECK·JPA 매핑·잠금 검증은 11단계 종료에 남기며 소단계는 컴파일/단위 테스트만 한다. PROCESSING을 모르는 구버전 Alert 작성자를 종료한 뒤 배포해야 한다.
+
+## 11-1 영속 알림 정책 — 2026-09-28
+
+[Slack 알림 정책](SLACK_NOTIFICATION.md)을 후속 구현 계약으로 정했다. 기존 FraudAlert를 정본으로 삼고 Alert commit 뒤 별도 순차 작업자가 선점·HTTP·결과 기록을 수행한다. 이체/FDS 경로에 외부 호출을 추가하거나 별도 Kafka/범용 Outbox를 선행 도입하지 않는다.
+
+응답 유실·처리 기한 만료에는 중복 가능성을 인정하고 제한 재전송한다. 최초 포함 3회 후 운영 확인, 추가 수동 한 번과 감사로 제한한다. Slack 429는 목적지 전체 cooldown을 영속화하고 재시작에도 지킨다. 단일 활성 작업자 범위이며 DB 선점이 외부 메시지 exactly-once나 분산 전역 rate limit을 보장하지 않는다.
+
+이번은 문서 설계만이다. 코드·migration·설정·외부 연결은 변경하지 않았고, 실제 Slack 테스트는 11-6에 남긴다. 11-2에서 기존 데이터를 보존하는 상태/metadata와 목적지 제어 저장 구조를 작성한다.
+
 ## 10단계 최종 인수 완료 — 2026-09-28
 
 전체 563개 통과 후 남은 인수를 실제 JAR/JVM으로 검증했다. Windows 가상 콘솔의 비밀값 입력/거절/종료, 새 JVM의 수동 기회 중복 거절, 수동 선점 commit 뒤 프로세스 종료와 타이머 복구, 서버 commit 응답을 중계기에서 유실시킨 실제 TCP 장애 후 PROCESSING 보존/만료 마감을 확인했다. 자세한 네 묶음의 결과·재현 명령은 [인수 결과](STAGE_10_ACCEPTANCE.md)를 따른다.

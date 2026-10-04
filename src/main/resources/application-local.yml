@@ -18,4 +18,5 @@ spring:
     password: ${POSTGRES_PASSWORD:realtime_transfer_local}
 
 server:
+  address: 127.0.0.1
   port: 8080

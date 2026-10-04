@@ -21,6 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.hamcrest.Matchers.*;
 
 @WebMvcTest(TransferResultController.class)
+@com.example.realtime.security.OperatorApiTest
 class TransferResultControllerTest {
     @Autowired MockMvc mvc;
     @MockitoBean TransferResultService results;

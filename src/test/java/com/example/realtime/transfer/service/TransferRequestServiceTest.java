@@ -30,6 +30,9 @@ class TransferRequestServiceTest {
     @Mock
     private TransferCommandProducer transferCommandProducer;
 
+    @Mock
+    private com.example.realtime.operations.ProcessingMetrics metrics;
+
     @InjectMocks
     private TransferRequestService transferRequestService;
 
