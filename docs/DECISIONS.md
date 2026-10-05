@@ -1,5 +1,9 @@
 # 설계 결정
 
+## 자체 보안 후보의 관리 기준과 재배포 승인 구분 — 2026-10-05
+
+자체 zlib 이름의 scanner 사각지대는 upstream 코드/패치와 수동 advisory 매핑으로 보완하고, Kafka 의존성은 실제 resolved inventory/lock으로 추적한다. 공식 수정본 복귀도 신규 archive/scan·데이터 호환성 인수 뒤 결정한다. 유지보수 기준을 작성하는 것과 법적 적합성/이미지 공개 재배포 인수는 구분한다. Redis 7.4는 공식 해당 태그의 RSALv2/SSPLv1 조건을 기록하며 Redis 8의 조건을 소급하지 않는다. [관리 기준과 공식 근거](CANDIDATE_MAINTENANCE.md)를 따른다. 현재 서버 기동·백업·검사 자동화·라이선스 선택을 대신 수행하지 않는다.
+
 ## 커밋 연결은 원본 후보를 고치지 않는 별도 receipt로 기록 — 2026-10-05
 
 기존 후보 archive와 당시 문서/manifest를 보존하고, 후속 로컬 커밋의 배포 구성과 실제 tar 구성의 SHA-256을 대조하는 별도 출처 receipt를 남긴다. recipe/lock/patch도 커밋 source archive에 포함한다. 이는 나중에 버전 관리한 recipe와 산출물을 연결하는 기록이며 커밋 당시 CI 빌드/서명 attestation은 아니다. 동일 중단 시점의 PG·Redis·Kafka 백업/복원은 별도 인수다. GitHub 푸시·원격 기동·원본 copy를 자동 수행하지 않는다. [사용법](CANDIDATE_BUNDLE.md), [백업 준비](DEPLOYMENT_REPLACEMENT.md)를 따른다.

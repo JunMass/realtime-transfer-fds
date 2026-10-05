@@ -1,6 +1,18 @@
 # 14단계 상세 진행 정리와 남은 작업
 
-기준일: **2026-10-05**. 이 문서는 14단계를 이어서 진행하기 위한 현재 상태 정리다. 단계 완료 보고서나 `STAGE_14_REVIEW.md`를 대신하지 않는다.
+기준일: **2026-10-05**. 이 문서는 14단계를 이어서 진행하기 위한 현재 상태 정리다. 단계 완료 보고서나 `STAGE_14_REVIEW.md`를 대신하지 않는다. 다른 PC/Claude에서 이어갈 때는 [인수인계](CLAUDE_HANDOFF.md)를 먼저 읽고, 이 문서와 [진행 상태](PROGRESS.md)에서 상세 근거를 확인한다.
+
+최신 백업 결과: 사용자 SSM/CloudShell 실행으로 중지된 PG/Redis/Kafka 데이터 archive 4개를 생성하고 비공개 S3에 보관했다. 공개 차단 4개·크기/AES256·재다운로드 묶음/내부 checksum까지 확인했다. 원본은 중지 상태 그대로 보존하며 실제 저장소 격리 복원·후보 호환성/rollback은 아직 실행하지 않았다. 정확한 경로·객체 key·SHA는 [진행 기록](PROGRESS.md)의 교체 전 데이터 volume 백업 절을 따른다.
+
+후속 복귀 자료: 기존 설정/비밀 archive와 기존 이미지 5개 `old-images.tar`를 EC2 root 전용 디렉터리에 보관하고 checksum을 확인했다. 이미지 archive는 548,211,712 bytes/mode 600이다. 실제 복원/rollback이나 호스트 밖 비밀 보관 인수는 아니다. 다음은 새 후보의 비공개 전달/별도 staging 준비이며 현재 서비스 이미지는 교체하지 않았다.
+
+최신 후보 전달: 사용자 S3 업로드 후 EC2 `/opt/fds-candidate-6tocAQfy`에 다운로드했고 고정 SHA-256/gzip 확인과 588,033,997 bytes/mode 600, `CANDIDATE_DOWNLOAD_OK`를 확인했다. 후속으로 `/opt/fds-candidate-6tocAQfy/payload-MEPR6RXm`에만 추출해 내부 checksum 22개/파일 23개와 `CANDIDATE_EXTRACT_OK`를 확인했다. native 이미지 import·서비스 인수는 아직 하지 않았으며 실제 비밀/기존 배포 설정은 변경하지 않았다.
+
+후속 native 등록: 사용자 EC2에서 후보 5개 load/Linux amd64를 확인하고, 보고한 ID를 개발 PC 원본 archive의 Linux manifest/config와 대조해 모두 일치했다. 선택한 zlib 변경 고지와 Kafka LICENSE/NOTICE·29 JAR inventory/고지 파일 존재도 오프라인으로 확인했다. 전체 라이선스 인수·서비스 기동/호환성/rollback 완료는 아니며 다음은 원본과 분리한 파일 사본 구성이다. 구체 ID/범위는 [최신 진행 기록](PROGRESS.md)을 따른다.
+
+최신 사본 준비: 사용자 실행으로 `/opt/fds-acceptance-kk6PL8oa`에 데이터 4개와 설정 사본을 풀고 디렉터리 700/root 및 `ISOLATED_FILES_PREPARED`를 확인했다. 원본을 변경하거나 사본의 서비스를 기동하지 않았다. 다음은 별도 프로젝트/포트·사본 bind/비밀·비활성 처리 설정의 구문 확인이며 실제 복원/호환성/rollback 인수는 여전히 미완료다.
+
+후속 격리 구문 확인: 사용자 응답으로 `ISOLATION_CONFIG_OK`를 확인했다. 메모리 override/별도 프로젝트/포트 19080을 사용한 `config --quiet`만 수행했으며 실행 설정 파일 저장·컨테이너 생성/기동·실제 복원 인수는 하지 않았다. 다음은 재사용 가능한 격리 설정 파일 정리와 14단계 종료 검증 묶음의 진행 범위 확인이다.
 
 최신 준비: clean 앱/이미지 5개 후보에 이어 배포 소스를 로컬 커밋 `758726d`로 기록하고 기존 묶음 구성 6개를 커밋과 hash 대조한 별도 receipt를 생성했다. [출처·한계](CANDIDATE_BUNDLE.md), [백업 체크리스트](DEPLOYMENT_REPLACEMENT.md)를 따른다. GitHub 푸시·관리 책임 인수, native Linux import·실제 백업/복원·호환성/rollback·EC2 적용은 남으며 원격 서버는 변경하지 않았다.
 
@@ -35,9 +47,12 @@
 | 기존 배포본 보안 검사 | 검사 완료, 기준 실패 | 당시 앱 통과, EC2 인프라 4개 실패; 원본 서버는 그대로 |
 | 보안 보완 후보 이미지 | 로컬 작성·검사 완료 | Nginx/Redis/PG zlib backport·Kafka 4.2.2 보완 후보 각각 Critical/High 0/0; 유지보수·라이선스 인수는 남음 |
 | 후보 Compose 연결·식별값 확인 | 로컬 준비 완료 | 별도 override, 4개 image/evidence 대조, 구문·실패 경로 8개 확인; 서비스 기동 아님 |
-| clean 앱 이미지·전달 후보 묶음 | 로컬 준비 완료 | 테스트/CI 완료 SHA 사본에서 새 앱 build/scan, 이미지 5개 archive/report 묶음; 원격 전송/실행 아님 |
+| clean 앱 이미지·전달 후보 묶음 | 로컬 준비·전달/추출·EC2 load ID 대조 완료 | 내부 checksum 22개/파일 23개, 사용자 보고 ID 5개 = 원본 Linux manifest; 서비스/기존 데이터 인수는 남음 |
 | 배포 소스의 로컬 커밋 연결 | 로컬 기록 완료 | `758726d` + 별도 receipt, 실제 tar 구성 6개와 커밋 hash 일치; 서명 CI build/원격 푸시/배포 인수 아님 |
-| Kafka/Redis 포함 교체 전 백업·사본 복원 | 미완료 | 기존 DB dump/S3 확인만으로 충족하지 않음 |
+| Kafka/Redis 포함 교체 전 데이터 백업 | 생성·외부 보관·무결성 확인 | data archive 4개, 비공개 S3/AES256·재다운로드/내부 hash 일치; 실제 복원은 남음 |
+| 기존 설정/비밀·구버전 이미지 보관 | EC2 로컬 보관·무결성 확인 | root 전용 설정 사본과 이미지 5개 archive; 외부 비밀 보관·재load/rollback 인수는 미완료 |
+| 교체 전 백업의 격리 사본 복원 | 파일 사본 준비, 서비스 인수 미완료 | 새 root 전용 경로에 데이터 4개/설정 사본; 기동/metadata/기준값·앱 정합성 검증은 남음 |
+| 격리 실행 설정 | 메모리 구문 확인 완료 | 별도 프로젝트·loopback 19080·사본 bind/비밀·처리 비활성화; 설정 파일 저장/실제 기동은 미실행 |
 | 교체·rollback | 계획 작성, 실행 미완료 | 원본 비공유 격리 사본 호환성·복귀 확인 후 실제 EC2 전환 필요 |
 | 운영 정책 | 미완료 | 보관/정리·비용 관리의 최소 정책 확정 및 적용 기록 |
 | 14단계 전체 검증·면접 복습 | 미완료 | 최종 구성 확정 후 수행 |
@@ -322,9 +337,9 @@ Kafka는 3.9.2의 OS/JRE-only 보완에서 C/H 1/20, Java 정렬 후 0/2가 남�
 
 아래 A~F는 **현재 남은 작업 묶음**이며 기존 단계 번호를 새로 바꾼 것이 아니다. 소단계의 통합 테스트를 다시 시작하는 계획도 아니다. 큰 흐름은 **후보 관리 인수·최종 산출물 → 교체 전 백업 → 단계 종료 검증의 격리 사본 호환성/복귀 → EC2 교체 인수 → 운영 최소 정책·종료 기록**이다. C의 실제 서비스/복귀 확인은 E의 단계 종료 검증 묶음에서 수행한다.
 
-### A. 후보 유지보수·라이선스 책임을 인수한다 — 보완 구현은 완료, 인수는 남음
+### A. 후보 유지보수 기준 작성 완료 — 실제 고지/재배포 인수는 남음
 
-후보 4개의 필요한 보완·빠른 확인·high gate는 8.4절까지 완료했다. zlib backport를 처음부터 다시 작성하거나 실패한 3.9.2 후보에 계속 JAR를 추가하는 것이 다음 작업은 아니다. 남은 것은 자체 패치/JAR의 업데이트 추적·수동 advisory 매핑·라이선스 및 공식 이미지로 돌아갈 조건을 명시하고 인수하는 일이다. Kafka 4.2.2는 후보로 구현했지만 EC2의 major 전환은 아직 하지 않았다.
+후보 4개의 보완·빠른 확인·high gate는 8.4절까지 완료했다. 후속 [유지보수 기준](CANDIDATE_MAINTENANCE.md)에 자체 패치/JAR 추적·수동 advisory 매핑·공식 이미지 복귀 조건과 서비스별 고지 확인 경계를 명시했다. Redis 7.4.11의 RSALv2/SSPLv1 조건도 해당 태그에서 확인했다. 문서 작성이 전체 구성의 고지/법적 적합성 승인이나 자동 감시 설정을 의미하지 않으며, 실제 archive의 구성별 고지와 전달 방식 검토는 최종 인수 전에 남는다. 기존 zlib/Kafka 후보를 다시 구현할 단계는 아니며 EC2 major 전환도 아직 하지 않았다. 다음은 서버 상태를 확인하고 3개 저장소의 일관된 백업을 준비하는 일이다.
 
 완료 기준은 서비스별 후보와 고정 digest, 해결한 항목, 남은 항목의 근거가 정리되는 것이다. 현재 정책에서 Critical/High가 남으면 gate 실패를 유지한다. 예외가 필요하다면 대상·도달 가능성·완화책·근거·승인·만료일을 명시하는 별도 결정을 남겨야 하며, 지금 승인된 예외는 없다.
 
@@ -336,7 +351,7 @@ Kafka는 3.9.2의 OS/JRE-only 보완에서 C/H 1/20, Java 정렬 후 0/2가 남�
 
 ### C. 호환성과 복귀 절차를 확인하고 EC2에 적용한다
 
-**계획만 작성된 상태다. 먼저 쓰기/비동기 작업을 종료한 동일 중단 시점의 DB·Redis·Kafka 전체 백업과 복원 자료를 준비한다.** Kafka log/KRaft metadata·topic/consumer offset의 별도 백업이 필요하며 기존 PostgreSQL dump는 이를 대신하지 못한다. 실제 finalized metadata/features 값은 조회하지 않았으므로 추정하지 않는다. [교체 준비 문서](DEPLOYMENT_REPLACEMENT.md)를 실행 전 기준으로 사용한다.
+**데이터 백업 생성/외부 보관은 완료했고 실제 격리 복원/전환은 미실행이다.** 기존 서비스 exited/OOM=false와 Kafka graceful shutdown 로그를 확인한 뒤 주 data volume 3개 및 추가 Kafka data volume의 archive를 생성했다. 신규 S3 묶음 재다운로드/내부 checksum도 일치했다. Kafka metadata/offset 파일이 들어 있는 log volume을 보존했지만 실제 finalized features 값과 consumer group 의미 검증은 아직 하지 않았으므로 추정하지 않는다. 설정/이미지/필요한 비밀의 별도 안전한 보존도 데이터 archive와 구분한다. [교체 준비 문서](DEPLOYMENT_REPLACEMENT.md)를 실행 전 기준으로 사용한다.
 
 PostgreSQL 버전뿐 아니라 libc/collation·volume 소유권을, Redis는 AOF/설정을, Kafka는 KRaft metadata와 이전 버전 복귀 제한을 확인한다. 현재 DB·volume에 후보를 바로 붙여 시험하지 않고 보존한 자료와 격리된 복원본을 활용한다.
 

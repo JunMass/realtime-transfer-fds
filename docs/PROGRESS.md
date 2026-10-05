@@ -4,7 +4,72 @@
 
 ## 현재 단계
 
-**14단계 진행 — clean 앱/이미지 5개 전달 후보에 이어 배포 소스 로컬 커밋과 별도 receipt 연결·백업 체크리스트 준비를 완료했다. GitHub 푸시·유지보수/라이선스·native import·전체 데이터 백업/호환성/rollback·EC2 교체·단계 종료는 미완료. 실제 EC2 이미지는 변경하지 않았다**
+**14단계 진행 — 기존 데이터의 S3 백업/무결성, 설정·구버전 이미지의 EC2 로컬 보관, 새 후보 묶음 전달/내부 checksum 및 후보 이미지 5개의 EC2 load·사용자 보고 native ID 대조를 완료했다. 실제 격리 사본 기동/복원·호환성/rollback·EC2 서비스 교체·단계 종료·GitHub 푸시는 미완료. 필수 고지의 선택 파일 존재 확인과 전체 라이선스 인수는 구분하며 기존 서비스 이미지는 변경하지 않았다. 다른 PC/Claude용 현재 상태와 금지 작업은 [CLAUDE_HANDOFF.md](CLAUDE_HANDOFF.md)를 따른다.**
+
+## 14단계 후보 native 이미지 등록·식별 대조 — 2026-10-05
+
+- 사용자 EC2 실행 출력에서 후보 5개 `Loaded image`, Linux/amd64 및 `CANDIDATE_IMAGES_LOADED`를 확인했다. 안내한 명령은 기존 5개 서비스의 exited 상태·내부 checksum을 확인하고 새 후보 태그가 이미 있으면 중단한다. 기존 서비스 교체/기동·설정/비밀/원본 volume 변경은 포함하지 않는다.
+- 개발 PC에서 같은 후보 archive 5개의 `index.json`과 Linux manifest blob을 읽어 사용자 보고 ID 및 bundle manifest의 config digest를 대조했다. 모두 일치해 `REPORTED_NATIVE_IMPORT_IDS_MATCH=5`를 확인했다. 아래 EC2 `.Id`는 이번 archive의 Linux manifest digest이며 Desktop index/config digest와 다른 객체다. 에이전트가 원격 Docker를 직접 조회한 결과는 아니다.
+
+| 후보 | 사용자 보고 EC2 ID = 원본 Linux manifest digest |
+| --- | --- |
+| 앱 | `sha256:fefc82864bd8fdcd51603ac92a1f5ab44bf5a99a6e9c0d1ed9d6c95822123775` |
+| Nginx | `sha256:482ec5cf3dd77d609a54c3a655a8b41756e66f70a28cf159bd6b7feea4986a9c` |
+| PostgreSQL | `sha256:8abb66b74b99a2690cd0b91a0c100ec5a44b633b71a5f040b0a387b437269913` |
+| Redis | `sha256:183e8bb24de63e357462ee61e1e298a30dc8274c08f6920002011f2344711f65` |
+| Kafka | `sha256:87e7150f709886e033f10dc3bbeabdd390228145594c81dd17dd5d456c6c2451` |
+
+- 같은 원본 archive를 오프라인으로 읽고 layer whiteout/상속을 반영해 선택한 고지 파일의 최종 존재를 확인했다. Nginx/PG/Redis 각각 `/usr/share/licenses/fds-zlib/README` 5,291 bytes와 `BACKPORT` 124 bytes를 확인했다. Kafka는 LICENSE 14,810 bytes·NOTICE 26,348 bytes·LICENSE-OVERRIDES.txt 315 bytes·DEPENDENCY_OVERRIDES.json 10,543 bytes, resolved JAR 29개와 별도 dependency notice 파일 30개를 확인했다. 실제 비밀/Config.Env는 읽지 않았고 파일을 디스크에 추출하거나 컨테이너를 만들지 않았다.
+- 이 확인은 선택 파일의 보존 증거이며 모든 OS/JRE/JAR의 법적 적합성·재배포/라이선스 선택 승인이나 최신 보안 scan이 아니다. 관련 범위는 [후보 관리 기준](CANDIDATE_MAINTENANCE.md)을 따른다. 서비스 호환성/복귀 인수도 남아 있다.
+- 다음은 기존 데이터 archive 4개와 비밀 포함 설정 사본을 원본과 다른 새 root 전용 준비 디렉터리에만 풀어 검증용 파일 사본을 구성하는 일이다. 서비스·실제 저장소 복원/metadata/offset 검증은 단계 종료에 모아 수행한다. 이 시점 사본 구성 명령은 사용자 실행 대기다. 이번 로컬 작업은 위 archive 읽기·문서 갱신뿐이며 추가 build/scan·앱/통합 테스트·AWS 조작·커밋/푸시는 하지 않았다.
+- 문서 검증: 변경 문서 4개 상대 파일 링크 148개/누락 0, `git diff --check` 통과. 외부 URL/Markdown anchor 자동 검사와 전체 회귀는 하지 않았다.
+
+후속 사용자 실행 결과: `ACCEPTANCE_DIR=/opt/fds-acceptance-kk6PL8oa`, 데이터 archive 4개와 설정/inventory checksum OK, 사본 4개 `DATA_COPY_OK`, 준비 디렉터리 mode 700/owner 0:0 및 `ISOLATED_FILES_PREPARED`를 확인했다. 데이터는 새 준비 경로의 `data/{postgres,redis,kafka,kafka-extra-data}`, 비밀 포함 설정은 `config/`에만 풀었다. 원본 volume/배포 설정·이전 백업은 그대로 보존한다. 이는 파일 사본 준비이며 PostgreSQL/Redis/Kafka 실제 복원 기동/기준값/호환성 검증 결과가 아니다.
+
+다음은 복사한 기존 Compose를 바탕으로 별도 프로젝트 `fds-acceptance-kk6pl8oa`·loopback 포트 19080·새 데이터 bind/비밀 사본만 선택한 메모리 override의 구문 확인이다. Consumer/FDS/알림은 비활성화, pull/restart 금지이며 기존 named volume 선언을 제거한다. `config --quiet`만 안내하며 원격 설정 파일 저장/서비스 기동은 하지 않는다. local CLI가 PATH/확인한 설치 정보에 없어 로컬 Compose 실행은 하지 못했으며 EC2의 실제 config 결과는 사용자 실행 대기다. 전체 회귀/서비스 테스트·AWS 조작·커밋/푸시는 하지 않았다.
+
+후속 사용자 응답으로 EC2 메모리 override의 `ISOLATION_CONFIG_OK`를 확인했다. 별도 프로젝트/loopback 포트·새 데이터 bind/비밀 사본·처리 비활성화 설정의 구문 확인 결과이며 실제 컨테이너 생성/서비스 기동·격리 복원/데이터 정합성 인수는 아니다. override는 표준입력으로만 전달했으므로 재사용 가능한 설정 파일은 아직 저장하지 않았다. 다음은 검증 설정을 파일로 정리하는 범위와 14단계 종료 검증 묶음(구버전 사본 기준 확인 → 후보 호환성 → 복귀 → 앱 전체 회귀)을 사용자에게 확인한 뒤 진행하는 일이다. 실제 EC2 원본 서비스 교체/metadata 승격은 별도이며 이 응답만으로 승인하지 않는다.
+
+## 14단계 교체 전 데이터 volume 백업 생성 — 2026-10-05
+
+후속 사용자 진행 요청으로 [기존 설정·이미지 복귀 자료 준비](DEPLOYMENT_REPLACEMENT.md)를 작성했다. 실제 비밀이 포함되는 설정 사본은 root 전용 새 로컬 폴더에만 보존하도록 범위를 분리했으며 원문 출력/채팅/Git/일반 S3 업로드를 하지 않는다. 아래 후속 사용자 결과로 설정 snapshot과 기존 이미지 save 완료를 확인했다. 현재 후보 적용·서비스 기동/실제 복원·전체 회귀를 시작하지 않았다.
+
+후속 사용자 결과: `ROLLBACK_DIR=/var/backups/fds-rollback-IkCTX2h5`, private-config.tar.gz/old-images.txt checksum 모두 OK, 설정 archive 3,206 bytes/mode 600, `ROLLBACK_CONFIG_OK`를 확인했다. 비밀/토큰/실제 env의 원문은 받거나 저장하지 않았으며 설정 archive는 S3 데이터 묶음과 분리해 EC2 로컬에만 둔다. 기존 이미지 자체의 save·재load/복귀 확인은 아직 미실행이며 다음은 inventory ID/중지 상태를 대조한 뒤 기존 이미지 5개를 별도 archive로 저장하는 일이다. 이 준비를 실제 서비스 복원 인수나 안전한 비밀 외부 보관 완료로 표시하지 않는다.
+
+추가 사용자 실행 결과: 같은 root 전용 디렉터리의 `old-images.tar`에 기존 이미지 5개 저장, 크기 548,211,712 bytes(약 523MiB)/mode 600, checksum OK 및 `OLD_IMAGE_BACKUP_OK`를 확인했다. 실행 명령은 설정/inventory checksum과 컨테이너 exited 상태·현재 이미지 ID의 inventory 일치를 먼저 확인하고 기존 태그로 `docker image save`를 수행한다. `tar -tf`와 `OLD_IMAGE_SHA256SUMS` 확인은 archive 생성/파일 무결성 증거이며 재load·실제 복원/rollback 성공을 의미하지 않는다. 이미지 archive/비밀 포함 설정 사본은 EC2 로컬에만 보관하며 호스트 소실 복구를 완료했다고 주장하지 않는다.
+
+다음 준비는 PC의 새 후보 묶음을 비공개 S3의 별도 새 객체로 전달한 뒤 EC2의 새 staging 디렉터리에서 무결성/native 식별·고지를 확인하는 일이다. 기존 설정/volume에 덮어쓰거나 서비스를 시작하지 않는다. 로컬 전달 후보 `build/deployment/candidate-20261005-091404-6cb40a8e/fds-candidate-deployment.tar.gz`를 다시 읽어 588,033,997 bytes, SHA-256 `eb1fb1f3d95248f84f0208851cf6ae74df1bdb9f2532838f89cd6028b7883508` 일치를 확인했다. 이 시점 후보의 S3 업로드/EC2 전달은 아직 사용자 실행 대기다.
+
+이번 기록 갱신 검증: 문서 3개 상대 파일 링크 139개/누락 0, `git diff --check` 통과. 로컬 후보 파일 hash 확인 외 build/scan·앱/통합 테스트·원격 서비스 조작·커밋/푸시는 하지 않았다. Markdown anchor/외부 링크 자동 검증은 포함하지 않는다.
+
+후속 사용자 확인: 새 후보 파일을 S3에 업로드했다고 응답했다. 안내한 대상 key는 `candidates/2026-10-05-091404-6cb40a8e/fds-candidate-deployment.tar.gz`다. 아직 객체의 실제 key/크기/암호화·EC2 재다운로드 hash를 확인한 출력은 받지 않았으므로 업로드 사용자 확인과 무결성 인수를 구분한다. 다음은 CloudShell에서 공개 차단/객체 크기·AES256 확인 후 15분 GET URL 생성, 이후 EC2 별도 staging 다운로드다. URL/자격 증명은 채팅이나 문서에 기록하지 않는다. 서비스 기동·원본 설정/데이터 교체·통합 테스트는 실행하지 않는다.
+
+사용자가 CloudShell 명령 안내 뒤 다운로드 URL을 복사했다고 응답했다. URL 원문과 자격 증명은 받지 않았으며 객체 검사 출력의 독립 확인으로 확대하지 않는다. 다음 사용자 실행 명령은 `/opt/fds-candidate-XXXXXXXX`의 새 root 전용 staging 디렉터리에만 다운로드하고 고정 SHA-256·gzip 무결성·크기/권한을 확인한다. 원본 배포 디렉터리 추출·Docker load/up·복원·서비스 검증은 포함하지 않는다. 실제 다운로드 결과는 아직 대기이며 이번 에이전트 작업은 문서 갱신과 `git diff --check`만 수행한다(새 상대 링크 없음).
+
+최신 사용자 결과: `CANDIDATE_DIR=/opt/fds-candidate-6tocAQfy`, 후보 archive checksum OK, 588,033,997 bytes/mode 600, `CANDIDATE_DOWNLOAD_OK`를 확인했다. 안내 명령의 고정 SHA-256·gzip 무결성 확인을 통과한 사용자 실행 결과이며 에이전트의 직접 AWS 검사 결과가 아니다. URL 원문은 받지 않았다. 다음은 이 staging 아래 새 root 전용 payload 디렉터리로만 추출하고 내부 checksum 22개/파일 23개를 확인하는 일이다. 현재 Docker image load·원본 배포 설정/volume 변경·서비스 기동·실제 복원/호환성 인수는 하지 않았다.
+
+후속 사용자 결과: `PAYLOAD_DIR=/opt/fds-candidate-6tocAQfy/payload-MEPR6RXm`, 내부 checksum 22개 모두 OK, `PAYLOAD_FILES=23` 및 `CANDIDATE_EXTRACT_OK`를 확인했다. 준비 폴더의 새 root 전용 payload에만 풀었으며 원본 배포 파일/실제 비밀/volume을 변경하지 않았다. 다음은 후보 archive 5개를 기존과 다른 새 태그로 Docker에 load하고 native ID/플랫폼을 기록하는 작업이다. 기존 태그가 이미 있으면 덮어쓰지 않고 중단하며 기존 서비스의 exited 상태도 먼저 확인한다. load는 서비스 기동/원본 데이터 연결이 아니며 native ID의 config/manifest 종류별 대조와 고지 검토·격리 복원 인수는 구분한다. 아직 load 실행 결과는 받지 않았다.
+
+- 사용자 SSM 실행 결과로 `/var/backups/fds-volumes-PHl2UdiL`에 `postgres.tar`·`redis.tar`·`kafka.tar`·`kafka-extra-data.tar` 생성, 4개 checksum OK와 `VOLUME_BACKUP_OK`를 확인했다. 명령은 기존 5개 컨테이너의 exited 상태, 실제 volume mountpoint, 해당 volume을 사용하는 실행 컨테이너 부재를 확인하고 새 디렉터리에 전체 데이터를 tar로 보존한다. 원본/이전 백업 삭제·덮어쓰기·서비스 기동은 포함하지 않는다.
+- 앞서 공유된 Kafka 종료 로그에서 broker SHUTDOWN/Raft graceful shutdown completed를 확인했다. 실제 백업은 사용자가 실행했으며 에이전트가 원격으로 직접 재검사한 결과가 아니다. tar 목록 확인과 checksum 재검사는 복원·앱 정합성 인수 또는 S3 외부 보관 성공을 의미하지 않는다.
+- 주 data volume 3개 외 Kafka `/var/lib/kafka/data`의 익명 volume도 별도 archive로 보존했다. 실제 DB_PASSWORD bind 및 Kafka secrets/config volume은 이 데이터 archive에 포함하지 않으며 원본 그대로 둔다. 설정·기존 이미지·필요한 비밀의 별도 안전한 보존은 전체 복귀 준비에서 구분한다.
+- 사용자 실행으로 같은 백업 디렉터리의 `fds-volumes.tar.gz` 생성과 `BACKUP_BUNDLE_OK`를 확인했다. 크기 9,780,866 bytes, mode 600, SHA-256 `42641b5ea2aabd7c1a5ad64e5c5208b4754dcf4a6fb816483e69f5893464606e`. 입력 4개 checksum 재확인 및 gzip 무결성 검사 경로를 통과했다. 이 묶음은 data archive 4개와 SHA256SUMS만 포함하며 기존 data archive를 그대로 보존한다.
+- 다음은 기존 비공개 S3 버킷의 새 backups 객체에 단기 PUT URL로 보관하고 객체 크기/암호화·재다운로드 SHA를 확인하는 일이다. URL/자격 증명은 채팅/Git에 기록하지 않는다. 아직 신규 S3 전송·복원·서비스 호환성/전체 회귀는 미실행이며 후자의 검증은 단계 종료 묶음에서 수행한다.
+- 후속 사용자 실행으로 `s3://fds-demo-artifacts-0/backups/2026-10-05/fds-volumes-9828adf8956349bd8ff22e916dc503f8.tar.gz` 업로드 HTTP=200/UPLOAD_OK를 확인했다. 업로드 명령은 위 고정 SHA-256을 재확인하고 AES256/If-None-Match:* 헤더를 사용한다. URL은 공유/저장하지 않는다. 객체의 실제 크기/암호화 및 재다운로드 hash 대조는 아직 미실행이며 다음 작업이다. 업로드 성공을 복원 성공으로 기록하지 않는다.
+- 추가 사용자 CloudShell 결과 `PUBLIC_ACCESS_BLOCK_OK`, `BYTES=9780866 ENCRYPTION=AES256`, `OBJECT_METADATA_OK`로 현재 공개 차단 4개 true와 위 신규 객체의 크기/암호화 일치를 확인했다. GET URL 원문은 받거나 저장하지 않았다. 다음은 새 root 전용 경로에 내려받아 원본 묶음 SHA-256·내부 archive 4개 checksum을 대조하는 작업이며 실제 DB/Redis/Kafka 복원/서비스 인수와 구분한다.
+- 최종 사용자 실행 결과: `/var/backups/fds-volumes-s3-verify-MAkadg00`의 재다운로드 묶음 SHA-256 OK, 크기 9,780,866 bytes/mode 600, 내부 `postgres.tar`·`redis.tar`·`kafka.tar`·`kafka-extra-data.tar` 모두 checksum OK와 `S3_VOLUME_BACKUP_VERIFY_OK`를 확인했다. 새 검증 폴더에는 wrapper 묶음과 data archive만 풀었고 DB/Redis/Kafka를 기동하거나 실제 volume에 복원하지 않았다.
+- 현재 완료 범위는 교체 전 **데이터 백업 생성·외부 보관·파일 무결성 확인**이다. 기존 설정/이미지/필요한 비밀의 안전한 보존과 native 후보 식별, 실제 격리 복원·서비스 호환성/복귀·최종 라이선스/전체 회귀는 별도 인수다. 원본 volume·이전 DB dump·새 백업/검증본은 모두 보존한다. 에이전트는 로컬 문서만 갱신했으며 Git 커밋/푸시·직접 AWS 조작·서비스 기동을 하지 않았다.
+- 마무리 문서 5개 상대 파일 링크 218개/누락 0, `git diff --check` 통과. 외부 URL/Markdown anchor 자동 검증·추가 build/scan·앱 테스트는 하지 않았다. 다음은 설정/기존 이미지 복귀 자료 및 후보 native 식별/고지 확인과 원본 비공유 격리 복원 준비이며 실제 서비스 호환성/복귀·전체 회귀는 단계 종료 검증에 모아 수행한다.
+
+## 14단계 후보 유지보수 기준 정리 — 2026-10-05
+
+후속 원격 준비 확인: 사용자가 EC2/SSM 재접속 후 공유한 출력에서 기존 5개 컨테이너는 exited다. PG/Redis exit 0, Kafka exit 143이며 3개 모두 OOM=false. 첨부 Kafka 로그의 broker SHUTDOWN 및 Raft graceful shutdown completed를 확인했다. 복원/데이터 정합성까지 검증한 결과는 아니다. 주 volume은 `fds-demo_postgres-data`·`fds-demo_redis-data`·`fds-demo_kafka-data`이며 Kafka log 목적지는 `/tmp/kraft-combined-logs`다. `/var/lib/kafka/data`의 추가 익명 volume도 존재해 별도 보존 대상으로 취급한다. 사용자 출력의 여유 공간은 24GiB, 크기는 PG 약 71MiB·Redis 28KiB·Kafka 4MiB·추가 data 4KiB다. volume 백업 생성/복원은 아직 미완료이며 다음은 중지 상태를 재확인하고 새 비공개 백업 디렉터리에 원본을 변경하지 않는 복사다. 실제 DB_PASSWORD bind와 Kafka secrets/config volume은 이 데이터 백업과 구분하며 삭제하지 않는다.
+
+- [유지보수/전달 범위](CANDIDATE_MAINTENANCE.md)를 작성했다. 서비스별 공식 공지 추적, 자체 zlib 수동 advisory 매핑, Kafka 29 JAR inventory/lock 관리, vendor 수정 포함 시 공식 이미지 복귀 조건, 배포/재개 직전 재검토 기준을 정리했다. 자동 감시·상시 SLA나 새 보안 예외를 추가하지 않았다.
+- Redis 7.4.11의 해당 태그 LICENSE와 공식 버전별 안내, zlib·Apache 2.0·Nginx·PostgreSQL 공식 고지 조건을 조회했다. Redis 7.4의 RSALv2/SSPLv1과 8의 AGPL 선택을 구분한다. 라이선스 선택/상용 재배포를 대신 승인하거나 전체 OS/JRE/전이 의존성의 법적 적합성을 검증했다고 표시하지 않는다. 실제 archive 고지 검토는 최종 전달 전 남는다.
+- 교체 문서의 오래된 “소스 커밋 연결 미완료” 현재형을 `758726d`/별도 receipt 완료로 바로잡았다. 원본 후보 묶음·당시 문서는 수정/재압축하지 않았다.
+- 이번에는 문서만 변경했다. 이미지 build/scan·단위/통합/Testcontainers/전체 빌드·Git 커밋/푸시·AWS 조회/EC2 기동·서비스 stop/copy·데이터/비밀 변경은 하지 않았다. EC2 실행/SSM 접속 상태는 사용자 확인 대기다. 다음은 실행 중인 서버의 읽기 전용 상태/volume 식별이며 중지 상태라면 임의로 켜지 않는다.
+- 문서 확인: 변경 문서 6개 상대 파일 링크 245개/누락 0, `git diff --check`와 새 문서 끝 공백 검사 통과. 웹 조회는 공식 license 문서 확인에 한정했으며 신규 advisory 전체 조사/새 이미지 scan·Markdown anchor 자동 검증은 하지 않았다.
 
 ## 14단계 배포 소스 커밋·교체 전 백업 준비 — 2026-10-05
 
@@ -1166,7 +1231,7 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 
 ## 다음 작업
 
-가장 가까운 작업은 통과한 후보의 **유지보수/라이선스 경계 인수·교체 직전 DB/Redis/Kafka 일관된 백업 준비**다. 배포 소스 로컬 커밋/receipt 연결은 완료했고 GitHub 푸시는 하지 않았다. 원격 재개 시 상태·volume/metadata/offset을 먼저 읽기 전용으로 확인한다. 후보 구현 완료/진행 동의는 실제 EC2 원본 volume 연결·metadata 승격 동의가 아니다. 서비스/기존 KRaft 사본·앱 경로 인수는 단계 종료 검증에서 수행한다.
+가장 가까운 작업은 **구문 확인한 격리 설정의 파일화와 14단계 종료 검증 묶음의 진행 범위 확인**이다. 원본과 분리한 데이터/설정 사본, 메모리 override의 구문 확인까지 완료했지만 실행 설정 파일 저장·컨테이너 생성/서비스 기동·실제 복원/호환성 인수는 하지 않았다. 전체 라이선스 인수·비밀 사본의 호스트 밖 암호화 보관·실제 finalized features/consumer offset 의미 확인·서비스/기존 KRaft 사본·복귀/앱 경로 인수는 별도 미완료다. 서비스 검증은 단계 종료에 모으며 준비 완료/진행 동의는 실제 EC2 원본 volume에 후보 연결·metadata 승격 동의가 아니다. GitHub 푸시도 하지 않았다.
 
 14단계의 배포·기능/재기동·DB 복원/S3 백업 확인은 완료했다. 다음 순서는 **인프라 이미지 보안 대응 → 최종 이미지/커밋·digest 연결 → 호환성·교체/rollback 인수 → 보관/비용/정리 정책 → 대단계 종료 검증·면접 복습**이다. 상세한 완료/미완료와 각 작업의 완료 기준은 [14단계 상세 진행 정리](STAGE_14_STATUS.md)를 따른다. 전체 `clean build` 전 Git 제외 `build/`의 검사 증거를 별도 보존한다.
 

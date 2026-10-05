@@ -1,5 +1,9 @@
 # Realtime Transfer FDS
 
+14단계 최신 백업(2026-10-05): 중지된 PostgreSQL·Redis·Kafka 데이터 archive 4개를 보존하고 비공개 S3/AES256·재다운로드 및 내부 checksum 일치까지 확인했습니다. [실제 결과와 다음 작업](docs/PROGRESS.md)을 따릅니다. 저장소 격리 복원·새 이미지 호환성/rollback·EC2 교체는 미완료입니다.
+
+14단계 후속 준비(2026-10-05): [후보 이미지 유지보수 기준](docs/CANDIDATE_MAINTENANCE.md)을 작성했습니다. 자체 패치/JAR 추적과 라이선스 확인 경계를 정리했으며, 다음은 서버 상태를 확인한 뒤 교체 전 백업 준비입니다. 실제 백업·교체나 이미지 공개 재배포 승인은 아닙니다.
+
 14단계 최신 준비(2026-10-05): clean 앱/이미지 5개 후보에 이어 배포 소스를 로컬 커밋 `758726d`로 기록하고 기존 묶음 구성 6개의 SHA-256을 대조한 [별도 출처 receipt](docs/CANDIDATE_BUNDLE.md)를 생성했습니다. [백업 체크리스트](docs/DEPLOYMENT_REPLACEMENT.md)도 준비했습니다. GitHub 푸시·실제 백업/복원·유지보수/호환성/rollback·EC2 교체 인수는 남았습니다. 원격 서버는 변경하지 않았습니다.
 
 14단계 최신 구성 준비(2026-10-05): 검사한 인프라 후보 4개를 별도 Compose override에 연결하고 식별값/증거 확인과 [교체·복귀 기준](docs/DEPLOYMENT_REPLACEMENT.md)을 작성했습니다. 실제 EC2는 그대로이며 clean 앱/새 전달 묶음·데이터 호환성·rollback 및 단계 종료 검증은 남았습니다.
@@ -131,6 +135,8 @@ $env:REDIS_URL = "redis://redis.example:6379"
 5. [설계 결정](docs/DECISIONS.md)
 6. [API 명세](docs/API_SPEC.md)
 7. 아래 표에서 복습할 단계의 면접 가이드
+
+14단계의 EC2 사본 검증을 다른 PC나 Claude에서 이어갈 때는 위 문서 뒤에 [Claude/Codex 인수인계](docs/CLAUDE_HANDOFF.md)를 읽습니다. 이 문서는 원본 EC2 보호 범위, 보존한 백업·사본, 실제 완료/미완료와 다음 검증 순서를 구분합니다.
 
 ## 단계별 복습 및 면접 질문
 
