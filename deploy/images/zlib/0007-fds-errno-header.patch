@@ -1,0 +1,9 @@
+--- a/gzguts.h
++++ b/gzguts.h
+@@ -107,3 +107,6 @@
++/* FDS Linux/musl backport: define errno constants before BLOCKED(). */
++#include <errno.h>
++
+ #ifdef EAGAIN
+ #  ifdef EWOULDBLOCK
+ #    define BLOCKED(e) ((e) == EAGAIN || (e) == EWOULDBLOCK)

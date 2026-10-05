@@ -1,5 +1,66 @@
 # 설계 결정
 
+## 커밋 연결은 원본 후보를 고치지 않는 별도 receipt로 기록 — 2026-10-05
+
+기존 후보 archive와 당시 문서/manifest를 보존하고, 후속 로컬 커밋의 배포 구성과 실제 tar 구성의 SHA-256을 대조하는 별도 출처 receipt를 남긴다. recipe/lock/patch도 커밋 source archive에 포함한다. 이는 나중에 버전 관리한 recipe와 산출물을 연결하는 기록이며 커밋 당시 CI 빌드/서명 attestation은 아니다. 동일 중단 시점의 PG·Redis·Kafka 백업/복원은 별도 인수다. GitHub 푸시·원격 기동·원본 copy를 자동 수행하지 않는다. [사용법](CANDIDATE_BUNDLE.md), [백업 준비](DEPLOYMENT_REPLACEMENT.md)를 따른다.
+
+## clean 앱 provenance와 미커밋 배포 묶음 구분 — 2026-10-05
+
+미커밋 작업 트리를 clean으로 표시하거나 local-dirty 이미지에 SHA 태그만 붙이지 않는다. 기존 테스트/CI 커밋과 앱 빌드 입력이 같음을 확인하고 해당 커밋의 필요한 파일만 격리 사본으로 추출해 새 앱을 빌드·검사했다. 새 exporter는 앱 config/label·재생성한 커밋 tar/보고서·기존 후보 archive hash를 대조한 뒤 허용 파일만 복사한다.
+
+앱은 clean 커밋에 연결됐지만 배포/인프라 recipe·exporter/문서는 미커밋이므로 후보 묶음 manifest에 그 상태와 파일 hash를 기록한다. 패키징 성공을 전체 소스 확정·native import·서비스/데이터/rollback 인수로 해석하지 않는다. 이전 exporter·local-dirty/이전 후보/증거는 보존하고 실제 env/비밀·서버/volume·AWS를 건드리지 않는다. [새 묶음 범위](CANDIDATE_BUNDLE.md)를 따른다.
+
+## 14단계 후보 opt-in과 교체 준비 분리 — 2026-10-05
+
+기존 배포 Compose는 보존하고 별도 override에서 검사한 4개 인프라 이미지/pull 금지만 선택한다. 로컬 mutable 태그의 drift를 막기 위해 manifest의 Desktop index와 검사 archive/report checksum·config를 preflight로 대조한다. index/manifest/config를 혼동하지 않으며 native EC2 import 검증은 후속으로 남긴다. 로컬 구성 연결이 실제 데이터 이관이나 보안/라이선스 인수 완료를 뜻하지 않는다.
+
+교체는 동일 유지보수 시점의 전체 데이터 백업과 원본 비공유 사본의 기동/복귀 확인을 선행한다. 기존 PG dump는 Kafka/Redis 복원을 대신하지 않는다. metadata/features 승격은 broker 교체와 분리하고 새 데이터가 기록된 뒤 태그만 되돌리는 것을 rollback으로 간주하지 않는다. 앱 clean commit/최종 전달 묶음과 실제 인수는 미완료다. [구성과 교체·복귀 기준](DEPLOYMENT_REPLACEMENT.md)을 따른다.
+
+## 14단계 Kafka 4.2.2 후보 구현과 보안/서비스 인수 분리 — 2026-10-05
+
+사용자의 후보 작성·검사 진행 요청으로 4.2.2 공식 배포본 기반의 별도 후보를 만들었다. broker/실행 경로와 라이선스를 보존하고 검토한 Temurin 21 Noble, Jetty 12.0.38/Jackson 2.21.7 계열을 사용했다. Jetty가 가져오는 SLF4J2 API와 원본 1.7 Log4j binding 불일치는 빠른 smoke에서 실패로 드러났고 API와 slf4j2 binding을 함께 보완했다. 단일 제공자/legacy 부재, JSON/YAML/Jetty·압축 네이티브 왕복·Kafka CLI와 strict lock/checksum build를 확인했다.
+
+후보의 Grype high gate exit 0/Critical 0·High 0을 확인했으며 Medium 이하 경고·독립 서명/재배포 라이선스·서비스/기존 KRaft 데이터/rollback 인수는 남는다. 보안 scanner 통과와 실제 EC2 전환을 분리한다. 기존 3.9.2 후보/증거·실제 Compose와 앱 client/테스트 설정은 보존했다. metadata/features 승격은 하지 않았다. [후보 구성/한계](../deploy/images/kafka4.README.md), [식별값과 결과](STAGE_14_IMAGE_SCAN.md)를 따른다.
+
+## 14단계 Kafka 4.x 전환 검토 결과 — 2026-10-05
+
+major 업그레이드 검토에 동의받았으며 4.2.2를 우선 후보로 제안한다. 공식 지원 목록과 4.3.1/4.2.2 source 의존성을 비교했을 때 4.2.2가 더 최근 Jackson/JLine/Jetty 수정 버전을 포함한다. 그러나 Jetty 12.0.37에도 알려진 High 영향이 남아 후보 보완/재검사가 필요하다. 최종 버전·보안 승인·서비스 호환성을 확정하지 않았고 기존 3.9.2 후보/EC2는 그대로다. [검토 출처와 다음 범위](PROGRESS.md)를 따른다.
+
+기존 정적 KRaft quorum/cluster ID/node ID/log dir를 보존하고 broker 교체와 metadata/features 승격을 분리한다. 새 quorum/그룹 기능과 앱 client major를 동시에 전환하지 않는다. 단일 broker의 중단, Kafka volume 별도 백업·격리 사본/rollback, 실제 4.x 대상 단계 종료 테스트가 필요하다. PostgreSQL 백업을 Kafka 백업으로 취급하지 않는다. 이번 동의는 검토 범위이며 실제 EC2 교체나 metadata 승격을 실행하지 않았다.
+## 14단계 Kafka 정렬된 Java 후보와 Jetty 결정 경계 — 2026-10-05
+
+Kafka 3.9.2 broker를 유지하고 별도 Gradle resolver로 관련 계열/전이 의존성을 정렬했다. ZooKeeper의 SLF4J 2 요구와 경쟁 Logback 제공자를 함께 처리한다. artifact 이름이 같은 다른 group은 Maven 좌표로 구분한다. strict lock/checksum, 이미지 inventory와 라이선스 보존을 추가했고 짧은 오프라인 확인은 통과했다. 첫 checksum은 Maven Central HTTPS 관측값이지 독립 서명 검증은 아니다.
+
+Critical/High 1/20 → 0/2로 개선했으나 Jetty 9.4 공개 수정 artifact 부재/커뮤니티 지원 종료 때문에 gate 실패를 유지한다. 지원 Kafka/의존성 계열 전환 또는 backport/지원 artifact 방식을 결정해야 한다. Kafka major 전환이나 유료 도입은 자동 수행하지 않으며 기존 KRaft/앱 호환성과 rollback 계획이 필요하다. JAR 제거/ignore/VEX로 통과를 만들지 않는다. [출처·구성·한계](../deploy/images/kafka.README.md), [검사 결과](STAGE_14_IMAGE_SCAN.md)를 따른다. EC2는 변경하지 않았다.
+
+## 14단계 Kafka OS/JRE와 Java 보완 분리 — 2026-10-05
+
+빠른 최소 보완으로 공식 Kafka 3.9.2 배포 파일/Java 라이브러리와 wrapper를 유지하면서 runtime만 검토한 Temurin 21 Noble로 바꿨다. 플랫폼/JRE 종속 CDS 파일/옵션은 재사용하지 않는다. 오프라인 CLI 버전 확인은 통과했고 scan의 Critical/High는 15/108 → 1/20으로 감소했지만 gate 실패다. 남은 Java 매칭은 정렬된 수정 의존성·전이 의존성/라이선스·바이너리 검토로 후속 대응하며 무작위 단일 JAR 교체로 처리하지 않는다. 실제 KRaft metadata/데이터 호환성은 단계 종료 교체 인수에 남기고 EC2에 적용하지 않았다. [후보 구현과 범위](../deploy/images/kafka.README.md), [검사 결과](STAGE_14_IMAGE_SCAN.md)를 따른다.
+
+## 14단계 zlib backport 후보의 판정 경계 — 2026-10-05
+
+공식 tarball과 6개 gzip patch를 checksum으로 고정하고 별도 fds-zlib 패키지를 작성했다. 짧은 원본 실패/수정본 통과 검증에서 관측한 Linux/musl errno 헤더 순서 문제는 자체 patch로 보완했다. Nginx·Redis·PostgreSQL 후보 build/scan은 통과했지만 이름이 다른 자체 패키지의 advisory 인식 공백을 검사 통과로 숨기지 않는다. 소스·회귀 근거와 유지보수/공식 패키지 복귀 정책을 별도로 인수해야 한다. 자동 ignore/VEX/gate 완화와 EC2 적용은 하지 않았다. [출처와 한계](../deploy/images/zlib/README.md), [검사 식별값](STAGE_14_IMAGE_SCAN.md)을 따른다. 다음은 같은 Kafka major의 OS/JRE·정렬된 의존성 보완이며, 단일 JAR 덮어쓰기를 전체 대응으로 보지 않는다.
+
+## 14단계 인프라 보안 후보 범위 — 2026-10-05
+
+후속 요청에 따라 서비스 major를 유지하는 Nginx/Redis 파생 후보부터 작성·빌드했다. 공식 amd64 digest와 검토한 Alpine 패키지 revision을 고정하고 서명 검증을 유지한다. build context는 deploy/images로 제한하고 실제 배포 secrets를 전달하지 않는다. 전체 기반을 edge로 바꾸거나 단일 Java JAR를 임의 덮어쓰지 않는다.
+
+pcre2/OpenSSL 매칭 제거를 archive 검사로 확인했으나 두 후보 모두 zlib High 1건으로 gate 실패다. 배포 구성은 아직 기존 이미지를 사용하며 실제 적용 정책 확정이나 기능 호환성 검증 완료를 뜻하지 않는다. zlib는 upstream 공식 수정 커밋을 확인했으므로 배포판 수정 버전 부재와 구분한다. backport 패키징/검증과 Kafka OS/JRE·정렬된 의존성이 다음 보완 범위이며 보안 정책 예외는 추가하지 않았다. [후보 빌드](../deploy/images/README.md), [결과와 근거](STAGE_14_IMAGE_SCAN.md)를 따른다.
+
+## 14단계 접근 제한 EC2 배포 구성 — 2026-10-04
+
+사용자와 단일 서울 EC2/Ubuntu 24.04 x86_64, 도메인 없는 SSM 접근과 실습 시에만 실행하는 크레딧 운영을 선택했다. Nginx는 host loopback 8080만 공개하고 앱/DB/Redis/Kafka는 컨테이너 내부에서 통신한다. SSM 터널을 인터넷의 공개 HTTP나 Nginx HTTPS 완료로 표현하지 않는다. 단일 호스트의 가용성 한계와 디스크 보관 비용은 유지한다.
+
+로컬/일회성 smoke와 별도 `fds-demo` 프로젝트·DB/volume을 사용한다. 앱은 검증 후 전달한 이미지로만 실행하고 자동 build/latest pull을 하지 않는다. DB 비밀번호와 역할 해시는 Compose file secrets + Spring configtree로 전달한다. 일반 Compose는 bind mount이므로 호스트 파일 소유권/권한을 설정하며 root/Docker 관리자에 대한 비밀 격리를 보장하지 않는다. 저장소와 안내에는 실제 비밀이 없다.
+
+초기 Consumer/FDS/자동 복구는 false, 알림과 수동 명령은 false다. Topic 사전 준비·새 합성 데이터 확인 후 처리 기능을 명시적으로 활성화한다. Kafka 보존은 partition당 256MiB 한도를 추가하므로 7일/14일보다 빠른 삭제가 가능하다. Redis AOF/everysec와 noeviction을 사용하지만 이력 유실과 자원 한계를 별도로 관측한다. named volume 보존과 백업을 구분한다.
+
+이번에는 배포 설정과 [실행 안내](EC2_DEPLOYMENT.md)를 작성하고 정적 확인만 한다. 실제 이미지 전달/기동·infra digest/보안 검사·터널/API·재시작·백업/복원/rollback·비용 알림과 전체 단계 종료 검증은 후속이다. 기존 앱/CI·로컬 설정·실제 비밀·DB·Slack은 변경하지 않는다.
+
+전달은 기존 인수 로컬 이미지의 `docker save` 묶음 → 사용자 비공개 S3 업로드 → 짧은 수명의 presigned URL → SSM 다운로드/체크섬 대조/`docker load`로 정한다. EC2 역할의 S3 권한 확대·SSH 인바운드·장기 access key를 추가하지 않는다. `local-dirty` revision과 실제 config digest를 기록하여 clean CI SHA 이미지로 가장하지 않는다. Desktop index ID와 Linux config ID를 구분하며 기존 보안 보고서 대조는 새로운 스캔이 아니다. 익명 health probe와 인증이 필요한 readiness 확인을 분리하고 토큰을 healthcheck에 넣지 않는다.
+
+이후 사용자 EC2 첫 기동에서 Kafka volume 권한 누락을 발견했다. 대상 mount를 먼저 확인하고 broker 중지 뒤 네트워크 없는 일회성 root 도구로 volume 최상위 디렉터리만 1000:1000/0750으로 준비한다. broker를 상시 root로 전환하거나 재귀 chown·데이터 삭제/재format을 하지 않는다. [배포 안내](EC2_DEPLOYMENT.md)에 새 배포의 create/권한 준비 순서를 기록했으며 실제 권한 복구와 첫 HTTP 200/UP은 사용자 결과로 확인했다. 모든 환경에서 새 절차를 재현했다는 의미는 아니다.
+
 ## 13-5 보안 패치와 검사 환경 대조 — 2026-10-04
 
 사용자 승인으로 Boot 3.5.16을 유지하면서 Tomcat 10.1.60, Jackson BOM 2.21.7, Netty 4.1.137.Final, PostgreSQL JDBC 42.7.12를 관리 속성으로 지정했다. 취약점 수정 때문에 Boot 4로 전환하거나 개별 전이 모듈만 강제하지 않는다. Boot BOM이 수정본을 포함하면 override 제거 여부를 검토한다. JAR 실제 버전·전체 회귀 819개·격리 이미지 기동을 재검증했다.

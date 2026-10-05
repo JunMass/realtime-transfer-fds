@@ -8,6 +8,9 @@ bin/
 .vscode/
 
 .env
+deploy/deployment.env
+deploy/secrets/
+deploy/credentials/
 *.log
 
 .DS_Store

@@ -1,0 +1,48 @@
+{
+  "formatVersion": 1,
+  "status": "LOCAL_CANDIDATES_NOT_DEPLOYMENT_ACCEPTED",
+  "recordedAt": "2026-10-05",
+  "platform": "linux/amd64",
+  "images": [
+    {
+      "service": "nginx",
+      "reference": "realtime-transfer-fds/nginx:candidate-20261005-zlib",
+      "desktopImageId": "sha256:b05d1c65b730054edb8e4e5630d33ea14b99c32914338489484ad2e0d15fb669",
+      "configDigest": "sha256:1c160156b90a3f9f17f119fd5cbd083d0898e100eb1b4b49a1b41e5480ff3728",
+      "archive": "build/stage14-evidence/20261005-zlib-backport/source/nginx.tar",
+      "archiveSha256": "568ea4d4c528f897d05bbd0a7e34cbc63af7604c8ef5d24b7e2df523fdaae665",
+      "report": "build/stage14-evidence/20261005-zlib-backport/reports/nginx.json",
+      "reportSha256": "204102584e4196fc667da303abcd8a43eda2b067621aa50cbb74c980fd9f7129"
+    },
+    {
+      "service": "postgres",
+      "reference": "realtime-transfer-fds/postgres:candidate-20261005-zlib",
+      "desktopImageId": "sha256:82d5fd61eff0ac13b0bd16febb3ce2cdb9b87fad496c6337fdc8a4a77458d58d",
+      "configDigest": "sha256:e64d68e8da9278200ec9115d2ccc170bef81395a7f36e9976032d0ad4c161c8b",
+      "archive": "build/stage14-evidence/20261005-zlib-backport/source/postgres.tar",
+      "archiveSha256": "2680bf957a2d4f1b166908c2d5efcd025ab1ec3533cdb71d1118b918befeeccd",
+      "report": "build/stage14-evidence/20261005-zlib-backport/reports/postgres.json",
+      "reportSha256": "6665dc6a2568b9064f41bfa94377fbd0bdb5cff1990365599e62e536bdc691a1"
+    },
+    {
+      "service": "redis",
+      "reference": "realtime-transfer-fds/redis:candidate-20261005-zlib",
+      "desktopImageId": "sha256:64dcab0ffdf3ef1b5ff70028e4b4493aacb9b07b2e60e62237669e6c5b461c04",
+      "configDigest": "sha256:5f17b96cbe008acf4078323cd59add6301979b4ab3a0ea4f8cd8633e279d561a",
+      "archive": "build/stage14-evidence/20261005-zlib-backport/source/redis.tar",
+      "archiveSha256": "4cb9d41c25b22c1b6fe43b7452995e9df035546b59416d694286413591ca6e27",
+      "report": "build/stage14-evidence/20261005-zlib-backport/reports/redis.json",
+      "reportSha256": "b45f9f738fd52930510553fccf832d7d1b6b1a2ad0b4202c7af547643c419cfa"
+    },
+    {
+      "service": "kafka",
+      "reference": "realtime-transfer-fds/kafka:candidate-20261005-4.2.2",
+      "desktopImageId": "sha256:9a2a224c4ddefce52fac41fb073d3323be0edb231e06c687d83f3fcc209fe025",
+      "configDigest": "sha256:1bc282833bc40254fca0e41c9a523f87ce3970ec43b814a28f946c795ef32313",
+      "archive": "build/stage14-evidence/20261005-kafka4/source/kafka.tar",
+      "archiveSha256": "5383af9bbe6b7080fbe30a8c8aaaacb29e5db8e403b07ebf6afe509b27e29741",
+      "report": "build/stage14-evidence/20261005-kafka4/reports/kafka.json",
+      "reportSha256": "d4e630bb41621c206e8c71d13b4046229edf633fa9c6b1ce494d8187107562f0"
+    }
+  ]
+}

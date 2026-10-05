@@ -1,0 +1,118 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+import groovy.json.JsonOutput
+import org.gradle.util.internal.VersionNumber
+
+// Candidate repack only. Broker artifacts stay at Kafka 4.2.2; no running metadata changes.
+repositories { mavenCentral() }
+configurations { patched }
+dependencyLocking {
+    lockAllConfigurations()
+    lockMode = LockMode.STRICT
+}
+
+def original = file('/original/libs')
+def originalJars = original.listFiles().findAll { it.name.endsWith('.jar') }
+def originalRecords = originalJars.collect { jar ->
+    def match = jar.name =~ /^(.+?)-(\d.+)\.jar$/
+    if (!match.matches()) throw new GradleException('Unrecognized JAR: ' + jar.name)
+    def record = [name: match[0][1], version: match[0][2], file: jar.name, group: null]
+    new ZipFile(jar).withCloseable { zip ->
+        zip.entries().each { entry ->
+            if (entry.name.startsWith('META-INF/maven/') && entry.name.endsWith('/pom.properties')) {
+                def properties = new Properties()
+                zip.getInputStream(entry).withCloseable { properties.load(it) }
+                if (properties.getProperty('artifactId') == record.name)
+                    record.group = properties.getProperty('groupId')
+            }
+        }
+    }
+    record
+}
+// Distinct groups can legitimately share a filename prefix (metrics-core).
+def oldVersions = originalRecords.groupBy { it.name }.findAll { name, records -> records.size() == 1 }
+    .collectEntries { name, records -> [(name): records[0].version] }
+configurations.patched.resolutionStrategy.eachDependency { details ->
+    // Keep the higher original version of unrelated transitive modules.
+    def previous = oldVersions[details.requested.name]
+    if (previous && details.requested.version &&
+        !(details.requested.group.startsWith('com.fasterxml.jackson') ||
+          details.requested.group in ['io.netty', 'org.eclipse.jetty', 'org.jline',
+                                      'org.apache.zookeeper', 'org.slf4j', 'org.codehaus.plexus']) &&
+        VersionNumber.parse(previous) > VersionNumber.parse(details.requested.version)) {
+        details.useVersion(previous)
+    }
+}
+
+dependencies {
+    patched 'org.slf4j:slf4j-api:2.0.17'
+    patched 'org.apache.logging.log4j:log4j-slf4j2-impl:2.25.5'
+    patched enforcedPlatform('com.fasterxml.jackson:jackson-bom:2.21.7')
+    patched enforcedPlatform('org.eclipse.jetty:jetty-bom:12.0.38')
+    patched 'com.fasterxml.jackson.core:jackson-annotations:2.21'
+    ['core', 'databind'].each { patched "com.fasterxml.jackson.core:jackson-$it:2.21.7" }
+    ['csv', 'yaml'].each { patched "com.fasterxml.jackson.dataformat:jackson-dataformat-$it:2.21.7" }
+    patched 'com.fasterxml.jackson.datatype:jackson-datatype-jdk8:2.21.7'
+    ['base', 'json-provider'].each {
+        patched "com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-$it:2.21.7"
+    }
+    ['blackbird', 'jakarta-xmlbind-annotations'].each {
+        patched "com.fasterxml.jackson.module:jackson-module-$it:2.21.7"
+    }
+    ['alpn-client', 'client', 'http', 'io', 'security', 'server', 'session', 'util'].each {
+        patched "org.eclipse.jetty:jetty-$it:12.0.38"
+    }
+    ['servlet', 'servlets'].each {
+        patched "org.eclipse.jetty.ee10:jetty-ee10-$it:12.0.38"
+    }
+}
+
+tasks.register('assembleCandidate') {
+    doLast {
+        def out = file('/out/kafka')
+        copy { from '/original'; into out }
+        def libs = new File(out, 'libs')
+        def records = []
+        def identities = [] as Set
+        configurations.patched.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+            def module = artifact.moduleVersion.id
+            if (module.version.endsWith('-SNAPSHOT')) throw new GradleException('Snapshot rejected')
+            def identity = "${module.group}:${artifact.name}:${artifact.classifier ?: ''}"
+            if (!identities.add(identity)) throw new GradleException('Duplicate resolved artifact')
+            def old = originalRecords.findAll { it.name == artifact.name &&
+                (it.group == module.group || (it.group == null && oldVersions.containsKey(it.name))) }
+                .collect { new File(libs, it.file) }.findAll { it.exists() }
+            // Jetty 12 requires SLF4J 2. Replace the 1.7 binding, not just its API.
+            if (artifact.name == 'log4j-slf4j2-impl') {
+                old.addAll(originalRecords.findAll { it.name == 'log4j-slf4j-impl' }
+                    .collect { new File(libs, it.file) }.findAll { it.exists() })
+            }
+            old.each { if (!it.delete()) throw new GradleException('Cannot remove candidate JAR') }
+            copy { from artifact.file; into libs }
+            def hash = MessageDigest.getInstance('SHA-256').digest(artifact.file.bytes).encodeHex().toString()
+            records.add([group: module.group, artifact: artifact.name, version: module.version,
+                         classifier: artifact.classifier, file: artifact.file.name, sha256: hash,
+                         replaced: old.collect { it.name }])
+            // Preserve redistribution notices without editing upstream license text.
+            def notices = new File(out, "dependency-notices/${artifact.file.name}")
+            new ZipFile(artifact.file).withCloseable { zip ->
+                zip.entries().each { entry ->
+                    if (!entry.directory && entry.name.toUpperCase() ==~
+                        /(?:META-INF\/)?(?:LICENSE|NOTICE|COPYING)(?:[._-][A-Z0-9-]+)*\.(?:TXT|MD)|(?:META-INF\/)?(?:LICENSE|NOTICE|COPYING)/) {
+                        def target = new File(notices, entry.name)
+                        target.parentFile.mkdirs()
+                        zip.getInputStream(entry).withCloseable { target.bytes = it.bytes }
+                    }
+                }
+            }
+        }
+        records.sort { a, b -> a.file <=> b.file }
+        new File(out, 'DEPENDENCY_OVERRIDES.json').text = JsonOutput.prettyPrint(JsonOutput.toJson(records)) + '\n'
+        new File(out, 'LICENSE-OVERRIDES.txt').text =
+            'FDS security candidate, not an official Apache Kafka release.\n' +
+            'Original LICENSE/NOTICE retained. Updated artifacts and SHA-256: DEPENDENCY_OVERRIDES.json.\n' +
+            'Updated JAR license/notice texts remain inside JARs and in dependency-notices/.\n' +
+            'Kafka major transition and service/data compatibility acceptance remain pending.\n'
+        println "RESOLVED_ARTIFACTS=${records.size()}"
+    }
+}

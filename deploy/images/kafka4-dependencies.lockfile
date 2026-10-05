@@ -1,0 +1,35 @@
+# This is a Gradle generated file for dependency locking.
+# Manual edits can break the build and are not advised.
+# This file is expected to be part of source control.
+com.fasterxml.jackson.core:jackson-annotations:2.21=patched
+com.fasterxml.jackson.core:jackson-core:2.21.7=patched
+com.fasterxml.jackson.core:jackson-databind:2.21.7=patched
+com.fasterxml.jackson.dataformat:jackson-dataformat-csv:2.21.7=patched
+com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.21.7=patched
+com.fasterxml.jackson.datatype:jackson-datatype-jdk8:2.21.7=patched
+com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-base:2.21.7=patched
+com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-json-provider:2.21.7=patched
+com.fasterxml.jackson.module:jackson-module-blackbird:2.21.7=patched
+com.fasterxml.jackson.module:jackson-module-jakarta-xmlbind-annotations:2.21.7=patched
+com.fasterxml.jackson:jackson-bom:2.21.7=patched
+com.sun.activation:jakarta.activation:2.0.1=patched
+jakarta.activation:jakarta.activation-api:2.1.0=patched
+jakarta.servlet:jakarta.servlet-api:6.0.0=patched
+jakarta.xml.bind:jakarta.xml.bind-api:3.0.1=patched
+org.apache.logging.log4j:log4j-api:2.25.5=patched
+org.apache.logging.log4j:log4j-core:2.25.5=patched
+org.apache.logging.log4j:log4j-slf4j2-impl:2.25.5=patched
+org.eclipse.jetty.ee10:jetty-ee10-servlet:12.0.38=patched
+org.eclipse.jetty.ee10:jetty-ee10-servlets:12.0.38=patched
+org.eclipse.jetty:jetty-alpn-client:12.0.38=patched
+org.eclipse.jetty:jetty-bom:12.0.38=patched
+org.eclipse.jetty:jetty-client:12.0.38=patched
+org.eclipse.jetty:jetty-http:12.0.38=patched
+org.eclipse.jetty:jetty-io:12.0.38=patched
+org.eclipse.jetty:jetty-security:12.0.38=patched
+org.eclipse.jetty:jetty-server:12.0.38=patched
+org.eclipse.jetty:jetty-session:12.0.38=patched
+org.eclipse.jetty:jetty-util:12.0.38=patched
+org.slf4j:slf4j-api:2.0.17=patched
+org.yaml:snakeyaml:2.5=patched
+empty=

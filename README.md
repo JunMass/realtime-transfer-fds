@@ -1,5 +1,13 @@
 # Realtime Transfer FDS
 
+14단계 최신 전달 준비(2026-10-05): 기존 검증 커밋 사본에서 새 clean 앱 build/scan(Critical/High 0/0)과 [이미지 5개 전달 후보 묶음](docs/CANDIDATE_BUNDLE.md)을 준비했습니다. 배포 전체의 최종 커밋 연결·유지보수/데이터·rollback·실제 교체 인수는 남았으며 EC2는 변경하지 않았습니다.
+
+14단계 최신 구성 준비(2026-10-05): 검사한 인프라 후보 4개를 별도 Compose override에 연결하고 식별값/증거 확인과 [교체·복귀 기준](docs/DEPLOYMENT_REPLACEMENT.md)을 작성했습니다. 실제 EC2는 그대로이며 clean 앱/새 전달 묶음·데이터 호환성·rollback 및 단계 종료 검증은 남았습니다.
+
+Kafka 최신 보완(2026-10-05): 별도 4.2.2 후보의 strict build·짧은 확인과 high gate를 통과했습니다(Critical/High 0/0). Medium 이하 경고와 유지보수·서비스/기존 KRaft 데이터·rollback 인수는 남았습니다. EC2는 변경하지 않았습니다. [최신 근거](docs/STAGE_14_IMAGE_SCAN.md), [후보 범위](deploy/images/kafka4.README.md)를 확인합니다.
+
+14단계 최신 보안 작업(2026-10-05): Nginx·Redis·PostgreSQL zlib backport 후보 build/짧은 검증·scan exit 0을 확인했습니다. Kafka도 위 4.2.2 후보까지 보완했으며 자체 패키지 식별 한계와 유지보수 인수·서비스 호환성·EC2 교체는 남았습니다. 과거 요약보다 [최신 상세 기록](docs/STAGE_14_IMAGE_SCAN.md)을 우선합니다.
+
 Kafka 기반 비동기 이체 처리와 이체 완료 후 규칙 기반 이상거래 탐지(FDS)를 목표로 하는 Spring Boot 백엔드 프로젝트입니다. 사후 탐지와 알림을 다루며, 이체 실행 전 차단이나 실제 금융기관 수준의 탐지 정확도를 보장하는 프로젝트는 아닙니다.
 
 2026-09-28 **10단계 구현·검증·복습을 완료했습니다.** 전체 빌드의 **58개 클래스·563개 테스트**를 통과했습니다(실패/오류/건너뜀 0, 8분 28초). 별도로 실제 CLI·JVM 재시작·수동 선점 commit의 TCP 응답 유실 등 4개 인수 묶음도 통과했습니다. [10단계 복습](docs/STAGE_10_REVIEW.md), [인수 결과와 한계](docs/STAGE_10_ACCEPTANCE.md)를 확인합니다. 로컬 DB 이관이나 운영 활성화는 하지 않았습니다. Consumer와 FDS/자동·수동 복구 기본값은 false로 유지합니다. V3 적용 전 구버전 Consumer와 진행 중 트랜잭션을, V4/V5 배포 전 구버전 FDS 작업을 종료해야 합니다. [프로젝트 개요](docs/PROJECT_OVERVIEW.md), [진행 상태](docs/PROGRESS.md), [설계 결정](docs/DECISIONS.md), [API 명세](docs/API_SPEC.md)에서 근거와 한계를 확인합니다.
@@ -10,7 +18,13 @@ Kafka 기반 비동기 이체 처리와 이체 완료 후 규칙 기반 이상�
 
 ## 시작하기
 
-2026-10-02 **12단계의 합의된 최소 보안·운영 관측·성능/장애 검증 범위를 완료했습니다.** 전체 회귀 **87개 클래스·819개 테스트(8분 6초)**를 통과했고, 실제 HTTP에서 발견한 null 응답 보완 뒤 관련 11개 및 장애 인수를 재검증했습니다. 부하 본 회차 **2,400건 모두 완료·계좌별 잔액 일치**를 확인했습니다. 최초 실패·보완·측정 조건·한계는 [12단계 인수 기록](docs/STAGE_12_ACCEPTANCE.md), 설계 이유와 예상 질문은 [면접 복습](docs/STAGE_12_REVIEW.md)에 있습니다. 2026-10-04 **13단계를 완료했습니다.** 보안 패치 후 전체 회귀 **819개(7분 31초)**·격리 이미지 실행·Linux Grype gate(**Critical 0/High 0**)를 통과했습니다. [GitHub CI](https://github.com/JunMass/realtime-transfer-fds/actions/runs/37190222044)의 전체 테스트·이미지 빌드·보안 검사와 커밋 SHA 산출물 확인도 완료했습니다. Medium 이하 매칭은 남아 있으며 다음은 14단계 배포 설계입니다. [13단계 인수 결과](docs/STAGE_13_ACCEPTANCE.md)와 [면접 복습](docs/STAGE_13_REVIEW.md)에 최초 실패·보완·한계를 기록했습니다. 공개 배포는 아직 하지 않았습니다.
+2026-10-02 **12단계의 합의된 최소 보안·운영 관측·성능/장애 검증 범위를 완료했습니다.** 전체 회귀 **87개 클래스·819개 테스트(8분 6초)**를 통과했고, 실제 HTTP에서 발견한 null 응답 보완 뒤 관련 11개 및 장애 인수를 재검증했습니다. 부하 본 회차 **2,400건 모두 완료·계좌별 잔액 일치**를 확인했습니다. 최초 실패·보완·측정 조건·한계는 [12단계 인수 기록](docs/STAGE_12_ACCEPTANCE.md), 설계 이유와 예상 질문은 [면접 복습](docs/STAGE_12_REVIEW.md)에 있습니다. 2026-10-04 **13단계를 완료했습니다.** 보안 패치 후 전체 회귀 **819개(7분 31초)**·격리 이미지 실행·Linux Grype gate(**Critical 0/High 0**)를 통과했습니다. [GitHub CI](https://github.com/JunMass/realtime-transfer-fds/actions/runs/37190222044)의 전체 테스트·이미지 빌드·보안 검사와 커밋 SHA 산출물 확인도 완료했습니다. Medium 이하 매칭은 남아 있습니다. [13단계 인수 결과](docs/STAGE_13_ACCEPTANCE.md)와 [면접 복습](docs/STAGE_13_REVIEW.md)에 최초 실패·보완·한계를 기록했습니다. 공개 배포는 아직 하지 않았습니다.
+
+**14단계 진행 중:** 사용자 EC2/SSM에서 실제 이체·동일 요청 재처리 후 잔액 유지·빈도 경고·이력 준비 후 FDS 완료·정상 재기동의 DB/Redis/Kafka 보존·DB 백업과 같은 서버의 별도 DB 복원 기준값 일치를 확인했습니다. PC SSM 포워딩/익명 health와 비공개 S3 백업의 암호화·재다운로드 체크섬/형식도 확인했습니다. 알림은 비활성화 상태입니다. [배포 안내](docs/EC2_DEPLOYMENT.md)에 실제 결과와 미검증 항목을 기록했습니다. 이미지/운영 보완·보관/정리 정책·종료 인수는 아직 남아 있습니다.
+
+14단계의 [이미지 검사](docs/STAGE_14_IMAGE_SCAN.md)에서 기존 배포 인프라 4개는 high gate에 실패했습니다. 이후 zlib backport·Kafka 4.2.2 의존성 보완을 구현해 **현재 로컬 후보 4개는 Critical/High 0/0으로 통과**했습니다. 별도 Compose 연결·식별값 대조·빠른 단위 확인도 완료했습니다. 기존 EC2는 그대로이며 다음은 후보 유지보수/라이선스 인수·clean 앱과 새 전달 묶음, 그 뒤 백업/격리 사본·복귀·실제 교체와 단계 종료 검증입니다. 자체 패키지 인식 한계와 Medium 이하 경고는 남습니다.
+
+**[14단계 상세 진행 정리·남은 작업](docs/STAGE_14_STATUS.md)**에서 배포 구조와 파일별 역할, 실제 이체/FDS·재기동·백업 수치, 해결한 오류, 보안 미해결 사항과 앞으로의 작업 순서·완료 기준을 한 번에 확인할 수 있습니다.
 
 [데모 보안](docs/DEMO_SECURITY.md)의 역할별 Bearer·로컬 접속을 기본으로 하며 [운영 상태](docs/OPERATIONS_HEALTH.md), [처리 지표](docs/PROCESSING_METRICS.md), [PENDING 관측](docs/PENDING_BACKLOG.md)을 구분합니다. 원격 TLS/접근 제한 검증 전 인터넷에 공개하지 않습니다. 11단계의 사용자 실제 Slack 확인은 [기존 인수](docs/STAGE_11_ACCEPTANCE.md)와 [알림 운영 안내](docs/NOTIFICATION_OPERATIONS.md)를 참고하며 이번 테스트에서 실제 Slack을 재발송하지 않았습니다. 기본 알림/자동·수동 명령 비활성화와 기존 데이터는 유지합니다. 비밀값은 채팅/Git/로그에 올리지 않습니다.
 
@@ -77,6 +91,8 @@ docker compose ps
 정리할 때는 `docker compose down`을 사용합니다. 데이터를 함께 지우려는 경우에만 명시적으로 `docker compose down -v`를 사용합니다.
 
 ## 운영 프로필 환경변수
+
+14단계의 EC2 데모 설정은 [배포 안내](docs/EC2_DEPLOYMENT.md)를 따릅니다. 로컬 Compose와 별도이며, 도메인 없이 SSM 터널로 접근하는 구성입니다. 사용자 이미지 전달·EC2 기동·역할 접근·migration·Topic·실제 이체/FDS·정상 재기동 보존·같은 서버의 DB 백업/별도 복원·PC 터널 health·S3 백업 재다운로드 무결성을 확인했습니다. 보관/정리 정책·이미지/운영 보완·전체 종료 인수는 남아 있습니다.
 
 `prod` 프로필은 비밀값이나 접속 주소의 기본값을 저장소에 두지 않습니다. DB와 Kafka 접속 변수는 모두 필수이며, 애플리케이션 포트와 Settlement timeout은 필요할 때 기본값을 덮어씁니다.
 

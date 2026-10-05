@@ -1,0 +1,16 @@
+# Explicit opt-in only: combine with compose.deploy.yml AFTER replacement acceptance.
+# Local tags are mutable. Verify them against deploy/candidate-images.json first.
+# No app, feature, port, credential or persistent-volume overrides.
+services:
+  nginx:
+    image: realtime-transfer-fds/nginx:candidate-20261005-zlib
+    pull_policy: never
+  postgres:
+    image: realtime-transfer-fds/postgres:candidate-20261005-zlib
+    pull_policy: never
+  redis:
+    image: realtime-transfer-fds/redis:candidate-20261005-zlib
+    pull_policy: never
+  kafka:
+    image: realtime-transfer-fds/kafka:candidate-20261005-4.2.2
+    pull_policy: never

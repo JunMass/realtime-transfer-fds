@@ -1,0 +1,76 @@
+# Local backport: six upstream gzip fixes and a Linux errno include-order fix.
+# It is deliberately named fds-zlib, not an Alpine vendor package.
+pkgname=fds-zlib
+pkgver=1.3.2
+pkgrel=0
+pkgdesc="zlib 1.3.2 with FDS CVE-2026-85091 backport"
+url="https://zlib.net/"
+arch="x86_64"
+license="Zlib"
+makedepends="build-base patch"
+provides="zlib=$pkgver-r$pkgrel"
+replaces="zlib"
+source="https://zlib.net/fossils/zlib-$pkgver.tar.gz
+	0001-e3dc0a8.patch
+	0002-bbc2ccf.patch
+	0003-df84af2.patch
+	0004-7235b0a.patch
+	0005-813dac5.patch
+	0006-d81c2d7.patch
+	0007-fds-errno-header.patch
+	nonblocking-regression.c
+	"
+builddir="$srcdir/zlib-$pkgver"
+
+prepare() {
+	cd "$builddir"
+	# Prove the short regression fails on the original source before patching.
+	./configure --prefix=/usr --shared --disable-crcvx
+	make -j2
+	cc -Wall -Wextra -I. "$srcdir/nonblocking-regression.c" libz.a -o /tmp/fds-zlib-baseline
+	if /tmp/fds-zlib-baseline; then
+		echo "Expected baseline regression failure" >&2
+		return 1
+	else
+		[ "$?" -eq 42 ] || return 1
+	fi
+	make clean
+	for fix in "$srcdir"/000*.patch; do
+		patch --batch --fuzz=0 -p1 -i "$fix"
+	done
+}
+
+build() {
+	cd "$builddir"
+	CFLAGS="$CFLAGS -O2" ./configure --prefix=/usr --shared --disable-crcvx
+	make -j2
+}
+
+check() {
+	cd "$builddir"
+	make check
+	cc -Wall -Wextra -I. "$srcdir/nonblocking-regression.c" libz.a -o /tmp/fds-zlib-patched
+	/tmp/fds-zlib-patched
+}
+
+package() {
+	cd "$builddir"
+	install -Dm755 libz.so.1.3.2 "$pkgdir/usr/lib/libz.so.1.3.2"
+	ln -s libz.so.1.3.2 "$pkgdir/usr/lib/libz.so.1"
+	ln -s libz.so.1.3.2 "$pkgdir/usr/lib/libz.so"
+	install -Dm644 README "$pkgdir/usr/share/licenses/fds-zlib/README"
+	printf '%s\n' 'Upstream 1.3.2; local gzip backport; NOT Alpine vendor zlib.' \
+		'Patch series ends at d81c2d7eb705c62294ba03299255672078e89115.' \
+		> "$pkgdir/usr/share/licenses/fds-zlib/BACKPORT"
+}
+sha512sums="
+70963771ea5d763614278a69b474f09b7d237ef8f53b675a10fe31d9923aeef601504b35d7ebd1b1e7f347e9ebb048e6b3b47fffdf137e7bdc7e8d5eb4ec4692  zlib-1.3.2.tar.gz
+6363120e3cdcf06aad0f488213dded6d851bfbe17a5df15dafccd5413201a3466f71ac65d01eac013d83eacfcbd5dcaf7b15a24511dab9ba0576395974f77125  0001-e3dc0a8.patch
+443a911c1bea8f04f9840a635e656aedc84cf1188f66c406064a59f98baeefc07b823f1e4251cc88b640ddefd4e9803b54463b2034bfb22c93ea849b50cfeef3  0002-bbc2ccf.patch
+49c3fec52d1a2baab38dd661eaefe86ad06a8a55d402eed8b3acb54861ddb772f516e3a0964a712cb298aba8b1e52294d7c13708d48da57f084400c4fbf9ccc0  0003-df84af2.patch
+2b2b4a6a2324baf1a878bad85969e47e648d80ab5c826f970cf88f0689532663ca1f897619e871bf99dd707334617e2c2c59a7a2df2be41327e83a3432d6797f  0004-7235b0a.patch
+114530b602ce5a93759e0cce74a3c83c887e24d23fd01c47a4c8859a375b7c51aa87c4e2230540ba9ebe62bb55432712a24b9556731ed1d8ffe6ed14934a0a13  0005-813dac5.patch
+c97ca6c9cb444b7bcb62a6e8a3a2bfe3f6e34f9a114f0125be715a5efc9160b3ad52f968d74fb36cb74cba2ee8747be9b7b950016648753b4b025df65bc1840d  0006-d81c2d7.patch
+42f942da555752ea8e3581483faea2d951aa7096d59808fc3870a3f7491982d0d817ffcbb908365dc855e077effbac75cd092f5a16b82330b051da8fa0d121e4  0007-fds-errno-header.patch
+bc3a7cba3403959e1cf36359fba7d8273b3e3ef1b47b02d6a393ac317ef4ebad64ec566833973c62e01355ecbe4be0b50adf792f592e832738eb83bcb1536afe  nonblocking-regression.c
+"

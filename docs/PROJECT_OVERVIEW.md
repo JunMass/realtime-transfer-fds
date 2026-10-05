@@ -1,5 +1,13 @@
 # 프로젝트 개요
 
+14단계 최신 전달 준비(2026-10-05): 기존 테스트/CI 커밋 입력의 사본에서 새 clean 앱 build/scan과 [이미지 5개 전달 후보](CANDIDATE_BUNDLE.md)를 준비했다. 배포 전체의 최종 소스 커밋·유지보수 인수/백업·서비스/기존 데이터/복귀/전체 회귀·EC2 적용은 아직 남는다. 이번에 원격 서버/데이터를 바꾸거나 앱 통합 테스트를 실행하지 않았다.
+
+14단계 구성 준비(2026-10-05): 후보 4개를 opt-in Compose override와 식별 manifest에 연결하고 로컬 preflight/구문 확인·[교체/복귀 계획](DEPLOYMENT_REPLACEMENT.md)을 작성했다. 실제 EC2 변경·clean 앱/최종 전달·서비스/데이터 및 rollback 인수 완료는 아니다.
+
+Kafka 최신 보완(2026-10-05): 별도 4.2.2 후보 strict build/짧은 확인·high gate를 통과했다(Critical/High 0/0). Medium 이하 경고와 유지보수 인수·최종 이미지/커밋 연결·서비스/기존 KRaft 데이터·rollback 인수는 남고 EC2는 변경하지 않았다. [최신 검사 기록](STAGE_14_IMAGE_SCAN.md)을 따른다.
+
+14단계 최신 보안 작업(2026-10-05): Nginx·Redis·PostgreSQL zlib backport 후보 build/짧은 검증·scan exit 0을 확인했다. Kafka도 위 4.2.2 후보까지 보완했으며 자체 패키지 식별 한계/유지보수 인수·서비스 호환성·EC2 교체는 남는다. 아래 과거 요약보다 [최신 검사 기록](STAGE_14_IMAGE_SCAN.md)을 우선한다.
+
 ## 1. 프로젝트 목적
 
 Realtime Transfer FDS는 Kafka 기반 비동기 이체 처리와 규칙 기반 이상거래 탐지(FDS)를 하나의 Spring Boot 애플리케이션에서 구현하는 학습용 백엔드 프로젝트다.
@@ -221,10 +229,10 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 11 | 영속 상태 기반 Slack 알림과 실패 격리 | 완료: 자동화/프로세스 인수와 사용자 실제 채널 확인 |
 | 12 | 데모 보안·readiness/info·최소 지표/적체·성능/장애 인수 (MDC·외부 대시보드는 후속) | 합의 범위 완료: 전체 819개 + 보완 재검증 + 부하/장애 인수 |
 | 13 | Dockerfile, 이미지·의존성 검사와 GitHub Actions 이미지 파이프라인 | 완료: 로컬 819개 회귀·이미지 인수 + GitHub build/scan·SHA 산출물 확인 |
-| 14 | Nginx·EC2 배포, secret·rollback·backup/restore | 예정 |
+| 14 | Nginx·EC2 배포, secret·rollback·backup/restore | 진행: 실제 기동·이체/FDS·재기동 보존·DB 복원/S3 백업 확인; 인프라 보안 보완·교체/rollback·종료 인수 대기 |
 | 15 | 상세 README, Mermaid, ADR·Runbook·성능 결과와 데모 자료 | 예정 |
 
-세부 진행 상태와 실제 검증 결과는 [PROGRESS.md](PROGRESS.md)에서 관리한다.
+세부 진행 상태와 실제 검증 결과는 [PROGRESS.md](PROGRESS.md)에서 관리한다. 현재 14단계의 파일별 역할·완료 증거·남은 작업 순서와 완료 기준은 [상세 진행 정리](STAGE_14_STATUS.md)를 확인한다.
 
 ### 10.1 8단계: 오류 정책과 이체 실패 기록
 
@@ -280,6 +288,10 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 ### 10.6 13~14단계: 빌드 이미지와 배포
 
 13단계에서는 커밋과 연결된 이미지 생성·검사·실행 방법을 남긴다. 14단계에서는 12단계에서 정한 접근 정책을 배포에 적용하고, 재현 가능한 기동·health 확인·secret 주입·rollback·backup/restore 절차와 실행 결과를 기록한다. 단일 EC2와 단일 DB·broker의 가용성 한계도 데모 설명에 포함한다.
+
+14단계는 도메인 없이 SSM 터널로 접속하는 단일 EC2 데모로 착수했다. [EC2 배포 안내](EC2_DEPLOYMENT.md)에 Compose/Nginx·파일 비밀 주입·영속 저장과 미완료 인수를 기록한다. 2026-10-04 사용자 EC2/SSM에서 health/readiness·역할 접근·migration·Topic/처리 활성화·실제 이체/중복·빈도 Alert·FDS 완료·정상 재기동 보존과 DB 백업/같은 서버의 별도 DB 복원 기준값 일치를 확인했다. PC SSM 포워딩/익명 health와 비공개 S3 백업 암호화·재다운로드 무결성/형식도 확인했다. 알림은 비활성화 상태다. 독립 서버 복구·보관/정리 정책·이미지/운영 보완 인수는 남아 있으며 공개 HTTPS 배포 완료를 뜻하지 않는다.
+
+14단계 초기 배포 앱 archive/인프라 digest 검사에서 앱은 high gate를 통과했지만 인프라 4개와 후속 공식 후보 7개는 실패했다. 이후 pcre2/OpenSSL·zlib backport와 Kafka 4.2.2 OS/JRE·Java 의존성 보완을 구현해 현재 로컬 후보 4개 모두 Critical/High 0/0으로 통과했다. 후보 Compose/manifest/preflight·빠른 단위 확인과 교체/복귀 계획도 작성했다. [배포 이미지 검사](STAGE_14_IMAGE_SCAN.md)에 실패/보완 과정·hash·판정 한계를 보존한다. 다음은 유지보수/라이선스 인수와 clean 앱/최종 전달 묶음이며, 백업/격리 사본·실제 호환성/rollback·EC2 교체와 단계 종료 검증은 미완료다. ignore/gate를 임의 완화하지 않으며 새 후보가 실제 EC2에 적용됐다고 표시하지 않는다.
 
 2026-10-04 [13단계 이미지 구성](CONTAINER_IMAGE.md)·[격리 실행](CONTAINER_RUN.md)·[CI build/scan 설정](IMAGE_CI.md)을 작성하고 로컬·원격 CI 인수를 완료했다. 최초 보안 검사 실패 후 라이브러리 패치를 적용하고 OS 판정을 대조했다. 전체 회귀 819개·이미지 실행·갱신된 DB의 Linux gate(Critical/High 0)를 통과했으며 [인수 기록](STAGE_13_ACCEPTANCE.md)과 [면접 복습](STAGE_13_REVIEW.md)에 근거·한계를 남겼다. 코드 커밋 5851f2b의 원격 CI/SHA 산출물 확인도 완료했다. Medium 이하 경고는 남아 있고 registry 게시·배포는 실행하지 않았다. 14단계의 TLS/방화벽/백업·복구는 별도 결정·검증한다.
 
