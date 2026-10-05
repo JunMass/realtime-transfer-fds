@@ -1,6 +1,6 @@
 # Realtime Transfer FDS
 
-14단계 최신 전달 준비(2026-10-05): 기존 검증 커밋 사본에서 새 clean 앱 build/scan(Critical/High 0/0)과 [이미지 5개 전달 후보 묶음](docs/CANDIDATE_BUNDLE.md)을 준비했습니다. 배포 전체의 최종 커밋 연결·유지보수/데이터·rollback·실제 교체 인수는 남았으며 EC2는 변경하지 않았습니다.
+14단계 최신 준비(2026-10-05): clean 앱/이미지 5개 후보에 이어 배포 소스를 로컬 커밋 `758726d`로 기록하고 기존 묶음 구성 6개의 SHA-256을 대조한 [별도 출처 receipt](docs/CANDIDATE_BUNDLE.md)를 생성했습니다. [백업 체크리스트](docs/DEPLOYMENT_REPLACEMENT.md)도 준비했습니다. GitHub 푸시·실제 백업/복원·유지보수/호환성/rollback·EC2 교체 인수는 남았습니다. 원격 서버는 변경하지 않았습니다.
 
 14단계 최신 구성 준비(2026-10-05): 검사한 인프라 후보 4개를 별도 Compose override에 연결하고 식별값/증거 확인과 [교체·복귀 기준](docs/DEPLOYMENT_REPLACEMENT.md)을 작성했습니다. 실제 EC2는 그대로이며 clean 앱/새 전달 묶음·데이터 호환성·rollback 및 단계 종료 검증은 남았습니다.
 

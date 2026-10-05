@@ -2,7 +2,7 @@
 
 기준일: **2026-10-05**. 이 문서는 14단계를 이어서 진행하기 위한 현재 상태 정리다. 단계 완료 보고서나 `STAGE_14_REVIEW.md`를 대신하지 않는다.
 
-최신 전달 준비: 테스트/CI 완료 커밋의 격리 사본에서 새 clean 앱을 build/scan해 high gate를 통과했고 인프라 후보 4개와 함께 이미지 5개 전달 후보 묶음을 생성했다. [사용법·출처·한계](CANDIDATE_BUNDLE.md)를 따른다. 배포/인프라 소스의 최종 커밋·관리 책임, native Linux import·백업/사본·호환성/rollback·EC2 적용은 아직 남으며 원격 서버는 변경하지 않았다.
+최신 준비: clean 앱/이미지 5개 후보에 이어 배포 소스를 로컬 커밋 `758726d`로 기록하고 기존 묶음 구성 6개를 커밋과 hash 대조한 별도 receipt를 생성했다. [출처·한계](CANDIDATE_BUNDLE.md), [백업 체크리스트](DEPLOYMENT_REPLACEMENT.md)를 따른다. GitHub 푸시·관리 책임 인수, native Linux import·실제 백업/복원·호환성/rollback·EC2 적용은 남으며 원격 서버는 변경하지 않았다.
 
 최신 구성 준비: 후보 4개를 [별도 Compose override](../compose.deploy.candidate.yml)에 연결하고 [manifest](../deploy/candidate-images.json)/읽기 전용 Desktop preflight·빠른 구문 확인을 추가했다. 기존 배포와 실제 EC2는 변경하지 않았다. [교체·복귀 선행 기준](DEPLOYMENT_REPLACEMENT.md)을 정리했으며 백업/사본 복원·clean commit 앱/새 전달 묶음·실제 전환은 아직 미완료다.
 
@@ -36,7 +36,7 @@
 | 보안 보완 후보 이미지 | 로컬 작성·검사 완료 | Nginx/Redis/PG zlib backport·Kafka 4.2.2 보완 후보 각각 Critical/High 0/0; 유지보수·라이선스 인수는 남음 |
 | 후보 Compose 연결·식별값 확인 | 로컬 준비 완료 | 별도 override, 4개 image/evidence 대조, 구문·실패 경로 8개 확인; 서비스 기동 아님 |
 | clean 앱 이미지·전달 후보 묶음 | 로컬 준비 완료 | 테스트/CI 완료 SHA 사본에서 새 앱 build/scan, 이미지 5개 archive/report 묶음; 원격 전송/실행 아님 |
-| 배포 전체의 최종 커밋 연결 | 미완료 | clean 앱 출처만 확정; 배포/인프라 recipe·exporter/문서는 미커밋. 현재 EC2 앱은 local-dirty 그대로 |
+| 배포 소스의 로컬 커밋 연결 | 로컬 기록 완료 | `758726d` + 별도 receipt, 실제 tar 구성 6개와 커밋 hash 일치; 서명 CI build/원격 푸시/배포 인수 아님 |
 | Kafka/Redis 포함 교체 전 백업·사본 복원 | 미완료 | 기존 DB dump/S3 확인만으로 충족하지 않음 |
 | 교체·rollback | 계획 작성, 실행 미완료 | 원본 비공유 격리 사본 호환성·복귀 확인 후 실제 EC2 전환 필요 |
 | 운영 정책 | 미완료 | 보관/정리·비용 관리의 최소 정책 확정 및 적용 기록 |
@@ -328,11 +328,11 @@ Kafka는 3.9.2의 OS/JRE-only 보완에서 C/H 1/20, Java 정렬 후 0/2가 남�
 
 완료 기준은 서비스별 후보와 고정 digest, 해결한 항목, 남은 항목의 근거가 정리되는 것이다. 현재 정책에서 Critical/High가 남으면 gate 실패를 유지한다. 예외가 필요하다면 대상·도달 가능성·완화책·근거·승인·만료일을 명시하는 별도 결정을 남겨야 하며, 지금 승인된 예외는 없다.
 
-### B. clean 앱·전달 후보는 준비됨; 배포 소스의 최종 커밋 연결은 남음
+### B. clean 앱·전달 후보와 배포 소스 로컬 연결 완료; 최종 인수는 남음
 
-후보 Compose/manifest/preflight와 clean 앱·이미지 5개 전달 후보 묶음까지 작성/확인했다. 앱 source SHA·config/scan을 기록했지만 배포/인프라 recipe·exporter와 문서는 아직 미커밋이다. 남은 것은 이 소스의 확정 커밋과 관리 책임을 인수하고 그 변경을 최종 전달 구성과 연결하는 것이다. 현재 EC2 `local-dirty` 앱과 새 clean 앱은 다른 산출물이다. 과거 앱 전용 exporter를 새 배포에 사용하지 않는다. 실제 전달 전 최종 byte/hash·보안 판정과 native Linux import 식별을 확인한다. 생성 후보가 실제 서버 교체 인수 완료를 뜻하지 않는다.
+후보 Compose/manifest/preflight와 clean 앱·이미지 5개 후보를 작성/확인했고, 후속 로컬 커밋 `758726d`와 별도 source receipt도 연결했다. recipe/lock/patch/exporter source archive 및 실제 tar 구성 6개 일치를 확인했다. 기존 묶음의 미커밋 설명은 생성 시점 스냅샷을 보존하며 커밋 전 인프라 build를 서명된 CI build로 표시하지 않는다. 관리 책임 인수·전달 전 최종 보안 판정·native Linux 식별·GitHub 푸시는 남는다. 현재 EC2 `local-dirty` 앱과 새 clean 앱은 다른 산출물이며 실제 서버 교체 인수는 미완료다.
 
-완료 기준은 “어떤 소스와 설정으로 만든 어떤 이미지를 배포하는가”를 다시 확인할 수 있는 기록이다. 기존 파일·비밀·백업을 덮어쓰는 방식으로 처리하지 않는다. 커밋/푸시는 그 작업을 진행할 때 수행하며 이번 문서 작성에는 포함하지 않았다.
+완료 기준은 “어떤 소스와 설정으로 만든 어떤 이미지를 배포하는가”를 다시 확인할 수 있는 기록이다. 기존 파일·비밀·백업을 덮어쓰지 않았다. 원격 푸시/최종 배포 인수는 수행하지 않았다. 실제 백업 전 상태·volume을 확인할 명령과 저장소별 보존/복원 판정은 교체 준비 문서에 작성했지만 원격 실행하지 않았다.
 
 ### C. 호환성과 복귀 절차를 확인하고 EC2에 적용한다
 

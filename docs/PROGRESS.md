@@ -4,7 +4,7 @@
 
 ## 현재 단계
 
-**14단계 진행 — 인프라 후보 4개 구성 연결에 이어 clean 커밋 앱 이미지 build/scan과 이미지 5개 전달 후보 묶음을 준비했다. 유지보수/라이선스·배포 소스의 최종 커밋 연결·native import·전체 데이터 백업/호환성/rollback·EC2 교체·단계 종료는 미완료. 실제 EC2 이미지는 변경하지 않았다**
+**14단계 진행 — clean 앱/이미지 5개 전달 후보에 이어 배포 소스 로컬 커밋과 별도 receipt 연결·백업 체크리스트 준비를 완료했다. GitHub 푸시·유지보수/라이선스·native import·전체 데이터 백업/호환성/rollback·EC2 교체·단계 종료는 미완료. 실제 EC2 이미지는 변경하지 않았다**
 
 ## 14단계 배포 소스 커밋·교체 전 백업 준비 — 2026-10-05
 
@@ -12,7 +12,10 @@
 - [출처 receipt 스크립트](../scripts/Export-DeploymentSourceReceipt.ps1)는 후보 archive hash와 HEAD에 커밋된 입력을 확인하고, tar에서 구성 6개를 추출해 Git 커밋 archive의 같은 구성과 SHA-256으로 비교한다. recipe/lock/patch/스크립트의 명시적 소스 archive와 별도 JSON receipt를 새 Git 제외 경로에 생성한다. 커밋 전 build를 커밋 후 CI build로 바꾸어 주장하지 않는다.
 - 원본 후보 묶음/manifest는 당시 미커밋 상태를 보존한다. exporter의 향후 출력은 미커밋을 무조건 가정하지 않고 별도 source receipt가 필요함을 명시한다. 기존 묶음 재압축·이미지 재build/scan을 하지 않는다.
 - [백업 준비 문서](DEPLOYMENT_REPLACEMENT.md)에 저장소별 기준값/복원 판정과 비밀을 출력하지 않는 volume 식별 명령을 작성했다. 정상 종료 후 같은 중단 시점의 3개 저장소 백업이 필요하며 실제 백업·격리 복원은 아직 미실행이다.
-- 빠른 검증: exporter 단위 14개/preflight 단위 8개 통과, 변경 스크립트 2개 parser 오류 0, `git diff --check` 통과. 실제 Docker/앱 통합/Testcontainers/전체 빌드·원격 작업은 실행하지 않았다. 로컬 커밋과 실제 receipt 결과는 완료 후 아래에 기록한다.
+- 빠른 검증: exporter 단위 14개/preflight 단위 8개 통과, 변경 스크립트 2개 parser 오류 0, `git diff --check` 통과. 실제 Docker/앱 통합/Testcontainers/전체 빌드·원격 작업은 실행하지 않았다. 마무리 문서 7개 상대 파일 링크 269개/누락 0, 공백 검사 통과. 외부 URL/Markdown anchor는 자동 검증하지 않았다. 로컬 커밋과 실제 receipt 결과는 아래에 기록한다.
+- 로컬 소스 커밋 `758726d3d2cde61f924cc40c1d59033f81f2039e` 완료(배포/recipe/문서/스크립트 48파일, 실제 비밀·build 증거 제외). Git index 생성 권한 제한 뒤 승인된 로컬 커밋으로 진행했다. vendored upstream patch의 의미 있는 공백/마지막 빈 줄은 해당 patch에만 whitespace 검사 예외를 적용해 원본 바이트를 보존했다.
+- 실제 receipt 실행 성공: 후보 archive SHA `eb1fb1f3d95248f84f0208851cf6ae74df1bdb9f2532838f89cd6028b7883508`, Git 커밋 구성 6개 모두 일치. 출력은 `build/stage14-evidence/source-link-3d2f6381c6374d53acca0e06c0932f87/source-receipt.json`, SHA `88253d647fb0804b3f45573ab96ef2f791f3c2fadd6258beb8e47e1c99efb418`. source archive SHA `5356fd8473bef33702a8ddf03db2fa80bd7e22c73c8eca83e5c2d21d2d2f5f85`도 재확인했다. 지정 root 밖 입력 거부 확인. 생성 디렉터리 권한 제한 뒤 승인된 프로젝트 build 출력에서 성공했다.
+- receipt 상태는 `LOCAL_SOURCE_LINK_ONLY_NOT_DEPLOYMENT_ACCEPTED`. 이미지의 새 빌드/scan·원본 archive 재압축·EC2/S3/사용자 데이터 변경 없이 출처만 연결했다. 다음은 후보 유지보수/라이선스 경계 인수와 원격 재개 시 읽기 전용 상태·volume/metadata/offset 확인, 동일 중단 시점 백업 준비다. 서비스 호환성/복귀/전체 회귀는 대단계 종료 검증에 모은다.
 
 ## 14단계 clean 앱과 새 전달 후보 준비 — 2026-10-05
 
@@ -1163,7 +1166,7 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 
 ## 다음 작업
 
-가장 가까운 작업은 통과한 후보의 **유지보수 인수·최종 배포 이미지/커밋 연결과 Kafka 백업·교체/rollback 준비**다. 후보 구현 완료/진행 동의는 실제 EC2 volume 연결·metadata 승격 동의가 아니다. 현재 테스트 broker 설정을 4.x로 맞춘 뒤 단계 종료 검증에서 실제 앱 경로·기존 KRaft 사본을 인수해야 한다.
+가장 가까운 작업은 통과한 후보의 **유지보수/라이선스 경계 인수·교체 직전 DB/Redis/Kafka 일관된 백업 준비**다. 배포 소스 로컬 커밋/receipt 연결은 완료했고 GitHub 푸시는 하지 않았다. 원격 재개 시 상태·volume/metadata/offset을 먼저 읽기 전용으로 확인한다. 후보 구현 완료/진행 동의는 실제 EC2 원본 volume 연결·metadata 승격 동의가 아니다. 서비스/기존 KRaft 사본·앱 경로 인수는 단계 종료 검증에서 수행한다.
 
 14단계의 배포·기능/재기동·DB 복원/S3 백업 확인은 완료했다. 다음 순서는 **인프라 이미지 보안 대응 → 최종 이미지/커밋·digest 연결 → 호환성·교체/rollback 인수 → 보관/비용/정리 정책 → 대단계 종료 검증·면접 복습**이다. 상세한 완료/미완료와 각 작업의 완료 기준은 [14단계 상세 진행 정리](STAGE_14_STATUS.md)를 따른다. 전체 `clean build` 전 Git 제외 `build/`의 검사 증거를 별도 보존한다.
 
