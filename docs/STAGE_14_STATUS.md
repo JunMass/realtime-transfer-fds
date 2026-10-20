@@ -1,6 +1,16 @@
 # 14단계 상세 진행 정리와 남은 작업
 
-## 현재 상태 — 2026-10-20 정리, 실제 로컬 실행 2026-10-19
+## 현재 상태 — clean 출처·CI·최신 검사·로컬 전달 후보 완료, 2026-10-20
+
+**새 앱은 코드 커밋 `c38201128b53e98454a3c52ab4f7f9fe0ffdb51b`의 정확한 git archive 입력으로 다시 빌드했고, 코드 푸시와 [GitHub CI 39385246130](https://github.com/JunMass/realtime-transfer-fds/actions/runs/39385246130)의 build·이미지 build/scan 성공을 확인했다. 새 전달 후보/설정 6개 source receipt도 완료했다. EC2 새 이미지 인수와 14단계 종료는 아직 아니다.** local-dirty 재태그가 아니며 공개 앱 입력 132개/SHA-256 `6a564e5e1c4e4f0e9a54d88d13666011ded613c2c29066a1f642492994b74bc4`를 사용했다. 기존 테스트 입력과 7개 CRLF만 달랐고 내용 변경은 없다. 로컬 전체 테스트는 재실행하지 않았으며 19일 최종 XML 833개와 그 전체 명령 종료 증거 부재를 구분한다.
+
+20일 clean 앱 검사 때 DB가 built `2026-10-19T06:39:15Z`로 갱신돼 기존 인프라 보고서와의 혼합 검증이 정상적으로 exit 1로 차단됐다. 해당 receipt를 보존하고 인프라 4개도 같은 archive/config로 **실제 재검사**해 5개 모두 같은 새 DB에서 C/H=0/0·exit 0을 확인했다. `fresh-five-summary.json`은 errors=0/blocked=0/sameDatabaseForAllFive=true다. Grype 0.118.0·정책 SHA `fd2e9297a34e94a3778b466ef16a098a6ef9d887d9c7828281bf2f7c0693569d`·only-fixed=false·high gate·ignored match 0·VEX 없음은 유지했다. M/L/N은 앱 79/25/3, Nginx 3/0/0, PG 4/0/0, Redis 3/2/0, Kafka 79/25/3이다. 아래 19일의 보고서 재사용과 이번 20일 새 DB 재검사는 다른 회차다.
+
+현재 앱은 `realtime-transfer-fds:sha-c38201128b53e98454a3c52ab4f7f9fe0ffdb51b`다. 새 묶음은 `build/deployment/candidate-20261020-162845-482502ff/fds-candidate-deployment.tar.gz`(599,356,233 bytes, SHA-256 `097e988826aa96217cd570e31a7b2e1ba47698e1bf0181ff44b4deac90197ec9`)이며 내부 checksum 22개/총 23개 member를 확인했다. 배포 설정 소스 `b9fe7dd31f0bacd05a8e41020cad326d0f1a418d`와 tar의 실제 설정 6개 source receipt 일치도 확인했다. 앱 코드 CI와 앱 불변 metadata-only 커밋의 CI 경로 제외를 구분한다. [정확한 식별값·원시 보고서 hash](STAGE_14_IMAGE_SCAN.md), [묶음/출처](CANDIDATE_BUNDLE.md)를 따른다. 상태는 **`TRANSFER_CANDIDATE_ONLY_NOT_DEPLOYMENT_ACCEPTED`**다.
+
+남은 것은 새 후보 EC2 전달·격리 runtime/기존 데이터·복귀 인수, 실제 교체 결정·운영 보관/비용 정책·단계 복습이다. 사용자가 EC2 ON/SSM 가능은 확인했지만 현재 `ps` 결과는 대기다. 원본·기존 사본·데이터를 변경한 것이 아니며 마지막 컨테이너 중지 확인을 현재 상태로 단정하지 않는다.
+
+## 직전 로컬 결과 — 실제 실행 2026-10-19
 
 **Boot 4.0.8 / Framework 7.0.9 / Gradle 8.14.6 / Java 21 이관과 로컬 검증을 마쳤다. 최종 패치 구성의 JUnit XML은 90개 클래스·833개 테스트/실패·오류·건너뜀 0이고, 최종 후보 이미지 5개는 같은 DB·변경 없는 정책으로 Critical/High 0/0이다. 14단계는 아직 완료하지 않았다.** [이관 기록](BOOT_4_MIGRATION.md), [이미지 검사 원본·hash·한계](STAGE_14_IMAGE_SCAN.md), [현재 진행](PROGRESS.md)을 따른다.
 
@@ -75,10 +85,10 @@
 | 외부 S3 백업 | 완료 | 비공개·AES256·업로드·재다운로드 checksum/형식 확인 |
 | PC에서 SSM 터널 접속 | 기본 확인 완료 | PC 18080에서 health UP; 인증 API는 EC2에서 확인 |
 | 기존 배포본 보안 검사 | 검사 완료, 기준 실패 | 당시 앱 통과, EC2 인프라 4개 실패; 원본 서버는 그대로 |
-| 보안 보완 후보 이미지 | 새 5개 후보 로컬 build/검사 완료 | Boot 4 패치 앱·Nginx/PG OpenSSL·Redis zlib·Kafka LZ4 후보 모두 같은 10월 18일 built DB로 C/H 0/0; Medium 이하·유지보수·라이선스 인수는 남음 |
+| 보안 보완 후보 이미지 | 새 5개 후보 로컬 build/검사 완료 | 20일 clean 앱·인프라 4개 새 DB(built 10월 19일) 검사 모두 C/H 0/0; Medium 이하·유지보수·라이선스 인수는 남음 |
 | 후보 Compose 연결·식별값 확인 | 로컬 준비 완료 | 별도 override, 4개 image/evidence 대조, 구문·실패 경로 8개 확인; 서비스 기동 아님 |
-| clean 앱 이미지·전달 후보 묶음 | 이전 묶음 인수와 새 이미지 구분 | 이전 묶음은 checksum 22개/EC2 load ID 대조 완료. 새 Boot 4 앱/Kafka 후보는 local-dirty이며 새 clean 출처·전달 묶음·EC2 load는 남음 |
-| 배포 소스의 커밋 연결 | 이전 receipt 보존, 새 연결 필요 | `758726d` + receipt는 이전 묶음 근거다. 새 수정 소스의 커밋/푸시·이미지 연결 완료로 사용하지 않음 |
+| clean 앱 이미지·전달 후보 묶음 | 새 clean 앱·로컬 묶음 완료 / 원격 미인수 | c382011 코드 git archive 앱·새 묶음 checksum 22개/23 members 확인. 새 묶음 EC2 전달/load/runtime은 남음 |
+| 배포 소스의 커밋 연결 | 새 source receipt 완료 | 앱 c382011 원격 푸시/CI 성공, 배포 설정 b9fe7dd와 실제 tar 설정 6개 일치. 서명 provenance/원격 인수와 구분 |
 | Kafka/Redis 포함 교체 전 데이터 백업 | 생성·외부 보관·무결성 확인 | data archive 4개, 비공개 S3/AES256·재다운로드/내부 hash 일치; 실제 복원은 남음 |
 | 기존 설정/비밀·구버전 이미지 보관 | EC2 로컬 보관·무결성 확인 | root 전용 설정 사본과 이미지 5개 archive; 외부 비밀 보관·재load/rollback 인수는 미완료 |
 | 교체 전 백업의 격리 사본 복원 | 이전 이미지 선택 인수 완료 | 구버전 기준값·이전 후보 이체/FDS·별도 복귀 사본 인증 조회/정상 중지 확인. 새 Boot 4/OpenSSL/LZ4 후보 인수로 재사용하지 않음 |
@@ -363,13 +373,13 @@ Kafka는 3.9.2의 OS/JRE-only 보완에서 C/H 1/20, Java 정렬 후 0/2가 남�
 - 빠른 단위 확인은 정상/태그 변경/다른 플랫폼/이미지 없음/hash 불일치/report config 불일치/High 경고/DB invalid의 8개를 통과했다. PowerShell parser 오류 0이었다. 앱 통합/전체 회귀를 실행한 것이 아니다.
 - 교체·복귀 계획은 작성했지만 백업 생성·격리 사본 복원·rollback을 실행하지 않았다. override 제거는 구성 선택 복귀일 뿐 데이터 rollback이 아니다. 새 기록/metadata 변경 후 단순 구버전 태그 복귀가 안전하다고 가정하지 않는다.
 
-### 8.6 현재 보안 판정 — 실제 검사 2026-10-19
+### 8.6 현재 보안 판정 — clean 앱·동일 새 DB, 실제 검사 2026-10-20
 
-이 문서 상단의 최종 5개 후보가 현재 로컬 판정이다. 10월 5일·15일 표는 해당 이미지/DB/정책 조합의 이력으로 유지한다. 최초 Boot 4 앱 C/H=3/5 실패와 Tomcat/Jackson 같은 계열 패치 후 0/0 통과를 함께 기록하며, 보고서·archive hash와 Linux manifest/config/Desktop index 구분은 [최신 검사 기록](STAGE_14_IMAGE_SCAN.md)을 따른다. 이전 EC2 격리 인수가 새 앱·OpenSSL·LZ4 후보를 검증한 것은 아니다.
+이 문서 상단의 clean 앱·최종 5개 후보가 현재 로컬 판정이다. 10월 5일·15일·19일 표는 해당 이미지/DB/정책 조합의 이력으로 유지한다. 최초 Boot 4 앱 C/H=3/5 실패·같은 계열 패치와 20일 clean 앱 재빌드·혼합 DB 차단/동일 새 DB 검사까지 함께 기록한다. 보고서·archive hash와 Linux manifest/config/Desktop index 구분은 [최신 검사 기록](STAGE_14_IMAGE_SCAN.md)을 따른다. 이전 EC2 격리 인수가 새 앱·OpenSSL·LZ4 후보를 검증한 것은 아니다.
 
 ## 9. 앞으로 진행할 순서와 각 작업의 완료 기준
 
-아래 A~F는 **현재 남은 작업 묶음**이며 기존 단계 번호를 새로 바꾼 것이 아니다. 큰 흐름은 **새 후보의 clean 출처/최종 묶음 → 새 이미지의 격리 runtime/데이터·복귀 인수 → 실제 교체 결정 → 운영 최소 정책·종료 기록**이다. 로컬 최종 XML 833개와 high gate는 확보했으므로 단순히 문서가 오래됐다는 이유로 전체 테스트/scan을 반복하지 않는다. 후속 변경이 기존 근거를 무효화하는지 먼저 판단한다.
+아래 A~F는 진행 묶음과 완료 기준이며 기존 단계 번호를 새로 바꾼 것이 아니다. **B의 clean 출처·로컬 최종 묶음은 완료했고, 다음은 새 이미지의 격리 runtime/데이터·복귀 인수 → 실제 교체 결정 → 운영 최소 정책·종료 기록**이다. 로컬 최종 XML 833개·20일 high gate·코드 CI는 확보했으므로 단순히 문서가 오래됐다는 이유로 전체 테스트/scan을 반복하지 않는다. 후속 변경이 기존 근거를 무효화하는지 먼저 판단한다.
 
 ### A. 후보 유지보수 기준 작성 완료 — 실제 고지/재배포 인수는 남음
 
@@ -377,15 +387,15 @@ Kafka는 3.9.2의 OS/JRE-only 보완에서 C/H 1/20, Java 정렬 후 0/2가 남�
 
 완료 기준은 서비스별 후보와 고정 digest, 해결한 항목, 남은 항목의 근거가 정리되는 것이다. 현재 정책에서 Critical/High가 남으면 gate 실패를 유지한다. 예외가 필요하다면 대상·도달 가능성·완화책·근거·승인·만료일을 명시하는 별도 결정을 남겨야 하며, 지금 승인된 예외는 없다.
 
-### B. 새 수정 소스의 clean 출처·최종 이미지 연결·전달 묶음
+### B. 새 수정 소스의 clean 출처·최종 이미지 연결·로컬 전달 묶음 완료
 
-이전 `758726d`/source receipt/전달 묶음과 새 Boot 4/OpenSSL/LZ4 후보를 구분한다. 새 앱은 `boot4-patched-local-dirty-20261019-a94221d0`이므로 이전 clean 커밋 출처를 상속하지 않는다. 사용자가 후속 커밋/푸시에 동의했으며 변경 검토·정적 확인 후 실제 소스 커밋을 기록하고 새 산출물의 입력과 연결해야 한다. 아직 실행하지 않은 커밋 SHA·푸시 성공을 기록하지 않는다. 이전 archive/실패 보고서는 그대로 보존한다.
+이전 `758726d`/receipt/묶음과 새 Boot 4/OpenSSL/LZ4 후보를 구분한다. 새 앱은 원격 푸시·CI 성공 코드 `c382011`의 git archive로 별도 빌드했고 기존 local-dirty 재태그가 아니다. 배포 설정 `b9fe7dd`와 묶음 실제 설정 6개 일치의 별도 source receipt도 완료했다. 전체 SHA·입력/이미지/묶음 hash는 상단·연결 문서를 따른다. 이전 archive/실패 보고서는 그대로 보존한다.
 
-완료 기준은 “어떤 소스와 설정으로 만든 어떤 이미지를 배포하는가”를 다시 확인할 수 있는 기록과 새 전달 묶음이다. 현재 검사 증거의 archive/report hash·DB/정책·native 식별값과 실제 최종 산출물을 대조한다. 커밋 메시지나 mutable 태그만으로 기존 local-dirty build를 clean/서명 CI build라고 바꾸지 않는다. 비밀·Git 제외 증거를 커밋에 넣지 않는다.
+로컬 완료 기준인 소스·설정·이미지/증거 식별과 새 묶음을 확보했다. 앱 소스 커밋과 설정 source receipt 커밋을 구분하고 native ID/config/Desktop index·같은 DB 판정을 대조한다. 이는 서명된 provenance나 EC2 배포 인수가 아니며 비밀·Git 제외 증거는 커밋에 넣지 않는다.
 
 ### C. 호환성과 복귀 절차를 확인하고 EC2에 적용한다
 
-**백업 생성/외부 보관과 이전 이미지의 격리 runtime/별도 복귀 사본 인수는 완료했으나 새 이미지 인수·원본 교체는 미실행이다.** 보존한 archive·설정·구버전 이미지와 새 출처 확인 산출물을 사용한다. 원본/기존 후보/복귀 사본은 마지막 사용자 수동 확인에서 중지됐으며 현재 AWS 상태를 조회한 것은 아니다. 새 실행 전 읽기 전용 상태·격리 경계와 원본 비공유를 재확인한다. [교체 준비 문서](DEPLOYMENT_REPLACEMENT.md)와 [격리 실행 안내](DEPLOYMENT_ACCEPTANCE.md)를 기준으로 삼는다.
+**백업 생성/외부 보관과 이전 이미지의 격리 runtime/별도 복귀 사본 인수는 완료했으나 새 이미지 인수·원본 교체는 미실행이다.** 보존한 archive·설정·구버전 이미지와 새 출처 확인 산출물을 사용한다. 원본/기존 후보/복귀 사본의 마지막 확인은 중지였으나 20일 사용자가 EC2 ON/SSM 가능을 확인했고 컨테이너 ps는 대기다. 새 실행 전 읽기 전용 상태·격리 경계와 원본 비공유를 재확인한다. [교체 준비 문서](DEPLOYMENT_REPLACEMENT.md)와 [격리 실행 안내](DEPLOYMENT_ACCEPTANCE.md)를 기준으로 삼는다.
 
 PostgreSQL 버전뿐 아니라 libc/collation·volume 소유권을, Redis는 AOF/설정을, Kafka는 KRaft metadata와 이전 버전 복귀 제한을 확인한다. 현재 DB·volume에 후보를 바로 붙여 시험하지 않고 보존한 자료와 격리된 복원본을 활용한다.
 

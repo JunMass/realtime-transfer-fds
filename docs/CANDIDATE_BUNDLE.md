@@ -1,8 +1,20 @@
 # 14단계 clean 앱과 후보 전달 묶음
 
-## 최신 후보 준비 — 2026-10-20
+## 최신 전달 후보와 출처 기록 — 2026-10-20
 
-현재 로컬 후보 manifest/Compose는 10월 19일 검사한 Nginx·PostgreSQL OpenSSL 후보, Redis zlib 후보, LZ4 1.11.4 Kafka 후보를 가리킨다. 네 archive/report를 `build/stage14-evidence/20261020-boot4-ready-4033726a`로 복사해 원래 SHA-256과 대조했다. 아래 10월 5일 묶음·출처 receipt·원격 사본은 그대로 보존한다. 새 clean 앱은 이관 소스를 먼저 커밋한 뒤 그 커밋의 정확한 공개 입력으로 빌드·검사하고 기존 exporter의 검증을 거쳐 별도 묶음으로 생성한다. dirty 이미지에 커밋 태그만 붙이거나 exporter의 출처/보안 조건을 완화하지 않는다. 새 묶음 생성·EC2 인수 완료 전에는 과거 묶음의 검증을 새 후보 검증으로 재사용하지 않는다. 최신 결과는 [현재 진행](PROGRESS.md)을 따른다.
+새 clean 앱과 인프라 네 후보를 **갱신된 같은 DB**로 검사하고 별도 전달 묶음을 생성했다. 아래 10월 5일 묶음·출처 receipt·원격 사본은 보존한다. 이전 앱을 재태그하거나 exporter의 출처/보안 조건을 완화하지 않았다. [현재 진행](PROGRESS.md), [검사 기준·한계](STAGE_14_IMAGE_SCAN.md)를 따른다.
+
+| 항목 | 현재 결과 |
+| --- | --- |
+| 앱 소스/태그 | `c38201128b53e98454a3c52ab4f7f9fe0ffdb51b` / `realtime-transfer-fds:sha-c38201128b53e98454a3c52ab4f7f9fe0ffdb51b` |
+| 앱 공개 source tar SHA-256 | `6a564e5e1c4e4f0e9a54d88d13666011ded613c2c29066a1f642492994b74bc4` |
+| 배포 구성 source commit | `b9fe7dd31f0bacd05a8e41020cad326d0f1a418d` |
+| 새 묶음 | `build/deployment/candidate-20261020-162845-482502ff/fds-candidate-deployment.tar.gz` |
+| 묶음 크기/SHA-256 | 599,356,233 bytes (571.6 MiB) / `097e988826aa96217cd570e31a7b2e1ba47698e1bf0181ff44b4deac90197ec9` |
+| 실제 구성 대조 | source receipt에서 tar 구성 6개와 배포 커밋 바이트 일치 |
+| receipt SHA-256 | `0c009332d74eff6f8103334cee639b59f20436183d851730ec381d114dbd792f` |
+
+receipt 원본은 `build/stage14-evidence/source-link-aa41743c0e614b2c969422ead8eba732/source-receipt.json`이다. 묶음·checksum·앱/배포 source tar·receipt·build 로그/metadata는 `D:\Project\realtime-transfer-fds-evidence\boot4-validation-20261019-a94221d0\delivery-20261020`에도 복사·SHA 대조해 `clean`으로 사라지지 않게 보존했다. Git에는 실제 이미지/보고서/비밀이 전달되지 않는다. 묶음은 **전달 후보**이며 EC2 업로드·native load·격리 기동·데이터/복귀·원본 교체 인수는 아직이다. 내부 문서는 생성 시점 스냅샷이므로 이 저장소의 최신 진행/인수 기록을 우선한다.
 
 ## 이전 전달 묶음 — 2026-10-05
 

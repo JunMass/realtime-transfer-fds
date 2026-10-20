@@ -1,6 +1,44 @@
 # 14단계 배포 이미지 보안 검사
 
-## 최신 결과 — 2026-10-20 정리, 실제 실행 2026-10-19
+## 최신 결과 — clean 소스 연결·같은 새 DB 검사·전달 후보, 2026-10-20
+
+코드 커밋 **`c38201128b53e98454a3c52ab4f7f9fe0ffdb51b`을 원격에 푸시**하고 그 커밋의 `git archive`에서 앱 입력 132개를 추출해 새 앱을 빌드했다. 기존 local-dirty 이미지를 재태그한 것이 아니다. 공개 입력 archive SHA-256은 `6a564e5e1c4e4f0e9a54d88d13666011ded613c2c29066a1f642492994b74bc4`이며 앞서 테스트한 작업 트리와의 차이는 7개 파일의 CRLF뿐이고 내용 변경은 없다. [GitHub CI 39385246130](https://github.com/JunMass/realtime-transfer-fds/actions/runs/39385246130)은 인증된 API로 build와 Build and scan image의 성공 완료를 확인했다. 로컬 전체 테스트를 다시 실행한 것으로 기록하지 않으며, 19일 최종 XML과 전체 명령 종료 증거의 차이는 아래 기록대로 유지한다.
+
+새 clean 앱 검사 중 DB가 **v6.1.10/built `2026-10-19T06:39:15Z`**로 갱신됐다. 19일 인프라 보고서를 혼합하려던 검증은 DB 불일치를 감지해 **exit 1**로 중단했고 그 실패 receipt를 보존했다. 이후 **인프라 4개를 같은 archive/config·참조 그대로 새 DB로 실제 재검사**했다. 이는 아래 19일 앱 패치 후 인프라 보고서를 재사용한 회차와 구분된다. 최종 `fresh-five-summary.json`은 `sameDatabaseForAllFive=true`, `infrastructureRescanned=true`, errors=0/blocked=0/exitCode=0이다. DB providers SHA-256은 `1f637c64ba109c12245e7b61d00eb2c3c785c11e2ab4cf655776395f515a754c`다.
+
+| 현재 전달 후보 | Critical | High | Medium | Low | Negligible | gate |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| clean 커밋 앱 | 0 | 0 | 79 | 25 | 3 | 통과 |
+| Nginx OpenSSL 후보 | 0 | 0 | 3 | 0 | 0 | 통과 |
+| PostgreSQL OpenSSL 후보 | 0 | 0 | 4 | 0 | 0 | 통과 |
+| Redis zlib 후보 | 0 | 0 | 3 | 2 | 0 | 통과 |
+| Kafka 4.2.2 / LZ4 후보 | 0 | 0 | 79 | 25 | 3 | 통과 |
+
+모두 scan exit 0/ignored match 0/Unknown 0이다. pinned Grype 0.118.0·정책 SHA `fd2e9297a34e94a3778b466ef16a098a6ef9d887d9c7828281bf2f7c0693569d`·only-fixed=false·high gate·빈 ignore·VEX 없음은 유지했다. Medium 이하와 자체 패키지 식별 한계는 남는다.
+
+| 현재 clean 앱 식별값 | 값 |
+| --- | --- |
+| 태그 | `realtime-transfer-fds:sha-c38201128b53e98454a3c52ab4f7f9fe0ffdb51b` |
+| Linux amd64 manifest / native ID | `sha256:51f1b3042ced1613098273e3b80b5cc282e14442f229520cf13049ea80756351` |
+| config / report imageID | `sha256:105b388ac89db26e26e7d76dddd44ebb2b383a32e837bc445167bc757ad1028d` |
+| Desktop index | `sha256:69d33b6306bb9492df150412fce79e3547f4f6e79b8136ac5cc0ca24bbed3f02` |
+| archive SHA-256 | `5a716887d6404471c8da137bcae6dc9443a1eb8a81df6d31a096252c5027de40` |
+
+증거 루트는 `D:\Project\realtime-transfer-fds-evidence\boot4-validation-20261019-a94221d0`다. 새 앱 raw는 `clean-app-final-20261020-c382011/reports/app.json`, 새 인프라 raw는 `infra-final-20261020-c382011/reports/`에 있으며 최종 합계는 루트 `fresh-five-summary.json`이다.
+
+| 20일 raw JSON | SHA-256 |
+| --- | --- |
+| app.json | `a87e1b765230802201ab47cce117daac5acaac669b7e46391ada764e0aebb15a` |
+| nginx.json | `fc18bbaaf4ad2abe1a5b63ba5e59bf85f9f14ca31d0c2bcb1073010ff87d1a6d` |
+| postgres.json | `5d4fe05b50f0dfbfb138fdfa7d0d9bbb747c9859aee259a4b1cf302751f6fb0d` |
+| redis.json | `2c4742977fa7b01014b1175b1fe0617fa8f2900c995f5e807163a1e2b62cd019` |
+| kafka.json | `4961cb7fba7d8b8c2da8ded626f98c00392b31f687e0b6bababb3eb8e2f48b61` |
+
+로컬 manifest/override·검사 증거를 새 후보와 연결하고 `build/deployment/candidate-20261020-162845-482502ff/fds-candidate-deployment.tar.gz`를 생성했다(599,356,233 bytes / 571.6 MiB, SHA-256 `097e988826aa96217cd570e31a7b2e1ba47698e1bf0181ff44b4deac90197ec9`). 내부 checksum 22개/총 archive member 23개를 확인했다. 별도 source receipt는 배포 소스 커밋 `b9fe7dd31f0bacd05a8e41020cad326d0f1a418d`와 실제 tar 설정 6개 일치를 검증했다. receipt는 `build/stage14-evidence/source-link-aa41743c0e614b2c969422ead8eba732/source-receipt.json`, SHA-256 `0c009332d74eff6f8103334cee639b59f20436183d851730ec381d114dbd792f`다. 앱 빌드 소스 커밋 `c382011`과 배포 설정 커밋을 구분한다. 상태는 **`TRANSFER_CANDIDATE_ONLY_NOT_DEPLOYMENT_ACCEPTED`**이며 서명된 provenance나 원격 인수는 아니다. [묶음·출처 기록](CANDIDATE_BUNDLE.md)을 따른다. 추가 manifest/report hash·receipt 표현만 바꾼 metadata 커밋은 앱 소스를 바꾸지 않아 CI 경로 제외 대상이며 코드 CI 성공과 구분한다.
+
+EC2는 사용자가 ON/SSM 연결 가능이라고 확인했지만 현재 컨테이너 `ps` 결과는 아직 대기다. 원본 서비스·데이터·기존 사본은 변경하지 않았으며 **새 후보 EC2 전달/격리 runtime·데이터/복귀 인수, 실제 교체 결정·운영 정책·14단계 종료는 남는다.**
+
+## 직전 로컬 결과 — 실제 실행 2026-10-19
 
 **Boot 4.0.8 / Framework 7.0.9 이관 후 발견한 앱의 새 매칭까지 같은 계열 패치로 보완했고, 최종 후보 5개의 high gate는 모두 통과했다.** 앱의 Tomcat은 11.0.27, Jackson 3 BOM은 3.1.8이다. Hibernate JSONB/Flyway 호환용 Jackson 2.21.7과 LZ4 1.11.4는 유지한다. [선택 이유·전체 회귀·JSON 호환 경계](BOOT_4_MIGRATION.md)를 따른다. gate 통과는 모든 취약점 제거·실제 EC2 인수·14단계 완료를 뜻하지 않는다.
 

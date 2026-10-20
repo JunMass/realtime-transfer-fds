@@ -1,5 +1,19 @@
 # 진행 상태
 
+## Clean 전달 후보·출처 연결·원격 CI 완료 — 2026-10-20
+
+이관 코드와 당시 결과를 **`c38201128b53e98454a3c52ab4f7f9fe0ffdb51b`로 커밋·푸시**하고 원격 main 일치를 확인했다. [GitHub CI 39385246130](https://github.com/JunMass/realtime-transfer-fds/actions/runs/39385246130)는 전체 `build` 및 `Build and scan image` 작업 모두 success다. 10월 19일 로컬 최종 XML 833개와 이 원격 실행은 별도 근거이며 로컬에서 같은 전체 테스트를 다시 돌리지 않았다.
+
+코드 커밋의 공개 입력 132개를 `git archive`로 추출해 실제 SHA 라벨 앱을 새로 빌드했다. archive SHA-256은 `6a564e5e1c4e4f0e9a54d88d13666011ded613c2c29066a1f642492994b74bc4`이며 독립 재생성과 바이트가 같다. 이전 테스트 입력과 차이는 7개 파일의 CRLF→LF뿐으로 내용 변경은 없다. `bootJar`는 1분 10초 성공, UID/read-only/소스·비밀 부재의 오프라인 확인도 통과했다. dirty 재태그나 CI와 같은 image bytes를 주장하지 않는다.
+
+새 clean 앱의 high gate는 통과했으나 자동 갱신 DB built가 **`2026-10-19T06:39:15Z`**여서 어제 인프라 보고서와 결합한 guard는 올바르게 exit 1이었다. 혼합 DB 결과를 덮지 않고 인프라 4개만 같은 DB로 재검사했다. 최종 **5개 모두 C/H 0/0, 오류/차단 0·동일 DB true·exit 0**을 `fresh-five-summary.json`과 실제 archive/config/내장 report config/보고서 SHA로 대조했다. 앱/정책/기존 태그를 다시 바꾸거나 gate/ignore/VEX를 완화하지 않았다. 하위 등급 경고는 남는다.
+
+새 전달 묶음은 `build/deployment/candidate-20261020-162845-482502ff/fds-candidate-deployment.tar.gz`, **599,356,233 bytes / 571.6 MiB**, SHA-256 **`097e988826aa96217cd570e31a7b2e1ba47698e1bf0181ff44b4deac90197ec9`**다. payload checksum 22개·압축 archive member 23개를 확인했다. 실제 묶음 구성 6개와 deployment source commit **`b9fe7dd31f0bacd05a8e41020cad326d0f1a418d`**의 바이트 일치도 검증했다. receipt SHA-256은 `0c009332d74eff6f8103334cee639b59f20436183d851730ec381d114dbd792f`다. 앱 소스 c382011과 배포 metadata b9fe7dd를 구분하며 서명된 build provenance나 원격 인수는 아니다.
+
+묶음·checksum·두 source tar·receipt·build 로그/metadata는 D 증거 루트의 **`delivery-20261020`**에도 복사하고 모든 SHA를 대조했다. 이전 증거/묶음·원격 파일·비밀은 보존한다. b9fe7dd는 보고서 hash와 receipt의 일반 설명문만 바꾼 metadata 후속이어서 `[skip ci]`로 같은 앱 CI를 중복 실행하지 않았다. 최종 문서 9개의 상대 파일 링크 339개/누락 0과 `git diff --check`를 통과했고 앱·테스트·CI 입력이 검증한 c382011과 변함없음도 확인했다. 문서 후속도 `[skip ci]`로 정리하며 코드 CI/gate는 그대로 유지한다.
+
+**다음은 사용자 SSM의 현재 컨테이너 조회 결과 확인과 새 묶음의 비공개 업로드·격리 인수**다. EC2 ON/SSM 가능 답변만 받았고 새로운 `docker ps` 출력은 아직 없다. 임의의 원본 기동/교체·metadata 승격·실제 Slack 전송·새 cloud 리소스 생성은 하지 않았다. 14단계는 미완료이며 [전달 안내](CANDIDATE_BUNDLE.md), [격리 실행 시 주의](DEPLOYMENT_ACCEPTANCE.md), [상세 상태](STAGE_14_STATUS.md)를 따른다.
+
 ## 중단 후 최종 결과 보존·문서 정리 — 2026-10-20
 
 10월 19일 종료된 검증 산출물을 다시 읽어 **보안 패치 후 테스트 90개 클래스·833개 / 실패·오류·건너뜀 0**을 확인했다. 본체 시간 합계는 389.815초이며 앞선 7분 45초 회차와 다른 결과다. 종료된 실행 세션의 콘솔/최종 명령 exit code를 다시 읽을 수 없어 최종 전체 build 시간이나 종료 code는 추정하지 않는다. 최종 XML/HTML 사본 93개/119개와 호스트 JAR을 D 증거 루트에 별도로 보존하고 전체 SHA 일치를 확인했다. 테스트한 JAR SHA-256은 `19de024bffe8c0816e530fd25b10a50d7e6306e681751f280f58e2fa0fb4b7c3`이다.
@@ -40,7 +54,7 @@
 
 ## 현재 단계
 
-**14단계 진행 — Boot 4.0.8 / Gradle 8.14.6 / Java 21, Tomcat 11.0.27·Jackson 3.1.8 보안 패치 후 통합 포함 테스트 833개와 다섯 이미지 high gate(Critical/High 0/0)를 통과했다. LZ4 Kafka 후보 strict build/smoke도 완료했다. 현재 결과는 로컬 dirty 산출물이며 새 전달 묶음·소스 커밋 연결과 새 후보의 EC2 격리 인수는 남는다. 원본/metadata 승격은 임의로 진행하지 않고 14단계 완료도 아직 선언하지 않는다. 커밋·푸시 여부는 실제 Git 상태를 확인한다. [이관 근거](BOOT_4_MIGRATION.md), [검사 기록](STAGE_14_IMAGE_SCAN.md), [인수인계](CLAUDE_HANDOFF.md)를 따른다.**
+**14단계 진행 — Boot 4.0.8 이관·보안 패치 후 로컬 테스트 833개, 코드 커밋 c382011의 원격 build/test·이미지 CI, 새 clean 앱과 인프라 네 후보의 갱신 DB high gate(C/H 0/0)를 통과했다. 새 전달 묶음·공개 소스 연결과 구성 6개 receipt도 완료하고 D에 별도 보존했다. 새 후보의 EC2 격리 인수·실제 교체 판단·운영 정책/최종 복습은 남는다. 원본/metadata 승격은 임의로 진행하지 않고 14단계 완료도 아직 선언하지 않는다. [이관 근거](BOOT_4_MIGRATION.md), [검사 기록](STAGE_14_IMAGE_SCAN.md), [인수인계](CLAUDE_HANDOFF.md)를 따른다.**
 
 ## Spring MVC 선별 구성 단위 테스트 6개 — 2026-10-15
 
@@ -1562,7 +1576,7 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 
 ## 다음 작업
 
-가장 가까운 작업은 **현재 소스 커밋/원격 반영 → 같은 입력의 clean 앱 식별값·후보 archive/report 연결 → 새 전달 묶음 준비 → EC2 새 후보 격리 인수**다. Boot 4 테스트 833개·새 앱/Kafka build와 다섯 이미지 gate는 완료했으므로 문서·전달 준비를 이유로 같은 전체 회귀를 반복하지 않는다. GitHub의 기존 CI가 새 커밋을 검증하는 것과 로컬 검증 결과는 별도 기록한다. `clean` 전에는 D의 최종 결과/과거 증거 보존을 확인한다.
+가장 가까운 작업은 **SSM 현재 상태 출력 확인 → 새 묶음 비공개 업로드/다운로드·checksum/native 식별 대조 → 원본과 다른 데이터 사본·프로젝트의 비활성 기동 → 필요한 원격 인수**다. 소스 커밋/푸시·clean 앱/새 묶음/출처 receipt·코드 커밋 CI는 완료했다. 문서/전달만으로 같은 전체 회귀를 반복하지 않는다. `clean` 전에는 D의 최종 결과/전달 묶음/과거 증거 보존을 확인한다.
 
 이전 후보의 원격 기능/재기동·DB/볼륨/S3 복원·별도 구버전 사본 인수는 과거 이미지의 결과로 보존한다. Boot 4 새 이미지의 원격 격리 인수와 실제 교체·metadata 승격은 별도 결정이며 원본을 임의로 시작하지 않는다. 보관/비용/정리 정책·전체 종료 인수/면접 복습도 남았다. [이관 기록](BOOT_4_MIGRATION.md), [14단계 상세 상태](STAGE_14_STATUS.md), [격리 실행](DEPLOYMENT_ACCEPTANCE.md)을 따른다. 과거 인수인계 기준은 `e0fe5bd`이며 이후 커밋·원격 반영 상태는 실제 Git 조회 결과를 기준으로 한다.
 

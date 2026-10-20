@@ -1,6 +1,6 @@
 # Boot 4 이관 기록
 
-기록 갱신: 2026-10-20, 실제 실행: 2026-10-19. **로컬 코드 이관·보안 패치 후 테스트(통합 포함) 833개 통과, 이미지 5개 high gate 통과. 새 후보의 출처 연결·배포 인수는 별도이며 14단계 완료를 뜻하지 않는다.**
+기록 갱신: 2026-10-20, 실제 검증: 10월 19~20일. **로컬 코드 이관·보안 패치 후 테스트(통합 포함) 833개, 코드 커밋의 원격 build/test·이미지 CI, 새 후보 5개 high gate와 전달 묶음·출처 연결을 통과했다. 새 후보의 EC2 인수는 별도이며 14단계 완료를 뜻하지 않는다.**
 
 ## 문제와 선택
 
@@ -96,7 +96,17 @@ JUnit XML/HTML과 공개 소스·빌드 입력 사본은 D의 `realtime-transfer
 
 컨테이너 JAR SHA-256은 `5000f2f32b409aece0481153648d14fdc24bf9a218bd075d8fb9ca93c6e1788c`로 호스트 JAR과 다르다. 같은 공개 소스를 Linux에서 재빌드한 연결일 뿐 byte-for-byte 동일 산출물이나 서명된 CI 증명은 아니다. UID 10001·읽기 전용·소스/비밀 파일 부재의 오프라인 확인은 통과했지만 실제 HTTP 기동 인수는 아니다. Medium 이하 경고·자체 zlib 식별 사각지대는 [검사 기록](STAGE_14_IMAGE_SCAN.md)에 남긴다.
 
-clean 소스/산출물 연결·EC2 인수는 아직 완료하지 않았다. Testcontainers의 기존 broker 이미지를 대상으로 한 회귀를 새 Kafka 4.2.2 후보의 실제 기동/기존 데이터·offset 인수로 바꾸어 설명하지 않는다. DB/Redis/Kafka 원격 저장 형식·이전 volume 호환성·배포 완료는 별도 근거가 필요하다. 10월 20일에는 결과·문서 정리 때문에 전체 테스트나 이미지를 다시 실행하지 않았다.
+위 회차 종료 당시에는 clean 소스/산출물 연결·EC2 인수가 남아 있었다. Testcontainers의 기존 broker 이미지를 대상으로 한 회귀를 새 Kafka 4.2.2 후보의 실제 기동/기존 데이터·offset 인수로 바꾸어 설명하지 않는다. DB/Redis/Kafka 원격 저장 형식·이전 volume 호환성·배포 완료는 별도 근거가 필요하다. 10월 20일에는 로컬 전체 테스트를 반복하지 않고 아래 전달 산출물의 출처·검사만 추가했다.
+
+### Clean 커밋·원격 CI·새 전달 묶음 — 2026-10-20
+
+이관 소스와 당시 기록을 `c38201128b53e98454a3c52ab4f7f9fe0ffdb51b`로 커밋·푸시하고 원격 main의 일치를 확인했다. 해당 커밋 [CI 실행 39385246130](https://github.com/JunMass/realtime-transfer-fds/actions/runs/39385246130)의 `build` 및 `Build and scan image` 작업이 모두 success다. 로컬 10월 19일 최종 콘솔을 복원한 결과가 아니라 **정확한 코드 커밋의 별도 전체 build/test·이미지 CI 성공**이다. CI 테스트 개수나 이미지 bytes가 로컬과 같다고 추가 추정하지 않는다.
+
+같은 커밋의 공개 입력 132개만 `git archive`로 추출해 새 `sha-c38201128b53e98454a3c52ab4f7f9fe0ffdb51b` 앱을 빌드했다. source archive SHA-256은 `6a564e5e1c4e4f0e9a54d88d13666011ded613c2c29066a1f642492994b74bc4`이며 독립 메모리 재생성 결과도 같다. 기존 테스트 입력과의 차이는 7개 파일의 CRLF→LF뿐이고 내용 변경은 없다. dirty 이미지 재태그가 아니다. Docker `bootJar`는 1분 10초 성공, revision/user/platform과 오프라인 기본 조건도 통과했다.
+
+앱 자체는 새 검사에서 C/H 0/0이었지만 DB가 `2026-10-19T06:39:15Z`로 갱신돼 이전 인프라 보고서와 결합할 수 없었다. 혼합 DB guard의 exit 1을 보존하고 **인프라 4개만** 같은 새 DB로 검사했다. `fresh-five-summary.json`은 오류/차단 0·동일 DB true·exit 0이며 정책/ignore/VEX를 바꾸지 않았다. 앱과 로컬 전체 테스트는 다시 실행하지 않았다.
+
+새 앱 config는 `105b388ac89db26e26e7d76dddd44ebb2b383a32e837bc445167bc757ad1028d`, Docker archive SHA-256은 `5a716887d6404471c8da137bcae6dc9443a1eb8a81df6d31a096252c5027de40`다. [전달 묶음](CANDIDATE_BUNDLE.md)은 다섯 이미지·보고서·공개 앱 입력과 비밀 없는 구성을 포함하며 실제 구성 6개를 deployment commit `b9fe7dd31f0bacd05a8e41020cad326d0f1a418d`와 대조한 receipt도 만들었다. 이 후속 커밋은 보고서 식별값과 receipt 설명문만 바꿔 앱 입력은 c382011 그대로다. metadata/문서 후속에는 `[skip ci]`를 사용해 같은 앱 전체 CI를 중복 실행하지 않았으며 기존 gate나 테스트를 비활성화한 것은 아니다. 원격 업로드·EC2 격리 인수·원본 교체는 아직 하지 않았다.
 
 ## 포트폴리오·면접 설명
 

@@ -1,6 +1,6 @@
 # Realtime Transfer FDS
 
-2026-10-20 기록 정리: **Boot 4.0.8 / Gradle 8.14.6 이관과 Tomcat 11.0.27·Jackson 3.1.8 보안 패치 후 테스트 90개 클래스·833개를 통과**했습니다(Java 21 유지, 실패/오류/건너뜀 0, 실제 실행 10월 19일). 앱·Nginx·PostgreSQL·Redis·Kafka 이미지도 동일 DB 기준 **Critical/High 0/0**으로 검사 통과했습니다. 최초 앱 실패와 최소 패치·검증 근거는 [이관 기록](docs/BOOT_4_MIGRATION.md), 정확한 이미지/보고서와 하위 경고는 [검사 기록](docs/STAGE_14_IMAGE_SCAN.md)에 있습니다. 새 이미지의 EC2 인수와 14단계 완료는 아직이며 보안 예외는 추가하지 않았습니다.
+2026-10-20: **Boot 4.0.8 / Gradle 8.14.6 이관과 Tomcat 11.0.27·Jackson 3.1.8 보안 패치 후 로컬 테스트 90개 클래스·833개를 통과**했습니다(Java 21 유지, 실패/오류/건너뜀 0, 로컬 회귀 10월 19일). 코드 커밋 `c382011`의 [원격 CI](https://github.com/JunMass/realtime-transfer-fds/actions/runs/39385246130)도 전체 build/test·앱 이미지 검사에 성공했습니다. 정확한 커밋에서 만든 clean 앱과 인프라 4개는 10월 20일 갱신 DB로 **Critical/High 0/0**이며 [새 전달 묶음·출처 연결](docs/CANDIDATE_BUNDLE.md)까지 준비했습니다. [최초 실패·이관 근거](docs/BOOT_4_MIGRATION.md), [검사 식별값과 하위 경고](docs/STAGE_14_IMAGE_SCAN.md)를 확인합니다. 새 이미지의 EC2 인수와 14단계 완료는 아직이며 보안 예외는 추가하지 않았습니다.
 
 14단계 최신 보완(2026-10-15): 앱/Kafka 후보의 LZ4 1.11.4 설정·lock/checksum을 보완하고 **빠른 단위 테스트 29개**를 통과했습니다. Nginx·PostgreSQL의 OpenSSL 3.5.9-r0 새 로컬 후보도 빌드·오프라인 확인을 통과했습니다. 새 앱/Kafka 이미지·최신 scan과 Spring MVC 처리 결정은 남아 있어 **14단계 완료와 원본 교체는 보류**합니다. 앞선 전체 819개 성공은 이 수정 전 결과입니다. EC2·기존 이미지/데이터·보안 예외는 변경하지 않았습니다. [최신 검사/보완 범위](docs/STAGE_14_IMAGE_SCAN.md)와 [진행 기록](docs/PROGRESS.md)을 우선합니다.
 

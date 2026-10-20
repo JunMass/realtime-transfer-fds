@@ -1,6 +1,16 @@
 # Claude/Codex 작업 인수인계
 
-## 현재 인수인계 — 2026-10-20 정리, 실제 로컬 실행 2026-10-19
+## 현재 인수인계 — clean 앱·코드 CI·최신 검사·전달 후보 완료, 2026-10-20
+
+**앱 코드 `c38201128b53e98454a3c52ab4f7f9fe0ffdb51b` 푸시와 [GitHub CI 39385246130](https://github.com/JunMass/realtime-transfer-fds/actions/runs/39385246130)의 build·이미지 build/scan 성공 완료를 확인했다. 해당 git archive 입력 132개로 새 앱을 빌드했으며 local-dirty 재태그가 아니다. 새 전달 묶음·실제 설정 6개 source receipt도 완료했지만 새 이미지 EC2 인수와 14단계 종료는 미완료다.** 앱 입력 archive SHA-256은 `6a564e5e1c4e4f0e9a54d88d13666011ded613c2c29066a1f642492994b74bc4`이며 기존 테스트한 작업 트리와 7개 CRLF만 달랐고 내용 변경은 없다. 로컬 전체 테스트를 재실행하지 않았다. 19일 최종 XML 833개와 최종 전체 명령 종료/시간 증거 부재는 아래 기록대로 유지하며 코드 CI의 실제 성공과 구별한다.
+
+새 앱 태그는 `realtime-transfer-fds:sha-c38201128b53e98454a3c52ab4f7f9fe0ffdb51b`다. 검사 중 DB가 built `2026-10-19T06:39:15Z`로 갱신돼 과거 인프라 보고서와 혼합한 검증이 exit 1로 차단됐고 그 실패 receipt를 보존했다. 이어 같은 archive/config·참조의 인프라 4개도 **실제 재검사**해 5개 모두 같은 새 DB에서 C/H 0/0/exit 0으로 통과했다. `fresh-five-summary.json`은 errors=0/blocked=0/sameDatabaseForAllFive=true다. Grype 0.118.0·정책 SHA `fd2e9297a34e94a3778b466ef16a098a6ef9d887d9c7828281bf2f7c0693569d`·only-fixed=false·high gate·ignored match 0·VEX 없음은 그대로다. M/L/N은 앱 79/25/3, Nginx 3/0/0, PG 4/0/0, Redis 3/2/0, Kafka 79/25/3이다. 19일의 인프라 재사용 기록과 혼동하지 않는다.
+
+새 묶음은 `build/deployment/candidate-20261020-162845-482502ff/fds-candidate-deployment.tar.gz`(599,356,233 bytes / 571.6 MiB, SHA-256 `097e988826aa96217cd570e31a7b2e1ba47698e1bf0181ff44b4deac90197ec9`)다. checksum 22개/총 member 23개와 배포 소스 `b9fe7dd31f0bacd05a8e41020cad326d0f1a418d`의 실제 tar 설정 6개 일치를 검증했다. receipt SHA-256은 `0c009332d74eff6f8103334cee639b59f20436183d851730ec381d114dbd792f`다. 앱 소스 c382011과 앱 불변 metadata-only 배포 설정 커밋 b9fe7dd를 구분하고 후자의 CI 경로 제외를 코드 CI 실패로 해석하지 않는다. [묶음·출처/보존 안내](CANDIDATE_BUNDLE.md), [검사 식별값·hash](STAGE_14_IMAGE_SCAN.md)를 따른다. 현재 상태는 **`TRANSFER_CANDIDATE_ONLY_NOT_DEPLOYMENT_ACCEPTED`**이며 서명 provenance·원격 배포 인수가 아니다.
+
+현재 증거 루트 `D:\Project\realtime-transfer-fds-evidence\boot4-validation-20261019-a94221d0`의 `fresh-five-summary.json`, `clean-app-final-20261020-c382011/reports/`, `infra-final-20261020-c382011/reports/`가 최신 검사 근거다. 기존 19일 실패/패치 이미지·XML과 백업도 보존한다. EC2는 사용자가 ON/SSM 가능을 확인했으나 컨테이너 ps는 대기다. 원본/기존 사본·데이터는 변경하지 않았다. 다음은 현재 원격 상태 확인과 새 후보 전달·격리 runtime/기존 데이터·복귀 인수이며, 실제 교체 결정·운영 보관/비용 정책·최종 복습은 남는다.
+
+## 직전 인수인계 — 실제 로컬 실행 2026-10-19
 
 **Boot 4.0.8 / Framework 7.0.9 / Gradle 8.14.6 / Java 21 이관 후 최종 패치 구성의 JUnit XML 90개 클래스·833개 테스트(실패/오류/건너뜀 0)와 후보 5개 high gate 통과를 확인했다. 14단계는 진행 중이다.** [이관 기록](BOOT_4_MIGRATION.md), [현재 진행](PROGRESS.md), [검사 원본·hash](STAGE_14_IMAGE_SCAN.md), [남은 작업](STAGE_14_STATUS.md)을 먼저 읽는다. 최종 전체 명령의 종료 코드·완전한 로그·소요 시간은 보존 증거로 확인하지 못하므로 최종 전체 `BUILD SUCCESSFUL`·분 단위 시간을 확정하지 않는다. 최초 패치 전 7분 45초 build 성공과 구별한다.
 
@@ -58,15 +68,15 @@ Spring MVC 검토 후속(2026-10-15): [영향 검토서](SPRING_MVC_SECURITY_ASS
 
 - 프로젝트는 Java 21 / Spring Boot 4.0.8 기반의 Kafka 비동기 이체·PostgreSQL 정산·Redis 규칙 기반 FDS 데모다.
 - 1~13단계는 완료했다. 13단계의 819개는 Boot 3 과거 결과이며 현재 Boot 4 최종 XML은 833개다. 14단계는 진행 중이다.
-- 과거 앱/CI의 clean 기준 커밋은 `5851f2bb8b93180757467459dbf5a69f33ac4238`이다. 현재 local-dirty Boot 4 앱의 출처로 사용하지 않는다.
-- 과거 14단계 전달 후보의 소스 연결은 `758726d3d2cde61f924cc40c1d59033f81f2039e`/receipt이며 이후 기록 커밋은 `d105433`이다. 새 수정 소스/이미지의 커밋 연결·새 묶음은 별도 완료해야 한다.
+- 현재 앱 소스는 원격 푸시·CI 성공 코드 `c38201128b53e98454a3c52ab4f7f9fe0ffdb51b`다. 해당 git archive clean 입력으로 새 앱을 빌드했다. 과거 `5851f2b`나 19일 local-dirty 태그와 구분한다.
+- 현재 배포 설정/source receipt는 `b9fe7dd31f0bacd05a8e41020cad326d0f1a418d`와 묶음 실제 설정 6개 일치다. 과거 `758726d`/receipt와 `d105433`은 이전 묶음 근거로 보존한다.
 - 이번 인수인계 문서를 포함한 변경은 커밋·푸시 후 다른 PC에서 사용한다. Git이 `.env`, `deploy/deployment.env`, `deploy/secrets/`, `deploy/credentials/`, `build/`를 전달하지 않는다는 점을 유의한다.
 
 ## EC2의 마지막 사용자 확인 상태 — 원본은 보호 대상
 
 - 서울 리전의 단일 Ubuntu 24.04 amd64 EC2를 SSM으로만 관리한다. 배포 루트는 `/opt/realtime-transfer-fds`, Compose 프로젝트는 `fds-demo`다.
 - 원본 5개 컨테이너(app, nginx, postgres, redis, kafka)는 마지막 확인 시 모두 **중지 상태**다. PostgreSQL/Redis/Nginx는 exit 0, app/Kafka는 정상 종료에 해당하는 exit 143 기록이며 OOM은 확인되지 않았다.
-- 이전 후보 `fds-acceptance-kk6pl8oa`와 별도 복귀 `fds-acceptance-hcjepyoh`도 마지막 사용자 확인에서 중지됐다. EC2 인스턴스 자체의 Stop 완료·현재 AWS 상태는 조회하지 않았다. 지금 실행 중이라는 뜻으로 과거 날짜별 문장을 사용하지 않는다.
+- 이전 후보 `fds-acceptance-kk6pl8oa`와 별도 복귀 `fds-acceptance-hcjepyoh`도 마지막 컨테이너 확인에서 중지됐다. 20일 사용자는 EC2 ON/SSM 가능을 확인했지만 현재 컨테이너 ps는 대기다. 과거 날짜별 실행/중지 문장을 현재 상태로 단정하지 않는다.
 - 원본 데이터·설정·이미지는 검증 사본과 공유하지 않는다. 원본 서비스를 시작하거나 원본 volume/설정에 후보 이미지를 연결하는 것은 이번 인수인계의 승인 범위가 아니다.
 - 외부 공개 포트는 없고, 필요할 때만 PC의 SSM 포트 포워딩으로 EC2 loopback Nginx에 접속한다. 공개 HTTPS 배포나 도메인 연결은 완료되지 않았다.
 
@@ -96,9 +106,9 @@ Spring MVC 검토 후속(2026-10-15): [영향 검토서](SPRING_MVC_SECURITY_ASS
 
 ## 다음 작업 — 새 후보 출처·격리 인수·14단계 종료
 
-로컬 최종 XML/scan을 “아직 미실행”으로 되돌리지 않는다. 사용자 동의 범위의 후속 작업을 진행하되 원본 EC2 교체 결정과 Kafka metadata/features 승격은 별도 확인하며, 현재 상태를 조회하지 않고 과거 값으로 원격 기동하지 않는다.
+로컬 최종 XML/scan·clean 소스 앱/코드 CI·새 묶음/source receipt는 완료했다. 사용자 동의 범위의 후속 작업을 진행하되 원본 EC2 교체 결정과 Kafka metadata/features 승격은 별도 확인하며 현재 컨테이너 ps를 확인하지 않고 과거 값으로 원격 기동하지 않는다.
 
-1. 현재 변경/소스·버전·문서/비밀 제외를 검토하고 승인된 커밋/푸시를 수행한 뒤 실제 SHA·결과만 기록한다. 새 clean source와 이미지 입력/식별값을 연결하고 새 전달 묶음을 만든다. 현재 local-dirty 이미지를 커밋만으로 clean/서명 CI build라고 바꾸지 않는다.
+1. 완료한 코드 커밋 c382011/새 clean 앱·동일 새 DB 검사·로컬 묶음/설정 b9fe7dd receipt를 확인한다. 추가 문서/metadata 푸시는 실제 결과만 기록하고 앱 소스 변경 없는 CI 경로 제외와 코드 CI 성공을 구분한다. 새 묶음 상태를 원격 배포 인수나 서명 provenance로 바꾸지 않는다.
 2. 원격 접근이 준비되면 기존 원본/후보/복귀 사본 상태와 새 이미지/파일을 읽기 전용으로 확인한다. [격리 override](../compose.deploy.acceptance.yml)/[도구](../scripts/Run-DeploymentAcceptance.sh)의 별도 프로젝트·포트·사본 bind/secret·pull/restart 경계를 유지하고 원본 named volume/8080을 공유하지 않는다.
 3. 새 후보의 PostgreSQL/Flyway/JSONB·잔액/거래/Alert, Redis AOF/집계, Kafka topic·finalized features·`settlement` committed/end offset을 검증한다. Redis TTL·Kafka 메시지/그룹 만료는 [실행 안내](DEPLOYMENT_ACCEPTANCE.md)의 시각/보존 정책에 따라 해석한다. broker 교체에 `storage format`·metadata/features 승격·offset reset을 묶지 않는다.
 4. 새 Boot 4/OpenSSL/LZ4 후보의 실제 health/readiness·역할 접근·이체/중복·FDS·업무 실패/DLT/ACK와 필요한 별도 구버전 복귀 사본을 인수한다. 후보가 쓴 데이터에 태그만 되돌리는 것은 복원 인수가 아니다. 이전 이미지 인수와 새 후보 결과를 구별한다.
@@ -122,8 +132,8 @@ docs/PROJECT_OVERVIEW.md, docs/PROGRESS.md, docs/DECISIONS.md,
 docs/API_SPEC.md, docs/CLAUDE_HANDOFF.md 순서로 읽어줘.
 현재 Boot 4 최종 패치 XML 833개와 로컬 후보 5개 high gate를 확보했지만 14단계는 진행 중이야.
 최종 전체 build 종료 코드/완전한 로그/시간은 미확인이며 패치 전 7분 45초를 재사용하지 마.
-새 local-dirty 이미지의 clean 출처·커밋/푸시 연결·새 전달 묶음부터 실제 근거로 정리하고,
-현재 원격 상태 확인 → 새 이미지의 격리 runtime/기존 데이터·복귀 인수 → 운영 정책·종료 복습
+코드 c382011 푸시·CI 성공, 정확한 git archive clean 앱과 새 묶음/설정6개 source receipt를 확인하고,
+현재 원격 컨테이너 상태 확인 → 새 묶음 전달/이미지의 격리 runtime·기존 데이터/복귀 인수 → 운영 정책·종료 복습
 순서로 진행해. 이전 후보 인수를 새 Boot 4/OpenSSL/LZ4 후보의 결과로 사용하지 마.
 EC2 원본 fds-demo 서비스/데이터와 기존 사본·백업은 보호하고,
 토큰·비밀번호·presigned URL·AWS 자격 증명은 절대 출력하거나 커밋하지 마.
