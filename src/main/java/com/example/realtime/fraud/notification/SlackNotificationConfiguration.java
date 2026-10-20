@@ -1,6 +1,6 @@
 package com.example.realtime.fraud.notification;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,7 +12,7 @@ public class SlackNotificationConfiguration {
     @Bean SlackMessageFormatter slackMessageFormatter() { return new SlackMessageFormatter(); }
 
     @Bean(destroyMethod = "close")
-    SlackWebhookClient slackWebhookClient(Environment environment, ObjectMapper mapper, NotificationProperties policy) {
+    SlackWebhookClient slackWebhookClient(Environment environment, JsonMapper mapper, NotificationProperties policy) {
         var endpoint = SlackWebhookEndpoint.parse(environment.getProperty("SLACK_WEBHOOK_URL"));
         return new SlackWebhookClient(endpoint, mapper, policy);
     }

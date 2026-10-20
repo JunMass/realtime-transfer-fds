@@ -1,6 +1,6 @@
 package com.example.realtime.fraud.notification;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import static org.assertj.core.api.Assertions.*;
@@ -8,7 +8,7 @@ import static org.assertj.core.api.Assertions.*;
 class SlackNotificationConfigurationTest {
     final ApplicationContextRunner context = new ApplicationContextRunner()
             .withUserConfiguration(NotificationConfiguration.class, SlackNotificationConfiguration.class)
-            .withBean(ObjectMapper.class, ObjectMapper::new);
+            .withBean(JsonMapper.class, () -> JsonMapper.builder().build());
 
     @Test void disabledNeedsNoSecretAndCreatesNoClient() {
         context.withPropertyValues("app.notification.enabled=false", "SLACK_WEBHOOK_URL=invalid-secret")

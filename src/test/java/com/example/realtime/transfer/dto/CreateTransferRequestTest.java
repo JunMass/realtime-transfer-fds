@@ -1,7 +1,7 @@
 package com.example.realtime.transfer.dto;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
@@ -26,7 +26,7 @@ class CreateTransferRequestTest {
     private static ValidatorFactory validatorFactory;
     private static Validator validator;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final JsonMapper objectMapper = JsonMapper.builder().build();
 
     @BeforeAll
     static void setUpValidator() {

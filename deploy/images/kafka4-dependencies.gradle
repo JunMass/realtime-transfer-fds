@@ -45,6 +45,7 @@ configurations.patched.resolutionStrategy.eachDependency { details ->
 }
 
 dependencies {
+    patched 'at.yawk.lz4:lz4-java:1.11.4'
     patched 'org.slf4j:slf4j-api:2.0.17'
     patched 'org.apache.logging.log4j:log4j-slf4j2-impl:2.25.5'
     patched enforcedPlatform('com.fasterxml.jackson:jackson-bom:2.21.7')

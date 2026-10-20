@@ -36,10 +36,21 @@ class Kafka4DependencySmoke {
             throw new AssertionError("Snappy native round trip");
         if (!Arrays.equals(input, Zstd.decompress(Zstd.compress(input), input.length)))
             throw new AssertionError("Zstd native round trip");
-        var lz4 = LZ4Factory.fastestInstance();
+        var lz4Properties = new java.util.Properties();
+        try (var inputStream = Kafka4DependencySmoke.class.getClassLoader().getResourceAsStream(
+                "META-INF/maven/at.yawk.lz4/lz4-java/pom.properties")) {
+            if (inputStream == null) throw new AssertionError("LZ4 Maven identity missing");
+            lz4Properties.load(inputStream);
+        }
+        if (!"1.11.4".equals(lz4Properties.getProperty("version")))
+            throw new AssertionError("LZ4 patched version");
+        if (Collections.list(Kafka4DependencySmoke.class.getClassLoader()
+                .getResources("net/jpountz/lz4/LZ4Factory.class")).size() != 1)
+            throw new AssertionError("Multiple LZ4 artifacts");
+        // Do not silently fall back to Java: exercise the patched native loader.
+        var lz4 = LZ4Factory.nativeInstance();
         byte[] compressed = lz4.fastCompressor().compress(input);
-        byte[] restored = new byte[input.length];
-        lz4.fastDecompressor().decompress(compressed, restored);
+        byte[] restored = lz4.safeDecompressor().decompress(compressed, input.length);
         if (!Arrays.equals(input, restored)) throw new AssertionError("LZ4 round trip");
         System.out.println("KAFKA4_DEPENDENCY_SMOKE_OK");
     }

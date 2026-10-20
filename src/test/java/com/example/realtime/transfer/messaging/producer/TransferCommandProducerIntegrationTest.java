@@ -3,8 +3,8 @@ package com.example.realtime.transfer.messaging.producer;
 import com.example.realtime.support.KafkaTestcontainersConfiguration;
 import com.example.realtime.support.PostgreSqlTestcontainersConfiguration;
 import com.example.realtime.transfer.messaging.command.TransferCommand;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -20,7 +20,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 import org.springframework.test.context.ActiveProfiles;
-import org.testcontainers.containers.KafkaContainer;
+import org.testcontainers.kafka.ConfluentKafkaContainer;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -46,10 +46,10 @@ class TransferCommandProducerIntegrationTest {
     private TransferCommandProducer producer;
 
     @Autowired
-    private KafkaContainer kafkaContainer;
+    private ConfluentKafkaContainer kafkaContainer;
 
     @Autowired
-    private ObjectMapper objectMapper;
+    private JsonMapper objectMapper;
 
     @Test
     void publishesTransferCommandWithExpectedKeyAndJsonPayload() throws Exception {

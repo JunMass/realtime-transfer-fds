@@ -1,5 +1,7 @@
 # 프로젝트 개요
 
+2026-10-20 최신 정리: Boot 4.0.8 / Gradle 8.14.6 / Java 21, Tomcat 11.0.27·Jackson 3.1.8로 이관·보완했다. 10월 19일 최종 테스트 833개(실패/오류/건너뜀 0)와 이미지 5개 Critical/High 0/0을 확인했다. 새 후보의 소스 연결·전달 및 원격 격리 인수는 별도이며 아래 과거 기록을 새 이미지 배포 완료로 해석하지 않는다. [이관 기록](BOOT_4_MIGRATION.md), [현재 진행](PROGRESS.md)을 우선한다.
+
 14단계 최신 백업(2026-10-05): 중지된 PG/Redis/Kafka 데이터 archive 4개 생성·비공개 S3 외부 보관·재다운로드/내부 checksum 확인을 완료했다. 실제 저장소 격리 복원·새 이미지/기존 데이터 호환성·복귀 인수는 남는다. [정확한 경로/결과](PROGRESS.md)를 따른다. 파일을 검증용 폴더에 푼 것을 서비스 복원으로 취급하지 않는다.
 
 14단계 최신 준비(2026-10-05): clean 앱/이미지 5개 후보에 이어 배포 소스의 로컬 커밋 `758726d`와 [별도 출처 receipt](CANDIDATE_BUNDLE.md)를 연결했다. 기존 묶음 구성 6개와 커밋의 SHA-256이 일치하며 [교체 전 백업 체크리스트](DEPLOYMENT_REPLACEMENT.md)를 준비했다. GitHub 푸시·실제 백업/복원·유지보수/호환성/복귀/전체 회귀·EC2 적용은 남는다. 원격 서버/데이터를 변경하거나 앱 통합 테스트를 실행하지 않았다.
@@ -200,13 +202,13 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 ## 9. 기술 스택
 
 - Java 21
-- Spring Boot 3.5.16
-- Gradle 8.10.2
+- Spring Boot 4.0.8 (2026-10-19 최종 테스트 833개·이미지 high gate 통과, 새 후보 배포 인수는 별도)
+- Gradle 8.14.6
 - Spring Web, Validation, Data JPA, Kafka, Data Redis, Actuator
 - PostgreSQL, Flyway
 - Redis
 - Kafka KRaft, Kafka UI
-- JUnit 5, Testcontainers
+- JUnit 6, Testcontainers 2
 - Docker, Docker Compose
 - GitHub Actions
 - Nginx, AWS EC2 단일 인스턴스
@@ -318,7 +320,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 
 7단계 완료 당시에는 Account API, Kafka 이체 요청 경계, 멱등한 계좌 이체 트랜잭션, 실패 rollback과 실제 PostgreSQL 동시성을 검증했으며, 완료 이벤트 발행과 `AFTER_COMMIT` 실행, 새 트랜잭션의 commit 결과 검증과 예외 격리 경계까지 구성했다. 후속 처리 실패가 발생하는 실제 Kafka Consumer 통합 테스트와 전체 회귀 빌드도 통과했다.
 
-- Java 21 toolchain, Spring Boot 3.5.16과 Gradle 8.10.2 기반 애플리케이션
+- Java 21 toolchain, 현재 로컬 소스는 Spring Boot 4.0.8과 Gradle 8.14.6 기반. 기존 완료 이력의 Boot 3 검증과 [새 이관 검증 범위](BOOT_4_MIGRATION.md)를 구분한다.
 - local, test, prod 프로필
 - Actuator health/liveness/readiness
 - 최소 context-load 테스트

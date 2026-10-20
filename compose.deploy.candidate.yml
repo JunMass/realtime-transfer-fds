@@ -3,14 +3,14 @@
 # No app, feature, port, credential or persistent-volume overrides.
 services:
   nginx:
-    image: realtime-transfer-fds/nginx:candidate-20261005-zlib
+    image: realtime-transfer-fds/nginx:candidate-20261015-openssl
     pull_policy: never
   postgres:
-    image: realtime-transfer-fds/postgres:candidate-20261005-zlib
+    image: realtime-transfer-fds/postgres:candidate-20261015-openssl
     pull_policy: never
   redis:
     image: realtime-transfer-fds/redis:candidate-20261005-zlib
     pull_policy: never
   kafka:
-    image: realtime-transfer-fds/kafka:candidate-20261005-4.2.2
+    image: realtime-transfer-fds/kafka:candidate-20261019-lz4-a94221d0
     pull_policy: never

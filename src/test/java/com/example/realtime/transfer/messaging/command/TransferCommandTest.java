@@ -1,18 +1,20 @@
 package com.example.realtime.transfer.messaging.command;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
-import org.springframework.kafka.support.serializer.JsonDeserializer;
+import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
+import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
 import org.springframework.kafka.support.serializer.SerializationUtils;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import java.nio.charset.StandardCharsets;
 
 import java.math.BigDecimal;
 import java.util.UUID;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -22,7 +24,7 @@ class TransferCommandTest {
     private static final UUID REQUEST_ID =
             UUID.fromString("6a8f4bd1-4c37-4b45-87fd-0de43e0bc190");
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final JsonMapper objectMapper = JsonMapper.builder().build();
 
     @Test
     void createsValidCommand() {
@@ -45,6 +47,26 @@ class TransferCommandTest {
         assertThat(json.get("sourceAccountId").longValue()).isEqualTo(1L);
         assertThat(json.get("targetAccountId").longValue()).isEqualTo(2L);
         assertThat(json.get("amount").decimalValue()).isEqualByComparingTo("50000.00");
+    }
+
+    @Test
+    void realKafkaSerializerPreservesLargeIdsAndExactMoneyWithoutTypeHeaders() {
+        var expected = command(9007199254740993L, Long.MAX_VALUE,
+                new BigDecimal("99999999999999999.99"));
+        var headers = new RecordHeaders();
+        try (var serializer = new JacksonJsonSerializer<TransferCommand>();
+             var deserializer = new JacksonJsonDeserializer<>(TransferCommand.class, false)) {
+            serializer.configure(Map.of(JacksonJsonSerializer.ADD_TYPE_INFO_HEADERS, false), false);
+
+            byte[] bytes = serializer.serialize("transfer-command", headers, expected);
+            // The deserializer removes type headers, so inspect the producer output first.
+            assertThat(headers.toArray()).isEmpty();
+            var restored = deserializer.deserialize("transfer-command", headers, bytes);
+
+            assertThat(objectMapper.readTree(bytes).size()).isEqualTo(4);
+            assertThat(restored).isEqualTo(expected);
+            assertThat(restored.amount()).isEqualByComparingTo("99999999999999999.99");
+        }
     }
 
     @Test
@@ -154,7 +176,7 @@ class TransferCommandTest {
     @ParameterizedTest
     @ValueSource(strings = {"2.9", "2.0", "2e0", "\"2\"", "9223372036854775808"})
     void kafkaDeserializerRejectsNonIntegerIds(String id) {
-        try (var deserializer = new ErrorHandlingDeserializer<>(new JsonDeserializer<>(TransferCommand.class, false))) {
+        try (var deserializer = new ErrorHandlingDeserializer<>(new JacksonJsonDeserializer<>(TransferCommand.class, false))) {
             for (String field : new String[]{"sourceAccountId", "targetAccountId"}) {
                 String json = "{\"requestId\":\"" + REQUEST_ID
                         + "\",\"sourceAccountId\":1,\"targetAccountId\":9,\"amount\":100}";
@@ -170,7 +192,7 @@ class TransferCommandTest {
     @Test
     void kafkaDeserializerAcceptsIntegerIds() throws Exception {
         TransferCommand expected = command(1L, 2L, new BigDecimal("100.00"));
-        try (var deserializer = new JsonDeserializer<>(TransferCommand.class, false)) {
+        try (var deserializer = new JacksonJsonDeserializer<>(TransferCommand.class, false)) {
             assertThat(deserializer.deserialize("transfer-command", objectMapper.writeValueAsBytes(expected)))
                     .isEqualTo(expected);
         }

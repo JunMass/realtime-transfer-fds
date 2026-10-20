@@ -3,7 +3,7 @@ package com.example.realtime.fraud.service;
 import com.example.realtime.fraud.repository.FraudAlertRepository;
 import com.example.realtime.fraud.rule.FdsRuleEvaluator;
 import com.example.realtime.transfer.repository.AccountTransferRepository;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -15,7 +15,7 @@ import org.springframework.context.annotation.Configuration;
 public class FdsAlertConfiguration {
     @Bean
     FraudAlertService fraudAlertService(FraudAlertRepository alerts, AccountTransferRepository transfers,
-                                       FdsRuleEvaluator evaluator, FdsAlertProperties scores, ObjectMapper mapper) {
+                                       FdsRuleEvaluator evaluator, FdsAlertProperties scores, JsonMapper mapper) {
         return new FraudAlertService(alerts, transfers, evaluator, scores, mapper);
     }
 }

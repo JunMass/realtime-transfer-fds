@@ -1,6 +1,6 @@
 package com.example.realtime.fraud.notification;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.*;
 import java.net.*;
@@ -48,7 +48,7 @@ class SlackHttpIntegrationTest {
         server.start();
         var endpoint = mock(SlackWebhookEndpoint.class);
         when(endpoint.uri()).thenReturn(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/test"));
-        client = new SlackWebhookClient(endpoint, new ObjectMapper(), Duration.ofMillis(800),
+        client = new SlackWebhookClient(endpoint, JsonMapper.builder().build(), Duration.ofMillis(800),
                 HttpClient.newBuilder().connectTimeout(Duration.ofMillis(300)).followRedirects(HttpClient.Redirect.NEVER).build());
     }
     @AfterEach void stop() {
@@ -60,7 +60,7 @@ class SlackHttpIntegrationTest {
     @Test void postsJsonAndWaitsForSuccessBody() throws Exception {
         assertThat(client.send("합성 알림").delivered()).isTrue();
         assertThat(method.get()).isEqualTo("POST");
-        var json = new ObjectMapper().readTree(body.get());
+        var json = JsonMapper.builder().build().readTree(body.get());
         assertThat(json.path("text").asText()).isEqualTo("합성 알림");
         assertThat(json.path("mrkdwn").asBoolean()).isFalse();
         assertThat(calls.get()).isEqualTo(1);

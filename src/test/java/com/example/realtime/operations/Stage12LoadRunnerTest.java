@@ -1,7 +1,7 @@
 package com.example.realtime.operations;
 
 import com.example.realtime.transfer.messaging.command.TransferCommand;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -66,7 +66,7 @@ class Stage12LoadRunnerTest {
         assertThat(result.uniqueCompleted()).isEqualTo(20);
         assertThat(result.transportUnknown()).isEqualTo(20);
         assertThat(result.acceptedHttp().samples()).isZero();
-        assertThat(new ObjectMapper().writeValueAsString(result)).doesNotContain("SECRET", "Authorization", "jdbc:");
+        assertThat(JsonMapper.builder().build().writeValueAsString(result)).doesNotContain("SECRET", "Authorization", "jdbc:");
     }
 
     @Test void observationFailureDoesNotReuseOldSuccessOrBecomeZeroBacklog() throws Exception {

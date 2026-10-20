@@ -1,5 +1,13 @@
 # 설계 결정
 
+## Boot 4 관리 계열로 로컬 이관 — 2026-10-19
+
+Boot 3.5.16 무료 지원 종료와 Framework 6.2.19의 보안 매칭을 계기로 현 계열의 기한부 예외·유료 지원·공개 지원 계열 이관을 비교했고 사용자는 이관을 선택했다. Boot 4.0.8 BOM/Framework 7.0.9와 Gradle 8.14.6, Java 21을 사용한다. Boot 3용 Tomcat/Netty override는 제거하고 LZ4 검토 패치 1.11.4는 유지한다. 앱 JSON은 Jackson 3이며 Hibernate 7.2 내장 JSONB mapper/Flyway 등 라이브러리 호환에 패치된 Jackson 2 runtime bridge를 유지한다. Jackson 2 앱 Bean은 추가하지 않는다.
+
+첫 새 이미지 scan에서 Boot 기본 Tomcat 11.0.24/Jackson 3.1.5에 Critical 3/High 5가 매칭돼 **같은 계열 Tomcat 11.0.27/Jackson BOM 3.1.8**의 공개 수정판만 보완했다. BOM 사용과 최신 취약점 해소는 별개이며, 무료 수정판이 있는데 예외로 통과시키지 않는다. 모듈별 Jackson 강제나 Boot 4.1 이관을 추가하지 않고 Boot BOM이 수정본을 포함하면 두 임시 속성을 재검토한다. 최초 실패 증거를 보존하고 변경된 앱만 재검사하며, 인프라 네 보고서는 동일 DB/정책/산출물 hash 확인 뒤에만 재사용한다. 실제 회귀·scan 결과는 [이관 기록](BOOT_4_MIGRATION.md)을 따른다.
+
+업무/API/메시지·Flyway 계약과 이관 전 D 사본을 보존한다. 코드 이관·단위 확인과 단계 종료 통합 검증/새 이미지 검사/EC2 인수를 구분한다. 보안 예외·유료 지원·배포 승인이나 14단계 완료 선언은 아니다. [변경 경계·검증·면접 설명](BOOT_4_MIGRATION.md)을 따른다.
+
 ## 자체 보안 후보의 관리 기준과 재배포 승인 구분 — 2026-10-05
 
 자체 zlib 이름의 scanner 사각지대는 upstream 코드/패치와 수동 advisory 매핑으로 보완하고, Kafka 의존성은 실제 resolved inventory/lock으로 추적한다. 공식 수정본 복귀도 신규 archive/scan·데이터 호환성 인수 뒤 결정한다. 유지보수 기준을 작성하는 것과 법적 적합성/이미지 공개 재배포 인수는 구분한다. Redis 7.4는 공식 해당 태그의 RSALv2/SSPLv1 조건을 기록하며 Redis 8의 조건을 소급하지 않는다. [관리 기준과 공식 근거](CANDIDATE_MAINTENANCE.md)를 따른다. 현재 서버 기동·백업·검사 자동화·라이선스 선택을 대신 수행하지 않는다.

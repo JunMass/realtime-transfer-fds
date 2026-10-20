@@ -7,7 +7,7 @@ import com.example.realtime.transfer.messaging.command.TransferCommand;
 import com.example.realtime.transfer.messaging.producer.TransferDltErrorCode;
 import com.example.realtime.transfer.messaging.recovery.TransferFailureRecoveryService;
 import com.example.realtime.transfer.service.CompletedTransferLookup;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -31,7 +31,7 @@ class TransferRecordProcessorTest {
     private final TransferFailureRecoveryService recovery = mock(TransferFailureRecoveryService.class);
     private final TransferRecordProcessor.Pause pause = mock(TransferRecordProcessor.Pause.class);
     private final AtomicLong clock = new AtomicLong();
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = JsonMapper.builder().build();
     private final TransferCommand command = new TransferCommand(UUID.randomUUID(), 1L, 2L, new BigDecimal("10.00"));
     private final io.micrometer.core.instrument.simple.SimpleMeterRegistry registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
     private final TransferRecordProcessor processor = new TransferRecordProcessor(handler, lookup, audits,
@@ -104,6 +104,39 @@ class TransferRecordProcessorTest {
     }
     private RuntimeException transientFailure(String state) {
         return new RuntimeException(new SQLException("database error", state));
+    }
+
+    @Test void trailingJsonIsRecoveredAsTheUnmodifiedRawMessageWithoutSettlement() {
+        byte[] raw = (mapper.writeValueAsString(command) + " {}").getBytes(StandardCharsets.UTF_8);
+        var original = new ConsumerRecord<>("transfer-command", 0, 7, new byte[]{49}, raw);
+
+        processor.process(original);
+
+        verify(recovery).recoverRaw(same(original), eq("settlement"),
+                eq(TransferDltErrorCode.INVALID_MESSAGE), isNull(), eq(1));
+        verify(transactions, never()).settle(any(), any(), any());
+        verifyNoInteractions(handler, lookup, pause);
+    }
+
+    @Test void decoderConfigurationFailureStopsInsteadOfPublishingAnInvalidMessage() {
+        var brokenMapper = mock(JsonMapper.class);
+        var reader = mock(tools.jackson.databind.ObjectReader.class);
+        when(brokenMapper.readerFor(TransferCommand.class)).thenReturn(reader);
+        when(reader.with(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS))
+                .thenReturn(reader);
+        when(reader.readValue(any(byte[].class))).thenThrow(
+                tools.jackson.databind.exc.InvalidDefinitionException.from(
+                        (tools.jackson.core.JsonParser) null, "decoder configuration",
+                        mapper.constructType(TransferCommand.class)));
+        var brokenProcessor = new TransferRecordProcessor(handler, lookup, audits, recovery,
+                brokenMapper, "settlement", transactions, clock::get, pause);
+
+        assertThatThrownBy(() -> brokenProcessor.process(record()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Transfer command decoder is misconfigured");
+
+        verify(transactions, never()).settle(any(), any(), any());
+        verifyNoInteractions(handler, recovery, lookup, pause);
     }
 
     @Test void normalSuccessReadsMarkersBeforeSettlement() throws Exception {

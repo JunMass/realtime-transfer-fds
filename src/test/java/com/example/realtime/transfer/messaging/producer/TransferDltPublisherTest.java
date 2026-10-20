@@ -2,8 +2,10 @@ package com.example.realtime.transfer.messaging.producer;
 
 import com.example.realtime.transfer.messaging.command.TransferCommand;
 import com.example.realtime.transfer.messaging.exception.DltPublishException;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.DatabindException;
+import tools.jackson.databind.json.JsonMapper;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
@@ -50,7 +52,7 @@ class TransferDltPublisherTest {
 
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-09-21T00:00:00Z"), ZoneOffset.UTC);
     @Mock private KafkaTemplate<byte[], byte[]> template;
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = JsonMapper.builder().build();
     private final AtomicLong time = new AtomicLong();
     private TransferDltPublisher publisher;
 
@@ -183,7 +185,7 @@ class TransferDltPublisherTest {
 
     @Test
     void refusesSendWhenSerializationLeavesInsufficientMetadataBudget() throws Exception {
-        ObjectMapper slowMapper = mock(ObjectMapper.class);
+        JsonMapper slowMapper = mock(JsonMapper.class);
         when(slowMapper.writeValueAsBytes(any())).thenAnswer(invocation -> {
             time.set(TimeUnit.MILLISECONDS.toNanos(9500));
             return new byte[]{1};
@@ -197,12 +199,12 @@ class TransferDltPublisherTest {
 
     @Test
     void serializationFailureDoesNotSend() throws Exception {
-        ObjectMapper failingMapper = mock(ObjectMapper.class);
-        when(failingMapper.writeValueAsBytes(any())).thenThrow(new JsonProcessingException("failure") { });
+        JsonMapper failingMapper = mock(JsonMapper.class);
+        when(failingMapper.writeValueAsBytes(any())).thenThrow(DatabindException.from((JsonParser) null, "failure"));
         publisher = new TransferDltPublisher(template, failingMapper, "transfer-command-dlt",
                 Duration.ofSeconds(10), CLOCK, time::get);
         assertThatThrownBy(this::publish).isInstanceOf(DltPublishException.class)
-                .hasCauseInstanceOf(JsonProcessingException.class);
+                .hasCauseInstanceOf(JacksonException.class);
         verifyNoInteractions(template);
     }
 

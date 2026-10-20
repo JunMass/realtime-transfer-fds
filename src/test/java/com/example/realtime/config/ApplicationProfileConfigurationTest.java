@@ -94,8 +94,8 @@ class ApplicationProfileConfigurationTest {
                                     org.springframework.boot.context.properties.bind.Bindable.listOf(String.class))
                             .orElseThrow(IllegalStateException::new);
                     assertThat(exclusions).containsExactly(
-                            "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration",
-                            "org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration");
+                            "org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration",
+                            "org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration");
                     assertRedisDefaults(context.getEnvironment());
                 });
     }

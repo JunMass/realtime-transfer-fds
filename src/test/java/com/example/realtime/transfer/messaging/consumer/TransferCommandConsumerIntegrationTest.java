@@ -34,7 +34,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.testcontainers.containers.KafkaContainer;
+import org.testcontainers.kafka.ConfluentKafkaContainer;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -76,7 +76,7 @@ class TransferCommandConsumerIntegrationTest {
     private AccountTransferRepository accountTransferRepository;
 
     @Autowired
-    private KafkaContainer kafkaContainer;
+    private ConfluentKafkaContainer kafkaContainer;
 
     @MockitoBean
     private TransferPostCommitService postCommitService;

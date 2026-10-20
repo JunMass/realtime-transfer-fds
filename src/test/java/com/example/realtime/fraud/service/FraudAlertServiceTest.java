@@ -9,7 +9,7 @@ import com.example.realtime.fraud.rule.FdsRuleProperties;
 import com.example.realtime.transfer.domain.AccountTransfer;
 import com.example.realtime.transfer.domain.TransferStatus;
 import com.example.realtime.transfer.repository.AccountTransferRepository;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -31,7 +31,7 @@ class FraudAlertServiceTest {
     private final AccountTransferRepository transfers = mock(AccountTransferRepository.class);
     private final AccountTransfer transfer = mock(AccountTransfer.class);
     private final Account account = mock(Account.class);
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = JsonMapper.builder().build();
     private final Instant time = Instant.parse("2026-09-26T00:10:00Z");
     private final FraudAlertService service = new FraudAlertService(alerts, transfers,
             new FdsRuleEvaluator(new FdsRuleProperties(5, new BigDecimal("5000000.00"), 4)),
@@ -145,7 +145,7 @@ class FraudAlertServiceTest {
         var context = new ApplicationContextRunner().withUserConfiguration(FdsAlertConfiguration.class)
                 .withBean(FraudAlertRepository.class, () -> alerts)
                 .withBean(AccountTransferRepository.class, () -> transfers)
-                .withBean(ObjectMapper.class, () -> mapper)
+                .withBean(JsonMapper.class, () -> mapper)
                 .withBean(FdsRuleEvaluator.class, () -> new FdsRuleEvaluator(
                         new FdsRuleProperties(5, new BigDecimal("5000000.00"), 4)));
         context.run(c -> assertThat(c).doesNotHaveBean(FraudAlertService.class));

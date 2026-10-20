@@ -11,7 +11,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import javax.sql.DataSource;
 import java.nio.file.*;
 import static org.assertj.core.api.Assertions.*;
@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.*;
         "app.notification.enabled=false", "app.notification.dispatch.enabled=false"})
 class PendingBacklogIntegrationTest {
     @Autowired DataSource source;
-    @Autowired PostgreSQLContainer<?> postgres;
+    @Autowired PostgreSQLContainer postgres;
     JdbcTemplate setup;
     PendingBacklogObservation observation;
 

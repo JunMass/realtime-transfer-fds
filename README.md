@@ -1,5 +1,17 @@
 # Realtime Transfer FDS
 
+2026-10-20 기록 정리: **Boot 4.0.8 / Gradle 8.14.6 이관과 Tomcat 11.0.27·Jackson 3.1.8 보안 패치 후 테스트 90개 클래스·833개를 통과**했습니다(Java 21 유지, 실패/오류/건너뜀 0, 실제 실행 10월 19일). 앱·Nginx·PostgreSQL·Redis·Kafka 이미지도 동일 DB 기준 **Critical/High 0/0**으로 검사 통과했습니다. 최초 앱 실패와 최소 패치·검증 근거는 [이관 기록](docs/BOOT_4_MIGRATION.md), 정확한 이미지/보고서와 하위 경고는 [검사 기록](docs/STAGE_14_IMAGE_SCAN.md)에 있습니다. 새 이미지의 EC2 인수와 14단계 완료는 아직이며 보안 예외는 추가하지 않았습니다.
+
+14단계 최신 보완(2026-10-15): 앱/Kafka 후보의 LZ4 1.11.4 설정·lock/checksum을 보완하고 **빠른 단위 테스트 29개**를 통과했습니다. Nginx·PostgreSQL의 OpenSSL 3.5.9-r0 새 로컬 후보도 빌드·오프라인 확인을 통과했습니다. 새 앱/Kafka 이미지·최신 scan과 Spring MVC 처리 결정은 남아 있어 **14단계 완료와 원본 교체는 보류**합니다. 앞선 전체 819개 성공은 이 수정 전 결과입니다. EC2·기존 이미지/데이터·보안 예외는 변경하지 않았습니다. [최신 검사/보완 범위](docs/STAGE_14_IMAGE_SCAN.md)와 [진행 기록](docs/PROGRESS.md)을 우선합니다.
+
+Spring MVC 후속: [선별 MVC 구성 단위 테스트](src/test/java/com/example/realtime/security/MvcSecuritySurfaceTest.java) 6개도 통과했습니다. 실제 Controller·보안·기본 오류/뷰 자동 구성과 JSON/HTML/SSE 요청을 DB/Docker 없이 확인했습니다. [영향 검토와 한계](docs/SPRING_MVC_SECURITY_ASSESSMENT.md)를 따르며 배포 전체 비영향 확정이나 보안 검사 예외 승인은 아닙니다.
+
+14단계 재개(2026-10-15): 후보 환경의 동일 요청 중복 방지에 이어 재시작 후 잔액 983,000/17,000·거래 8건·경고 1건 보존과 Consumer RUNNING·readiness/info HTTP 200을 확인했습니다. Redis 집계 키는 만료돼 새 이력을 쌓아 FDS 빈도 경고와 10분 관측 후 완료를 검증합니다. 전일 Kafka committed/end=11/11·LAG=0 및 복구 스캔 완료는 당시 결과이며 오늘 첫 스캔은 아직 미관측입니다. [최신 기록](docs/PROGRESS.md)이 아래 대기 기록보다 우선합니다.
+
+14단계 재개(2026-10-14): `settlement` 삭제는 후보 전환 전의 7일 offset 보존 기간 만료와 일치합니다. 사본 DB 기준값 유지와 과거 메시지 만료를 확인한 뒤 후보 5개 기동·Consumer RUNNING·FDS/복구 활성화·readiness/info HTTP 200을 확인했습니다. 다음은 새 합성 요청의 중복 이체·FDS 검증입니다. [근거와 다음 작업](docs/PROGRESS.md)을 따르며 아래 10월 12일 미확정 기록은 당시 결과입니다.
+
+14단계 재개(2026-10-12): [후보 DB 선택 기준값·토픽 끝 offset 일치 및 앱/Nginx HTTP 준비](docs/DEPLOYMENT_ACCEPTANCE.md)를 확인했습니다. 다만 기존 `settlement` 소비자 그룹 조회가 실패해 committed offset 보존은 미확인입니다. 처리 기능은 비활성 상태이며 그룹 소실 원인 확인·실제 처리 경로·별도 새 복귀 사본·단계 종료 회귀는 남았습니다. 오늘은 여기서 중단하며 아래 10월 5일 기록은 당시 결과입니다.
+
 14단계 최신 백업(2026-10-05): 중지된 PostgreSQL·Redis·Kafka 데이터 archive 4개를 보존하고 비공개 S3/AES256·재다운로드 및 내부 checksum 일치까지 확인했습니다. [실제 결과와 다음 작업](docs/PROGRESS.md)을 따릅니다. 저장소 격리 복원·새 이미지 호환성/rollback·EC2 교체는 미완료입니다.
 
 14단계 후속 준비(2026-10-05): [후보 이미지 유지보수 기준](docs/CANDIDATE_MAINTENANCE.md)을 작성했습니다. 자체 패치/JAR 추적과 라이선스 확인 경계를 정리했으며, 다음은 서버 상태를 확인한 뒤 교체 전 백업 준비입니다. 실제 백업·교체나 이미지 공개 재배포 승인은 아닙니다.
@@ -45,12 +57,25 @@ Gradle 빌드에는 PostgreSQL과 Kafka Testcontainers 테스트가 포함됩니
 ```powershell
 java -version
 docker version
-.\gradlew.bat clean build
+.\scripts\Invoke-LocalGradle.ps1 clean build
 ```
 
 `java -version`에는 21이, `docker version`에는 `Client`와 `Server` 정보가 모두 표시되어야 합니다. Server가 API 1.44 이상을 지원해야 하며, Gradle 테스트는 재현성을 위해 Docker API 1.44를 사용합니다. `build`는 Testcontainers가 격리된 PostgreSQL과 Kafka를 직접 기동하므로 프로젝트의 로컬 Compose 인프라가 먼저 실행 중일 필요는 없습니다.
 
-이 문서의 실행 예시는 Windows PowerShell 기준입니다. Linux와 macOS에서는 `.\gradlew.bat` 대신 `./gradlew`, `Copy-Item .env.example .env` 대신 `cp .env.example .env`를 사용합니다. Gradle 배포 파일은 Wrapper에 기록한 SHA-256 checksum으로 검증합니다.
+이 문서의 실행 예시는 Windows PowerShell 기준입니다. Linux와 macOS에서는 Windows 전용 실행기 대신 `./gradlew`, `Copy-Item .env.example .env` 대신 `cp .env.example .env`를 사용합니다. Gradle 배포 파일은 Wrapper에 기록한 SHA-256 checksum으로 검증합니다.
+
+### Windows 빌드 캐시·임시 파일
+
+[로컬 Gradle 실행기](scripts/Invoke-LocalGradle.ps1)는 이 프로젝트 명령에만 저장소 옆 캐시 폴더를 사용합니다. 현재 PC의 Gradle 캐시는 `D:\Project\realtime-transfer-fds-cache\gradle`, JVM/작업 임시 파일은 같은 폴더의 `tmp`입니다. 다음처럼 기존 Gradle 인자를 그대로 전달합니다.
+
+```powershell
+.\scripts\Invoke-LocalGradle.ps1 --version
+.\scripts\Invoke-LocalGradle.ps1 compileJava
+```
+
+명령이 끝나면 환경변수와 작업 디렉터리를 원복하므로 다른 터미널/프로젝트의 설정은 바꾸지 않습니다. 직접 `.\gradlew.bat`를 호출하거나 IDE가 자체 Gradle을 실행하면 이 설정이 자동 적용되지는 않습니다. Windows 전체 TEMP·사용자 환경변수·표준 Wrapper·CI는 변경하지 않았습니다. 기존 C 캐시는 보존했으므로 C 여유 공간이 늘어난 것은 아닙니다. Docker 데이터도 별도 설정에 따라 이미 D에 있으며 이 실행기가 Docker 저장 위치를 바꾸지는 않습니다.
+
+### 로컬 애플리케이션 실행
 
 빌드가 성공하면 로컬 실행용 `.env`와 Compose 인프라를 준비합니다. 기존 `.env`는 덮어쓰지 않습니다. **웹 기동 전 [데모 토큰 준비](docs/DEMO_SECURITY.md)의 두 역할 해시를 환경변수 또는 `.env`에 설정해야 합니다.** 누락 시 의도적으로 기동을 거절합니다. 기존 non-web 운영 CLI에는 이 웹 토큰 설정이 필요 없습니다.
 
@@ -58,7 +83,7 @@ docker version
 Copy-Item .env.example .env
 docker compose up -d --wait
 .\scripts\Initialize-KafkaTopics.ps1
-.\gradlew.bat bootRun
+.\scripts\Invoke-LocalGradle.ps1 bootRun
 ```
 
 Compose와 `local` 프로필은 프로젝트 루트의 같은 `.env` 파일을 읽습니다. 따라서 `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT`, `KAFKA_EXTERNAL_PORT`를 변경하면 컨테이너와 애플리케이션 접속 정보가 함께 바뀝니다. 운영체제 환경변수는 `.env`보다 우선합니다.
@@ -121,7 +146,7 @@ $env:DB_USERNAME = "realtime_transfer"
 $env:DB_PASSWORD = "<secret>"
 $env:KAFKA_BOOTSTRAP_SERVERS = "kafka.example:9092"
 $env:REDIS_URL = "redis://redis.example:6379"
-.\gradlew.bat bootRun
+.\scripts\Invoke-LocalGradle.ps1 bootRun
 ```
 
 ## 작업 인수인계

@@ -1,6 +1,6 @@
 package com.example.realtime.fraud.notification;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -21,7 +21,7 @@ import static org.mockito.Mockito.*;
 
 class SlackWebhookClientTest {
     final HttpClient http = mock(HttpClient.class);
-    final ObjectMapper mapper = new ObjectMapper();
+    final JsonMapper mapper = JsonMapper.builder().build();
     final SlackWebhookClient client = new SlackWebhookClient(SlackWebhookEndpoint.parse(SlackWebhookEndpointTest.URL),
             mapper, Duration.ofMillis(100), http);
     static HttpHeaders headers(Map<String, List<String>> values) { return HttpHeaders.of(values, (a, b) -> true); }

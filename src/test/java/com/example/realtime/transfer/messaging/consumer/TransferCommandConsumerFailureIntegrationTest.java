@@ -12,7 +12,7 @@ import com.example.realtime.transfer.service.SettlementService;
 import com.example.realtime.transfer.service.CompletedTransferLookup;
 import com.example.realtime.transfer.messaging.recovery.TransferFailureRecoveryService;
 import com.example.realtime.transfer.domain.AccountTransfer;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -63,7 +63,7 @@ import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
-import org.testcontainers.containers.KafkaContainer;
+import org.testcontainers.kafka.ConfluentKafkaContainer;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -101,7 +101,7 @@ class TransferCommandConsumerFailureIntegrationTest {
     private KafkaListenerEndpointRegistry listenerRegistry;
 
     @Autowired
-    private KafkaContainer kafkaContainer;
+    private ConfluentKafkaContainer kafkaContainer;
 
     @Autowired private AuditLogRepository audits;
     @MockitoSpyBean private TransferDltPublisher dltPublisher;
@@ -111,7 +111,7 @@ class TransferCommandConsumerFailureIntegrationTest {
     @Autowired private TransferRecordProcessor processor;
     @Autowired private AccountRepository accounts;
     @Autowired private TransactionFailureProbe transactionProbe;
-    @Autowired private ObjectMapper mapper;
+    @Autowired private JsonMapper mapper;
     @Autowired private TransferFailureRecoveryService recovery;
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private TransferMessageTransactions messageTransactions;

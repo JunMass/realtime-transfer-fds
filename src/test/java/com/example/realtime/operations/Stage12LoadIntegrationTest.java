@@ -3,7 +3,7 @@ package com.example.realtime.operations;
 import com.example.realtime.support.KafkaTestcontainersConfiguration;
 import com.example.realtime.support.PostgreSqlTestcontainersConfiguration;
 import com.example.realtime.transfer.messaging.command.TransferCommand;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -26,7 +26,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import javax.sql.DataSource;
 import java.math.BigDecimal;
 import java.net.URI;
@@ -40,7 +40,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.testcontainers.containers.KafkaContainer;
+import org.testcontainers.kafka.ConfluentKafkaContainer;
 import org.testcontainers.containers.GenericContainer;
 import static org.awaitility.Awaitility.await;
 import static com.example.realtime.operations.Stage12Workload.*;
@@ -73,9 +73,9 @@ class Stage12LoadIntegrationTest {
     }
     @LocalServerPort int port;
     @Autowired DataSource source;
-    @Autowired PostgreSQLContainer<?> postgres;
-    @Autowired KafkaContainer kafka;
-    @Autowired ObjectMapper json;
+    @Autowired PostgreSQLContainer postgres;
+    @Autowired ConfluentKafkaContainer kafka;
+    @Autowired JsonMapper json;
 
     @Test @Order(2) void concentratedAndDistributedBaselinesWithIndependentWarmupAccounts() throws Exception {
         // Fail before inserting anything unless the effective DB is our own Testcontainer.

@@ -7,8 +7,8 @@ import com.example.realtime.fraud.rule.FdsRuleEvaluation.RuleResult;
 import com.example.realtime.fraud.rule.FdsRuleEvaluator;
 import com.example.realtime.transfer.domain.TransferStatus;
 import com.example.realtime.transfer.repository.AccountTransferRepository;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,10 +26,10 @@ public class FraudAlertService {
     private final AccountTransferRepository transfers;
     private final FdsRuleEvaluator evaluator;
     private final FdsAlertProperties scores;
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
 
     public FraudAlertService(FraudAlertRepository alerts, AccountTransferRepository transfers,
-                             FdsRuleEvaluator evaluator, FdsAlertProperties scores, ObjectMapper mapper) {
+                             FdsRuleEvaluator evaluator, FdsAlertProperties scores, JsonMapper mapper) {
         this.alerts = alerts;
         this.transfers = transfers;
         this.evaluator = evaluator;
@@ -91,7 +91,7 @@ public class FraudAlertService {
         values.put("riskScore", scores.score(rule.code()));
         try {
             return mapper.writeValueAsString(values);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("Cannot serialize FDS evidence", ex);
         }
     }

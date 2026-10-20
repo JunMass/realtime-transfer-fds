@@ -1,17 +1,15 @@
 package com.example.realtime.common.json;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonToken;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-
-import java.io.IOException;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.ValueDeserializer;
 
 /** IDs must be JSON integers, never truncated decimals or coerced strings. */
-public class StrictLongDeserializer extends JsonDeserializer<Long> {
+public class StrictLongDeserializer extends ValueDeserializer<Long> {
 
     @Override
-    public Long deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+    public Long deserialize(JsonParser parser, DeserializationContext context) {
         if (!parser.hasToken(JsonToken.VALUE_NUMBER_INT)) {
             return (Long) context.handleUnexpectedToken(Long.class, parser);
         }

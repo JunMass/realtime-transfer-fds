@@ -1,0 +1,77 @@
+# Apply LAST, after the copied base and (later) a candidate image override.
+# Use scripts/Run-DeploymentAcceptance.sh for the initial old-image baseline.
+name: ${FDS_ACCEPTANCE_PROJECT:?Set a separate acceptance project}
+
+x-isolated: &isolated
+  pull_policy: never
+  restart: "no"
+
+services:
+  nginx:
+    <<: *isolated
+    ports: !override
+      - target: 8080
+        published: "19080"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    volumes: !override
+      - type: bind
+        source: ${FDS_ACCEPTANCE_DIR:?Set the restored acceptance directory}/config/deploy/nginx.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+        bind:
+          create_host_path: false
+
+  app:
+    <<: *isolated
+    image: ${FDS_ACCEPTANCE_APP_IMAGE:-realtime-transfer-fds:local-dirty}
+    environment:
+      APP_KAFKA_CONSUMER_TRANSFER_COMMAND_ENABLED: "false"
+      APP_FDS_AGGREGATION_ENABLED: "false"
+      APP_FDS_RECOVERY_ENABLED: "false"
+      APP_FDS_MANUAL_ENABLED: "false"
+      APP_NOTIFICATION_ENABLED: "false"
+      APP_NOTIFICATION_DISPATCH_ENABLED: "false"
+      APP_NOTIFICATION_MANUAL_ENABLED: "false"
+
+  postgres:
+    <<: *isolated
+    volumes: !override
+      - type: bind
+        source: ${FDS_ACCEPTANCE_DIR:?Set the restored acceptance directory}/data/postgres
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+
+  redis:
+    <<: *isolated
+    volumes: !override
+      - type: bind
+        source: ${FDS_ACCEPTANCE_DIR:?Set the restored acceptance directory}/data/redis
+        target: /data
+        bind:
+          create_host_path: false
+
+  kafka:
+    <<: *isolated
+    volumes: !override
+      - type: bind
+        source: ${FDS_ACCEPTANCE_DIR:?Set the restored acceptance directory}/data/kafka
+        target: /tmp/kraft-combined-logs
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${FDS_ACCEPTANCE_DIR:?Set the restored acceptance directory}/data/kafka-extra-data
+        target: /var/lib/kafka/data
+        bind:
+          create_host_path: false
+
+volumes: !reset {}
+
+secrets:
+  DB_PASSWORD:
+    file: ${FDS_ACCEPTANCE_DIR:?Set the restored acceptance directory}/config/deploy/secrets/DB_PASSWORD
+  DEMO_READER_TOKEN_SHA256:
+    file: ${FDS_ACCEPTANCE_DIR:?Set the restored acceptance directory}/config/deploy/secrets/DEMO_READER_TOKEN_SHA256
+  DEMO_OPERATOR_TOKEN_SHA256:
+    file: ${FDS_ACCEPTANCE_DIR:?Set the restored acceptance directory}/config/deploy/secrets/DEMO_OPERATOR_TOKEN_SHA256

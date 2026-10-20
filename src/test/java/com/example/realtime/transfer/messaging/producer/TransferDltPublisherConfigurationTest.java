@@ -5,12 +5,12 @@ import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
-import org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration;
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
+import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.support.serializer.JsonSerializer;
+import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,7 +27,7 @@ class TransferDltPublisherConfigurationTest {
                 .withPropertyValues(
                         "spring.kafka.bootstrap-servers=localhost:19092",
                         "spring.kafka.producer.key-serializer=org.apache.kafka.common.serialization.StringSerializer",
-                        "spring.kafka.producer.value-serializer=org.springframework.kafka.support.serializer.JsonSerializer",
+                        "spring.kafka.producer.value-serializer=org.springframework.kafka.support.serializer.JacksonJsonSerializer",
                         "spring.kafka.producer.properties.max.block.ms=1000",
                         "app.kafka.topics.transfer-command-dlt=transfer-command-dlt",
                         "app.kafka.dlt.publish-timeout=10s")
@@ -38,7 +38,7 @@ class TransferDltPublisherConfigurationTest {
                     assertThat(commandProperties.get(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG))
                             .isEqualTo(StringSerializer.class);
                     assertThat(commandProperties.get(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG))
-                            .isEqualTo(JsonSerializer.class);
+                            .isEqualTo(JacksonJsonSerializer.class);
 
                     var dlt = context.getBean(TransferDltPublisher.class);
                     var dltTemplate = (KafkaTemplate<?, ?>) ReflectionTestUtils.getField(dlt, "template");

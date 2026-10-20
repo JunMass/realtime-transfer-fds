@@ -8,8 +8,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.actuate.info.Info;
 import static org.assertj.core.api.Assertions.*;
@@ -89,8 +88,10 @@ class PendingBacklogInfoContributorTest {
     @Test void recordSnapshotSerializesUnknownAsNullNotZero() throws Exception {
         when(observation.fds()).thenReturn(PendingBacklogObservation.Measurement.unknown());
         when(observation.notification()).thenReturn(success);
-        var mapper = new ObjectMapper().registerModule(new JavaTimeModule())
-                .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL);
+        var mapper = JsonMapper.builder()
+                .changeDefaultPropertyInclusion(inclusion -> inclusion.withValueInclusion(
+                        com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL))
+                .build();
         var json = mapper.readTree(mapper.writeValueAsString(details(contributor)));
         assertThat(json.at("/snapshot/fds/status").asText()).isEqualTo("UNKNOWN");
         assertThat(json.at("/snapshot/fds/count").isNull()).isTrue();

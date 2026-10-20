@@ -1,6 +1,36 @@
 # 14단계 상세 진행 정리와 남은 작업
 
-기준일: **2026-10-05**. 이 문서는 14단계를 이어서 진행하기 위한 현재 상태 정리다. 단계 완료 보고서나 `STAGE_14_REVIEW.md`를 대신하지 않는다. 다른 PC/Claude에서 이어갈 때는 [인수인계](CLAUDE_HANDOFF.md)를 먼저 읽고, 이 문서와 [진행 상태](PROGRESS.md)에서 상세 근거를 확인한다.
+## 현재 상태 — 2026-10-20 정리, 실제 로컬 실행 2026-10-19
+
+**Boot 4.0.8 / Framework 7.0.9 / Gradle 8.14.6 / Java 21 이관과 로컬 검증을 마쳤다. 최종 패치 구성의 JUnit XML은 90개 클래스·833개 테스트/실패·오류·건너뜀 0이고, 최종 후보 이미지 5개는 같은 DB·변경 없는 정책으로 Critical/High 0/0이다. 14단계는 아직 완료하지 않았다.** [이관 기록](BOOT_4_MIGRATION.md), [이미지 검사 원본·hash·한계](STAGE_14_IMAGE_SCAN.md), [현재 진행](PROGRESS.md)을 따른다.
+
+첫 Boot 4 앱(Tomcat 11.0.24 / Jackson 3.1.5)은 C/H=3/5로 실패했다. 실패 archive·보고서를 보존한 채 Tomcat 11.0.27 / Jackson 3.1.8 BOM의 같은 계열 수정으로 앱을 다시 빌드·검사했다. Hibernate JSONB/Flyway 호환용 Jackson 2.21.7과 LZ4 1.11.4는 유지했다. 최종 앱 C/H/M/L/N=0/0/79/25/3, Nginx 0/0/3/0/0, PostgreSQL 0/0/4/0/0, Redis 0/0/3/2/0, Kafka 0/0/79/25/3이며 모두 exit 0이다. Grype 0.118.0 / DB built `2026-10-18T06:27:17Z` / 기존 정책 SHA `fd2e9297a34e94a3778b466ef16a098a6ef9d887d9c7828281bf2f7c0693569d` / only-fixed=false / high gate / ignore 0·VEX 없음은 그대로다. 인프라 보고서는 같은 실제 DB의 10월 19일 첫 검사 증거를 archive/report hash·config ID까지 대조해 재사용했으며 앱 패치 후 두 번째로 검사하지 않았다.
+
+최종 833개는 XML 집계 근거다. 최종 전체 명령의 종료 코드·완전한 로그·소요 시간은 보존 증거로 확인하지 못해 전체 `BUILD SUCCESSFUL`·분 단위 시간을 확정하지 않는다. 패치 전 전체 build의 7분 45초 성공을 최종 결과로 옮기지 않는다. 앱 Docker build/오프라인 확인과 Kafka strict build/smoke·30개 artifact 확인, 이미지 scan은 별도 완료했다. 기존 819개는 Boot 3 결과다.
+
+현재 앱은 `boot4-patched-local-dirty-20261019-a94221d0`, Kafka는 `candidate-20261019-lz4-a94221d0`이며 이전 clean 후보/EC2 이미지와 다르다. 증거는 `D:\Project\realtime-transfer-fds-evidence\boot4-validation-20261019-a94221d0`에 있다. **새 clean 출처/커밋 연결·새 전달 묶음, 새 이미지의 EC2 격리 runtime/데이터·복귀 인수, 실제 교체 결정·운영 보관/비용 정책·단계 복습이 남는다.** 커밋/푸시 후속 진행에는 동의했지만 아직 완료로 기록하지 않는다. 원본/기존 후보/복귀 사본은 마지막 사용자 수동 확인에서 중지·보존됐고 현재 AWS 조회·원격 작업은 하지 않았다. Medium 이하 매칭·자체 패키지 식별 한계는 남으며 예외·유료 지원을 추가하지 않았다.
+
+## 이전 시점 기록
+
+아래 날짜별 “새 이미지/scan 대기”, “후보 실행 중”, “다음 회귀”는 당시 관측과 계획이다. 현재 상태와 남은 작업은 위 요약 및 1·9절을 우선한다.
+
+최신 보완(2026-10-15): LZ4 1.11.4 앱/Kafka resolver·lock/checksum 수정과 빠른 단위 테스트 29개를 통과했다. Nginx/PostgreSQL은 OpenSSL 3.5.9-r0 새 로컬 후보 build/오프라인 확인까지 진행했다. 새 앱/Kafka 이미지·broker strict build/최신 scan과 Spring MVC 처리 결정은 남았다. EC2·배포 manifest·기존 이미지/데이터·예외는 그대로다. 아래 전체 819개/scan 결과는 이번 수정 전 기록이며 14단계 완료/원본 교체를 계속 보류한다. [최신 범위](PROGRESS.md)를 우선한다.
+
+최신 결과(2026-10-15): EC2 후보 대표 기능·별도 복원 사본의 구버전 기동/인증 조회/정상 중지와 로컬 전체 clean build 819개/실패·오류·건너뜀 0을 확인했다. 최신 DB Grype 검사는 앱 C/H=2/1, Nginx 0/8, PostgreSQL 0/8, Redis 0/0, Kafka 0/1로 4개 gate 실패다. Spring MVC/LZ4/OpenSSL의 조건·수정 경로를 확인했지만 구현·예외·원본 승격은 하지 않았다. 따라서 14단계 최종 종료는 보류다. 원본/후보/복원 사본은 중지·보존했고 오늘 결과 213개와 과거 증거 464개도 D 드라이브 별도 경로에 SHA 검증해 보존했다. [최신 검사](STAGE_14_IMAGE_SCAN.md)와 [진행 기록](PROGRESS.md)이 아래 과거 대기/0건 요약보다 우선한다.
+
+최신 상태(2026-10-15): 후보 5개를 기존 설정으로 다시 시작하고 readiness UP/info HTTP 200, Consumer RUNNING·FDS 집계/복구 true를 확인했다. 잔액 983000.00/17000.00·거래 8건·Alert 1건도 보존됐다. Redis 계좌 1 이력은 ZCARD=0·started 없음·PTTL=-2로 만료돼 새 관측이 필요하다. 오늘 첫 조회의 복구 스캔은 NEVER_RUN이며 전일 COMPLETED와 구분한다. 알림/dispatch false, FDS backlog 0·알림 backlog 1이다. 전일 이체·중복/ACK 검증은 통과했고 다음은 새 합성 거래의 대표 빈도 경고와 실제 10분 관측 후 FDS 완료 검증이다. 별도 복귀 인수·원본 교체·단계 종료는 미완료다. 아래 대기/중단 기록은 당시 이력이며 [현재 진행](PROGRESS.md)을 우선한다.
+
+오늘 종료(2026-10-14): 사용자 요청으로 처리 활성화 확인까지 마무리하고 후속 검증을 미뤘다. 신규 요청 2회 발행 명령은 안내했지만 결과를 받지 않았다. 다음은 현재 상태·해당 requestId 처리 여부와 잔액을 확인한 뒤 멱등성 테스트를 이어가는 일이다. 사본 컨테이너 stop/EC2 Stop 완료는 아직 확인하지 않았다. 후속 문서/도구 변경은 미커밋/미푸시다.
+
+현재 상태(2026-10-14): 사본 DB 기준값(984000.00/16000.00·거래 7건·Alert 1건)과 과거 Topic 메시지 만료를 확인했다. 후보 5개가 실행 중이며 Consumer RUNNING·FDS/복구 활성·readiness/info HTTP 200이다. 알림은 비활성이고 다음은 신규 동일 요청 2회 발행의 멱등성 및 실제 FDS 검증이다. 신규 요청의 결과는 아직 대기다. 아래 분석/대기 기록은 이전 관측 시점에 따른다.
+
+최신 분석(2026-10-14): 후보 Kafka 정상 기동 후 내부 offset 로그에서 기존 commit 9·빈 그룹·삭제 표식을 확인했다. 삭제는 UTC 10월 12일 06:41:07.638로 후보 기동 06:45:09.458 이전이며 실제 7일 보존 기간 만료와 일치한다. 아래의 그룹 원인 미확정은 이전 기록이다. 다음은 후보 사본 DB 기준값·현재 Topic 범위 확인 후 재소비 멱등성/새 합성 이체·FDS 검증이다. 이 후속 처리와 복귀 인수·원본 교체·단계 종료는 미완료다.
+
+최신 후속 결과(2026-10-12 UTC 06:55:41): 후보 DB 선택 기준값·토픽 끝 offset 일치, 앱/Nginx Healthy, health/readiness/info HTTP 200까지 확인했다. 후보 5개가 기동됐고 처리 기능은 비활성이다. `settlement` 그룹 조회는 실패했으며 보존 기간 만료 가능성을 포함해 원인 확인이 필요하다. 그룹 committed offset 보존 인수는 통과하지 못했다. 오늘은 중단하고 다음 재개 때 이 항목부터 확인한다. 사본 stop/EC2 중지 결과는 아직 받지 않았다. 아래 재개 상태는 이 출력 이전 기록이다.
+
+이전 정리 기준일: **2026-10-12**. 이 문서는 단계 완료 보고서나 `STAGE_14_REVIEW.md`를 대신하지 않는다. 다른 PC/Claude에서 이어갈 때는 [인수인계](CLAUDE_HANDOFF.md)를 먼저 읽고, 이 문서와 [진행 상태](PROGRESS.md)에서 상세 근거를 확인한다.
+
+재개 상태: 구버전 사본 Healthy·선택 기준값 확인 뒤 후보 저장소 3개도 Healthy다. 후보의 finalized metadata.version=3.9-IV0/kraft.version=0 유지와 다른 표시 feature 0을 확인했다. 다음은 후보 DB/offset 재비교와 처리 비활성화 상태의 앱/Nginx 기동이다. Redis 키 부재(PTTL=-2)는 idle TTL 1시간/일주일 경과와 일치하며 원래 집계 보존의 증거로 쓰지 않는다. 도구 경로는 `/opt/fds-acceptance-tools-RUq4bs5q`이며 상세 수치와 남은 앱/복귀 검증은 [현재 실행 안내](DEPLOYMENT_ACCEPTANCE.md)를 따른다. 아래 10월 5일 기록은 당시 결과이며 새 후보를 원본에 적용하지 않았다.
 
 최신 백업 결과: 사용자 SSM/CloudShell 실행으로 중지된 PG/Redis/Kafka 데이터 archive 4개를 생성하고 비공개 S3에 보관했다. 공개 차단 4개·크기/AES256·재다운로드 묶음/내부 checksum까지 확인했다. 원본은 중지 상태 그대로 보존하며 실제 저장소 격리 복원·후보 호환성/rollback은 아직 실행하지 않았다. 정확한 경로·객체 key·SHA는 [진행 기록](PROGRESS.md)의 교체 전 데이터 volume 백업 절을 따른다.
 
@@ -45,17 +75,17 @@
 | 외부 S3 백업 | 완료 | 비공개·AES256·업로드·재다운로드 checksum/형식 확인 |
 | PC에서 SSM 터널 접속 | 기본 확인 완료 | PC 18080에서 health UP; 인증 API는 EC2에서 확인 |
 | 기존 배포본 보안 검사 | 검사 완료, 기준 실패 | 당시 앱 통과, EC2 인프라 4개 실패; 원본 서버는 그대로 |
-| 보안 보완 후보 이미지 | 로컬 작성·검사 완료 | Nginx/Redis/PG zlib backport·Kafka 4.2.2 보완 후보 각각 Critical/High 0/0; 유지보수·라이선스 인수는 남음 |
+| 보안 보완 후보 이미지 | 새 5개 후보 로컬 build/검사 완료 | Boot 4 패치 앱·Nginx/PG OpenSSL·Redis zlib·Kafka LZ4 후보 모두 같은 10월 18일 built DB로 C/H 0/0; Medium 이하·유지보수·라이선스 인수는 남음 |
 | 후보 Compose 연결·식별값 확인 | 로컬 준비 완료 | 별도 override, 4개 image/evidence 대조, 구문·실패 경로 8개 확인; 서비스 기동 아님 |
-| clean 앱 이미지·전달 후보 묶음 | 로컬 준비·전달/추출·EC2 load ID 대조 완료 | 내부 checksum 22개/파일 23개, 사용자 보고 ID 5개 = 원본 Linux manifest; 서비스/기존 데이터 인수는 남음 |
-| 배포 소스의 로컬 커밋 연결 | 로컬 기록 완료 | `758726d` + 별도 receipt, 실제 tar 구성 6개와 커밋 hash 일치; 서명 CI build/원격 푸시/배포 인수 아님 |
+| clean 앱 이미지·전달 후보 묶음 | 이전 묶음 인수와 새 이미지 구분 | 이전 묶음은 checksum 22개/EC2 load ID 대조 완료. 새 Boot 4 앱/Kafka 후보는 local-dirty이며 새 clean 출처·전달 묶음·EC2 load는 남음 |
+| 배포 소스의 커밋 연결 | 이전 receipt 보존, 새 연결 필요 | `758726d` + receipt는 이전 묶음 근거다. 새 수정 소스의 커밋/푸시·이미지 연결 완료로 사용하지 않음 |
 | Kafka/Redis 포함 교체 전 데이터 백업 | 생성·외부 보관·무결성 확인 | data archive 4개, 비공개 S3/AES256·재다운로드/내부 hash 일치; 실제 복원은 남음 |
 | 기존 설정/비밀·구버전 이미지 보관 | EC2 로컬 보관·무결성 확인 | root 전용 설정 사본과 이미지 5개 archive; 외부 비밀 보관·재load/rollback 인수는 미완료 |
-| 교체 전 백업의 격리 사본 복원 | 파일 사본 준비, 서비스 인수 미완료 | 새 root 전용 경로에 데이터 4개/설정 사본; 기동/metadata/기준값·앱 정합성 검증은 남음 |
-| 격리 실행 설정 | 메모리 구문 확인 완료 | 별도 프로젝트·loopback 19080·사본 bind/비밀·처리 비활성화; 설정 파일 저장/실제 기동은 미실행 |
-| 교체·rollback | 계획 작성, 실행 미완료 | 원본 비공유 격리 사본 호환성·복귀 확인 후 실제 EC2 전환 필요 |
+| 교체 전 백업의 격리 사본 복원 | 이전 이미지 선택 인수 완료 | 구버전 기준값·이전 후보 이체/FDS·별도 복귀 사본 인증 조회/정상 중지 확인. 새 Boot 4/OpenSSL/LZ4 후보 인수로 재사용하지 않음 |
+| 격리 실행 설정 | 이전 사본 실행·복귀에 사용 완료 | 전달/config·이전 runtime 확인 완료, 새 후보용 이미지 식별/설정·격리 경계 재확인 필요 |
+| 교체·rollback | 이전 별도 복귀 사본 확인, 원본 교체 미실행 | 새 이미지의 격리 runtime/기존 데이터·복귀 확인과 실제 원본 교체 결정이 남음 |
 | 운영 정책 | 미완료 | 보관/정리·비용 관리의 최소 정책 확정 및 적용 기록 |
-| 14단계 전체 검증·면접 복습 | 미완료 | 최종 구성 확정 후 수행 |
+| 로컬 최종 회귀·14단계 종료 | 최종 XML 833개 성공 / 단계는 미완료 | 최종 전체 종료 코드·완전한 로그/시간 미확인. 새 EC2 인수·운영 정책·종료 복습은 남음 |
 
 기동에 성공한 것과 보안 검사를 통과한 것은 별개다. 현재 상태를 “14단계 전체 완료” 또는 “인터넷 공개 준비 완료”로 표시하지 않는다.
 
@@ -263,7 +293,7 @@ PC 저장소 장애와 EC2 저장소 상태를 혼동하지 않는다. EC2 마�
 
 ## 8. 이미지 보안: 기존 배포본 실패와 로컬 후보 통과의 구분
 
-### 8.1 현재 배포본 검사 결과
+### 8.1 이전 배포본 검사 결과 — 2026-10-04
 
 Grype 0.118.0의 Linux/amd64 검사로 실제 배포 앱 archive와 인프라 digest를 검사했다. 검사 DB는 2026-10-04 생성본/valid=true였고 High 이상 실패, ignore 없음, 수정본 없는 항목도 포함하는 기존 정책을 유지했다.
 
@@ -308,7 +338,7 @@ Grype 0.118.0의 Linux/amd64 검사로 실제 배포 앱 archive와 인프라 di
 
 후보 build/검사는 개발 PC에서 수행했고 원본은 Git 제외 `build/stage14-evidence/20261005-os-patches/`에 보존했다. EC2 교체·데이터 연결·서비스 통합 테스트·전체 회귀·정책 예외는 수행하지 않았다.
 
-### 8.4 최신 결과: zlib backport·Kafka 4.2.2 보완
+### 8.4 이전 결과: zlib backport·Kafka 4.2.2 보완 — 2026-10-05
 
 이전 후보에서 남았던 zlib와 Kafka 의존성을 후속으로 보완했다. 아래는 개발 PC의 **후보 이미지** 결과이며 현재 EC2 실행 이미지의 새 판정이 아니다.
 
@@ -325,7 +355,7 @@ zlib는 업스트림 patch·자체 Linux 보완·APK 소유권과 서명 검증�
 
 Kafka는 3.9.2의 OS/JRE-only 보완에서 C/H 1/20, Java 정렬 후 0/2가 남았다. Jetty 9.4의 공개 수정 artifact/지원 종료 문제 때문에 별도 4.2.2 후보로 진행했다. Jetty의 SLF4J2와 원본 legacy binding 불일치는 첫 빠른 확인에서 발견해 API/binding을 함께 보완했다. strict lock/checksum·29개 JAR inventory·라이선스 보존은 확인했지만 최초 HTTPS checksum은 독립 서명 검증이 아니다. 재배포 라이선스와 major 전환 호환성 인수는 남아 있다. 이전 후보/실패 증거는 보존한다.
 
-### 8.5 최신 결과: 로컬 배포 구성 연결·교체 계획
+### 8.5 이전 결과: 로컬 배포 구성 연결·교체 계획 — 2026-10-05
 
 - 별도 override는 후보 4개 이미지와 `pull_policy: never`만 바꾼다. 기존 Compose/앱·포트·secrets·volume·cluster ID/정적 quorum·features는 유지한다. 기존 EC2 env나 앱 client/Testcontainers 설정은 바꾸지 않았다.
 - 실제 Desktop preflight는 4개 태그 ID/플랫폼과 archive·보고서 hash, 보고서 config/DB valid/Critical·High 0을 대조해 통과했다. 태그는 mutable이므로 “immutable registry 배포 참조 확정”과 구분한다. Desktop index·Linux manifest·config ID를 혼동하지 않으며 EC2 load 후 식별 대조는 아직 안 했다.
@@ -333,25 +363,29 @@ Kafka는 3.9.2의 OS/JRE-only 보완에서 C/H 1/20, Java 정렬 후 0/2가 남�
 - 빠른 단위 확인은 정상/태그 변경/다른 플랫폼/이미지 없음/hash 불일치/report config 불일치/High 경고/DB invalid의 8개를 통과했다. PowerShell parser 오류 0이었다. 앱 통합/전체 회귀를 실행한 것이 아니다.
 - 교체·복귀 계획은 작성했지만 백업 생성·격리 사본 복원·rollback을 실행하지 않았다. override 제거는 구성 선택 복귀일 뿐 데이터 rollback이 아니다. 새 기록/metadata 변경 후 단순 구버전 태그 복귀가 안전하다고 가정하지 않는다.
 
+### 8.6 현재 보안 판정 — 실제 검사 2026-10-19
+
+이 문서 상단의 최종 5개 후보가 현재 로컬 판정이다. 10월 5일·15일 표는 해당 이미지/DB/정책 조합의 이력으로 유지한다. 최초 Boot 4 앱 C/H=3/5 실패와 Tomcat/Jackson 같은 계열 패치 후 0/0 통과를 함께 기록하며, 보고서·archive hash와 Linux manifest/config/Desktop index 구분은 [최신 검사 기록](STAGE_14_IMAGE_SCAN.md)을 따른다. 이전 EC2 격리 인수가 새 앱·OpenSSL·LZ4 후보를 검증한 것은 아니다.
+
 ## 9. 앞으로 진행할 순서와 각 작업의 완료 기준
 
-아래 A~F는 **현재 남은 작업 묶음**이며 기존 단계 번호를 새로 바꾼 것이 아니다. 소단계의 통합 테스트를 다시 시작하는 계획도 아니다. 큰 흐름은 **후보 관리 인수·최종 산출물 → 교체 전 백업 → 단계 종료 검증의 격리 사본 호환성/복귀 → EC2 교체 인수 → 운영 최소 정책·종료 기록**이다. C의 실제 서비스/복귀 확인은 E의 단계 종료 검증 묶음에서 수행한다.
+아래 A~F는 **현재 남은 작업 묶음**이며 기존 단계 번호를 새로 바꾼 것이 아니다. 큰 흐름은 **새 후보의 clean 출처/최종 묶음 → 새 이미지의 격리 runtime/데이터·복귀 인수 → 실제 교체 결정 → 운영 최소 정책·종료 기록**이다. 로컬 최종 XML 833개와 high gate는 확보했으므로 단순히 문서가 오래됐다는 이유로 전체 테스트/scan을 반복하지 않는다. 후속 변경이 기존 근거를 무효화하는지 먼저 판단한다.
 
 ### A. 후보 유지보수 기준 작성 완료 — 실제 고지/재배포 인수는 남음
 
-후보 4개의 보완·빠른 확인·high gate는 8.4절까지 완료했다. 후속 [유지보수 기준](CANDIDATE_MAINTENANCE.md)에 자체 패치/JAR 추적·수동 advisory 매핑·공식 이미지 복귀 조건과 서비스별 고지 확인 경계를 명시했다. Redis 7.4.11의 RSALv2/SSPLv1 조건도 해당 태그에서 확인했다. 문서 작성이 전체 구성의 고지/법적 적합성 승인이나 자동 감시 설정을 의미하지 않으며, 실제 archive의 구성별 고지와 전달 방식 검토는 최종 인수 전에 남는다. 기존 zlib/Kafka 후보를 다시 구현할 단계는 아니며 EC2 major 전환도 아직 하지 않았다. 다음은 서버 상태를 확인하고 3개 저장소의 일관된 백업을 준비하는 일이다.
+새 5개 후보의 로컬 build/빠른 확인/high gate는 확보했다. [유지보수 기준](CANDIDATE_MAINTENANCE.md)의 자체 패치/JAR 추적·수동 advisory 매핑·공식 이미지 복귀 조건과 새 버전을 연결한다. Redis 7.4.11의 RSALv2/SSPLv1 조건 확인은 전체 구성의 고지/법적 적합성 승인이나 자동 감시 설정을 의미하지 않는다. 실제 archive의 구성별 고지와 전달 방식 검토는 최종 인수 전에 남는다. 기존 증거/백업을 지우거나 같은 보완을 다시 구현할 단계는 아니다.
 
 완료 기준은 서비스별 후보와 고정 digest, 해결한 항목, 남은 항목의 근거가 정리되는 것이다. 현재 정책에서 Critical/High가 남으면 gate 실패를 유지한다. 예외가 필요하다면 대상·도달 가능성·완화책·근거·승인·만료일을 명시하는 별도 결정을 남겨야 하며, 지금 승인된 예외는 없다.
 
-### B. clean 앱·전달 후보와 배포 소스 로컬 연결 완료; 최종 인수는 남음
+### B. 새 수정 소스의 clean 출처·최종 이미지 연결·전달 묶음
 
-후보 Compose/manifest/preflight와 clean 앱·이미지 5개 후보를 작성/확인했고, 후속 로컬 커밋 `758726d`와 별도 source receipt도 연결했다. recipe/lock/patch/exporter source archive 및 실제 tar 구성 6개 일치를 확인했다. 기존 묶음의 미커밋 설명은 생성 시점 스냅샷을 보존하며 커밋 전 인프라 build를 서명된 CI build로 표시하지 않는다. 관리 책임 인수·전달 전 최종 보안 판정·native Linux 식별·GitHub 푸시는 남는다. 현재 EC2 `local-dirty` 앱과 새 clean 앱은 다른 산출물이며 실제 서버 교체 인수는 미완료다.
+이전 `758726d`/source receipt/전달 묶음과 새 Boot 4/OpenSSL/LZ4 후보를 구분한다. 새 앱은 `boot4-patched-local-dirty-20261019-a94221d0`이므로 이전 clean 커밋 출처를 상속하지 않는다. 사용자가 후속 커밋/푸시에 동의했으며 변경 검토·정적 확인 후 실제 소스 커밋을 기록하고 새 산출물의 입력과 연결해야 한다. 아직 실행하지 않은 커밋 SHA·푸시 성공을 기록하지 않는다. 이전 archive/실패 보고서는 그대로 보존한다.
 
-완료 기준은 “어떤 소스와 설정으로 만든 어떤 이미지를 배포하는가”를 다시 확인할 수 있는 기록이다. 기존 파일·비밀·백업을 덮어쓰지 않았다. 원격 푸시/최종 배포 인수는 수행하지 않았다. 실제 백업 전 상태·volume을 확인할 명령과 저장소별 보존/복원 판정은 교체 준비 문서에 작성했지만 원격 실행하지 않았다.
+완료 기준은 “어떤 소스와 설정으로 만든 어떤 이미지를 배포하는가”를 다시 확인할 수 있는 기록과 새 전달 묶음이다. 현재 검사 증거의 archive/report hash·DB/정책·native 식별값과 실제 최종 산출물을 대조한다. 커밋 메시지나 mutable 태그만으로 기존 local-dirty build를 clean/서명 CI build라고 바꾸지 않는다. 비밀·Git 제외 증거를 커밋에 넣지 않는다.
 
 ### C. 호환성과 복귀 절차를 확인하고 EC2에 적용한다
 
-**데이터 백업 생성/외부 보관은 완료했고 실제 격리 복원/전환은 미실행이다.** 기존 서비스 exited/OOM=false와 Kafka graceful shutdown 로그를 확인한 뒤 주 data volume 3개 및 추가 Kafka data volume의 archive를 생성했다. 신규 S3 묶음 재다운로드/내부 checksum도 일치했다. Kafka metadata/offset 파일이 들어 있는 log volume을 보존했지만 실제 finalized features 값과 consumer group 의미 검증은 아직 하지 않았으므로 추정하지 않는다. 설정/이미지/필요한 비밀의 별도 안전한 보존도 데이터 archive와 구분한다. [교체 준비 문서](DEPLOYMENT_REPLACEMENT.md)를 실행 전 기준으로 사용한다.
+**백업 생성/외부 보관과 이전 이미지의 격리 runtime/별도 복귀 사본 인수는 완료했으나 새 이미지 인수·원본 교체는 미실행이다.** 보존한 archive·설정·구버전 이미지와 새 출처 확인 산출물을 사용한다. 원본/기존 후보/복귀 사본은 마지막 사용자 수동 확인에서 중지됐으며 현재 AWS 상태를 조회한 것은 아니다. 새 실행 전 읽기 전용 상태·격리 경계와 원본 비공유를 재확인한다. [교체 준비 문서](DEPLOYMENT_REPLACEMENT.md)와 [격리 실행 안내](DEPLOYMENT_ACCEPTANCE.md)를 기준으로 삼는다.
 
 PostgreSQL 버전뿐 아니라 libc/collation·volume 소유권을, Redis는 AOF/설정을, Kafka는 KRaft metadata와 이전 버전 복귀 제한을 확인한다. 현재 DB·volume에 후보를 바로 붙여 시험하지 않고 보존한 자료와 격리된 복원본을 활용한다.
 
@@ -371,7 +405,7 @@ PostgreSQL 버전뿐 아니라 libc/collation·volume 소유권을, Redis는 AOF
 
 ### E. 최종 구성으로 14단계 종료 검증을 수행한다
 
-이미지 보완 중 소단계는 정적 확인과 필요한 빠른 검사로 진행한다. PostgreSQL·Kafka Testcontainers 통합 테스트와 전체 `clean build`는 사용자와 정한 원칙대로 대단계 마무리에 모아서 수행한다. 이미지 취약점 검사와 애플리케이션 통합 테스트는 구분한다.
+로컬 최종 패치 XML의 90개 클래스·833개/실패·오류·건너뜀 0과 최종 후보 5개 high gate 통과는 확보했다. 최종 전체 명령의 종료 코드/완전한 로그/시간이 없는 제한을 숨기지 않는다. 앱 Docker build 성공·XML 성공·보안 gate·EC2 인수는 서로 다른 증거다. 기존 Testcontainers broker 대상 회귀가 새 Kafka 후보의 KRaft/offset 인수를 대신하지 않는다.
 
 종료 시에는 최종 소스의 전체 회귀, 최종 이미지 보안 판정, EC2 기동/역할 접근/이체·중복/FDS, 변경된 저장소 호환성, 복귀 결과를 연결한다. 변경으로 무효화된 증거는 다시 검증하고 기존에 충분히 확인한 동일 조건을 이유 없이 반복하지 않는다. PC 터널의 인증 API는 현재 health 확인과 별도로 미검증임을 고려한다.
 
@@ -389,6 +423,7 @@ PostgreSQL 버전뿐 아니라 libc/collation·volume 소유권을, Redis는 AOF
 
 | 위치 | 보존 목적 |
 | --- | --- |
+| PC `D:\Project\realtime-transfer-fds-evidence\boot4-validation-20261019-a94221d0` | 현재 Boot 4 공개 입력·최종 JUnit XML·처음 실패 앱/최종 패치 앱·새 Kafka archive·동일 DB scan 보고서·combined summary |
 | PC `build/stage14-evidence/20261004-f11b72d8/` | 앱 archive·실패 자료·완료 검사 원본 보고서 |
 | PC `build/stage14-evidence/20261005-os-patches/` | Nginx/Redis 보완 후보 archive·검사 보고서 |
 | PC `build/stage14-evidence/20261005-zlib-backport/` | 최신 Nginx/Redis/PG backport archive·검사 보고서 |

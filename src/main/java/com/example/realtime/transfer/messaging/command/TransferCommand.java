@@ -2,7 +2,7 @@ package com.example.realtime.transfer.messaging.command;
 
 import com.example.realtime.common.domain.MoneyValidator;
 import com.example.realtime.common.json.StrictLongDeserializer;
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 import java.math.BigDecimal;
 import java.util.Objects;

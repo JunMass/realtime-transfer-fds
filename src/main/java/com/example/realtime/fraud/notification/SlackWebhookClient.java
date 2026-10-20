@@ -1,7 +1,7 @@
 package com.example.realtime.fraud.notification;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 import java.io.ByteArrayOutputStream;
 import java.net.ConnectException;
 import java.net.http.*;
@@ -23,16 +23,16 @@ public final class SlackWebhookClient implements AutoCloseable {
     private static final Set<String> INPUT_ERRORS = Set.of("invalid_payload", "no_text", "too_many_attachments");
     private final HttpClient http;
     private final SlackWebhookEndpoint endpoint;
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
     private final Duration timeout;
 
-    public SlackWebhookClient(SlackWebhookEndpoint endpoint, ObjectMapper mapper, NotificationProperties policy) {
+    public SlackWebhookClient(SlackWebhookEndpoint endpoint, JsonMapper mapper, NotificationProperties policy) {
         this(endpoint, mapper, policy.requestTimeout(), HttpClient.newBuilder()
                 .connectTimeout(policy.connectTimeout()).followRedirects(HttpClient.Redirect.NEVER).build());
     }
 
     // Package-private transport injection for offline tests, not an alternate production URL.
-    SlackWebhookClient(SlackWebhookEndpoint endpoint, ObjectMapper mapper, Duration timeout, HttpClient http) {
+    SlackWebhookClient(SlackWebhookEndpoint endpoint, JsonMapper mapper, Duration timeout, HttpClient http) {
         this.endpoint = java.util.Objects.requireNonNull(endpoint);
         this.mapper = java.util.Objects.requireNonNull(mapper);
         this.timeout = java.util.Objects.requireNonNull(timeout);
@@ -49,7 +49,7 @@ public final class SlackWebhookClient implements AutoCloseable {
         try {
             json = mapper.writeValueAsString(Map.of("text", message, "mrkdwn", false,
                     "unfurl_links", false, "unfurl_media", false));
-        } catch (JsonProcessingException failure) {
+        } catch (JacksonException failure) {
             return SlackDeliveryResult.failed(INVALID_REQUEST, false);
         }
         var request = HttpRequest.newBuilder(endpoint.uri()).timeout(timeout)

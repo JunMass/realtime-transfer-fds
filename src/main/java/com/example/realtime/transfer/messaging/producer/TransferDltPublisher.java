@@ -2,8 +2,8 @@ package com.example.realtime.transfer.messaging.producer;
 
 import com.example.realtime.transfer.messaging.command.TransferCommand;
 import com.example.realtime.transfer.messaging.exception.DltPublishException;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -41,7 +41,7 @@ public class TransferDltPublisher implements AutoCloseable {
     public static final String CREATED_AT = "dlt-created-at";
 
     private final KafkaTemplate<byte[], byte[]> template;
-    private final ObjectMapper objectMapper;
+    private final JsonMapper objectMapper;
     private final String topic;
     private final long timeoutNanos;
     private final long maxBlockNanos;
@@ -52,7 +52,7 @@ public class TransferDltPublisher implements AutoCloseable {
     @Autowired
     public TransferDltPublisher(
             ProducerFactory<Object, Object> sourceFactory,
-            ObjectMapper objectMapper,
+            JsonMapper objectMapper,
             @Value("${app.kafka.topics.transfer-command-dlt}") String topic,
             @Value("${app.kafka.dlt.publish-timeout}") Duration timeout
     ) {
@@ -77,7 +77,7 @@ public class TransferDltPublisher implements AutoCloseable {
         this.closeFactory = factory::destroy;
     }
 
-    TransferDltPublisher(KafkaTemplate<byte[], byte[]> template, ObjectMapper objectMapper,
+    TransferDltPublisher(KafkaTemplate<byte[], byte[]> template, JsonMapper objectMapper,
                          String topic, Duration timeout, Clock clock, LongSupplier nanoTime) {
         validateTimeout(timeout);
         this.template = template;
@@ -99,7 +99,7 @@ public class TransferDltPublisher implements AutoCloseable {
             return send(original, consumerGroup, errorCode, command.requestId(),
                     original.key() == null ? null : utf8(original.key()),
                     objectMapper.writeValueAsBytes(command), started);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new DltPublishException(exception);
         }
     }

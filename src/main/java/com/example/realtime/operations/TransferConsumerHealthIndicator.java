@@ -1,7 +1,7 @@
 package com.example.realtime.operations;
 
-import org.springframework.boot.actuate.health.Health;
-import org.springframework.boot.actuate.health.HealthIndicator;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 import java.util.function.Supplier;

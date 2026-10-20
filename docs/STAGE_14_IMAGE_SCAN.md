@@ -1,5 +1,101 @@
 # 14단계 배포 이미지 보안 검사
 
+## 최신 결과 — 2026-10-20 정리, 실제 실행 2026-10-19
+
+**Boot 4.0.8 / Framework 7.0.9 이관 후 발견한 앱의 새 매칭까지 같은 계열 패치로 보완했고, 최종 후보 5개의 high gate는 모두 통과했다.** 앱의 Tomcat은 11.0.27, Jackson 3 BOM은 3.1.8이다. Hibernate JSONB/Flyway 호환용 Jackson 2.21.7과 LZ4 1.11.4는 유지한다. [선택 이유·전체 회귀·JSON 호환 경계](BOOT_4_MIGRATION.md)를 따른다. gate 통과는 모든 취약점 제거·실제 EC2 인수·14단계 완료를 뜻하지 않는다.
+
+최초 Boot 4 앱(Tomcat 11.0.24 / Jackson 3.1.5)은 **Critical 3 / High 5 / exit 2**였다. 최초 archive·raw 보고서·입력 소스는 그대로 보존하고, 패치한 앱만 별도 태그로 재빌드·재검사했다. Boot BOM 채택만으로 최신 보안 수정이 모두 포함된다고 가정하지 않고, 무료 공개 수정본이 있는 같은 계열을 선택했으며 JAR 삭제·예외로 통과시키지 않았다.
+
+| 최종 후보 | Critical | High | Medium | Low | Negligible | Unknown | exit/gate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Boot 4 패치 앱 | 0 | 0 | 79 | 25 | 3 | 0 | 0/통과 |
+| Nginx OpenSSL 3.5.9-r0 후보 | 0 | 0 | 3 | 0 | 0 | 0 | 0/통과 |
+| PostgreSQL OpenSSL 3.5.9-r0 후보 | 0 | 0 | 4 | 0 | 0 | 0 | 0/통과 |
+| Redis zlib 후보 | 0 | 0 | 3 | 2 | 0 | 0 | 0/통과 |
+| Kafka 4.2.2 / LZ4 1.11.4 후보 | 0 | 0 | 79 | 25 | 3 | 0 | 0/통과 |
+
+동일 pinned **Grype 0.118.0**(`anchore/grype@sha256:461c87fefcd20d133f4d99db4623608637eecb439045f9fc8d6eebbb4149e766`), DB v6.1.10/built `2026-10-18T06:27:17Z`/valid=true, 정책 SHA-256 `fd2e9297a34e94a3778b466ef16a098a6ef9d887d9c7828281bf2f7c0693569d`다. high gate·only-fixed=false·빈 ignore·VEX/exclude 없음은 변경하지 않았고 raw 보고서의 ignored match는 모두 0이다. 도구 자체 exact-indirect-match 기본 규칙은 프로젝트 예외와 구분한다. 수치는 이미지/패키지별 중복 매칭이며 실제 악용 가능성이나 고유 CVE 개수가 아니다. Medium 이하 경고와 자체 `fds-zlib` 패키지 식별 사각지대는 남는다.
+
+인프라 4개의 보고서는 **10월 19일 첫 다섯 이미지 검사에서 이미 같은 실제 DB로 생성한 것**이다. 앱 패치 후에는 해당 archive/report SHA-256·config ID와 DB 출처/providers checksum 일치를 확인해 재사용했으며, 인프라를 두 번째로 검사한 것으로 기록하지 않는다. `combined-scan-summary.json`의 `infrastructureRescanned=false`, `sameDatabaseForAllFive=true`, errors=0/blocked=0/exitCode=0과 raw JSON을 함께 대조한다.
+
+### 산출물 식별과 증거 보존
+
+증거 루트는 `D:\Project\realtime-transfer-fds-evidence\boot4-validation-20261019-a94221d0`다. 최종 합계는 `app-patch-final/combined-scan-summary.json`, 앱 raw 보고서는 `app-patch-final/reports/app.json`, 재사용한 인프라 raw는 `reports/{nginx,postgres,redis,kafka}.json`이다. 최종 앱 archive는 `app-patch-final/images/app.tar`, 첫 실패 앱과 인프라 archive는 루트 `images/`에 보존한다. 이 로컬 증거는 Git으로 자동 전달되지 않는다.
+
+| 최종 앱 식별값 | 값 |
+| --- | --- |
+| 별도 태그 | `realtime-transfer-fds:boot4-patched-local-dirty-20261019-a94221d0` |
+| Linux amd64 manifest / native ID | `sha256:4f1ecc8fa2c60c5d0c5ce59d0c64461f8c7d3d24cdec9309fc6e2a8438a1900b` |
+| config ID / report imageID | `sha256:d933ac8d1d2b0b48072344dbfe5f6405a51cc598decb4b89225b5ca32c523080` |
+| Desktop index | `sha256:8cd68ed5459fe287ece57895da96890fa47a542a00fc2c7b3064cc93e5afa5f9` |
+| archive SHA-256 | `e896f44b68205b8d3854d197d333b2737e77d8f3d1e8528f55b5d3e61e3c9c51` |
+
+| raw JSON | SHA-256 |
+| --- | --- |
+| patched app.json | `9472eb889189cfd2a86c870ce8f674624bc98411e5e8e827316b3bc565a3e0d3` |
+| nginx.json | `ddeff2dc8da19b53021e32ee36fddcb90262f186b0a0e01cc1e0621a77a8159e` |
+| postgres.json | `b036079e39430a366cd8f00c641e827410d5300dde905abad347b6353074506b` |
+| redis.json | `6d1d04d8725cb630be3035a3a53bb5d3742bfeb9c91a785ae455f67f3e7c0012` |
+| kafka.json | `0c5082d04a0549436b3e100c3f4da7e434b5eaa17349237a3d0462523f562582` |
+
+Kafka 별도 태그는 `candidate-20261019-lz4-a94221d0`다. strict build와 오프라인 smoke·30개 artifact inventory는 통과했다. 새 resolver metadata 8개(parent POM 6개·module 2개)를 checksum 검증 입력에 보완했으며 strict lock·검증 강도를 완화하지 않았다. broker 기동·기존 KRaft/offset·실제 앱 경로 인수는 아니다.
+
+최종 패치 구성의 보존 JUnit XML은 **90개 클래스·833개 테스트, 실패/오류/건너뜀 0**이다. 최종 전체 명령의 종료 코드·완전한 로그·소요 시간은 보존 증거로 확인하지 못했으므로 최종 전체 `BUILD SUCCESSFUL` 또는 분 단위 시간을 주장하지 않는다. 앞선 패치 전 7분 45초 전체 build 성공은 그 회차의 역사적 결과다. 앱 Docker build/오프라인 확인과 보안 검사 성공은 별도 근거이며 이 제한을 대신하지 않는다.
+
+남은 것은 clean source/commit과 이미지 출처 연결·새 전달 묶음, **이번 새 이미지**의 EC2 격리 runtime/기존 데이터·복귀 인수, 실제 교체 결정·보관/비용 정책·최종 복습이다. 기존 EC2 원본/후보/복귀 사본은 마지막 사용자 수동 확인에서 중지·보존됐으며 이번 로컬 검증에서 현재 AWS 상태를 조회하거나 원격 작업하지 않았다. 커밋/푸시는 사용자가 후속 진행에 동의했지만 아직 완료 증거를 기록하지 않는다.
+
+## 이전 시점 기록
+
+아래 날짜별 “새 scan 대기/이관 결정 대기”와 10월 5일·15일 수치는 당시 상태다. 현재 판정은 위 10월 19일 실행 결과가 우선한다.
+
+## 최신 보완: LZ4/OpenSSL 수정, 새 scan 대기 — 2026-10-15
+
+앱 dependency management/Kafka 4.2.2 후보 resolver·strict lock/checksum을 `at.yawk.lz4:lz4-java:1.11.4`로 갱신했다. [유지관리자 공지](https://github.com/yawkat/lz4-java/security/advisories/GHSA-mcr4-qmvw-px4g)의 수정 버전이며 실제 앱 runtime의 선택과 단일 artifact·JNI/Java 압축 호환/기존 Producer·메시지 단위 테스트 29개를 확인했다. 앱/Kafka 새 이미지와 broker strict build는 아직 미실행이다. [구성과 checksum](../deploy/images/kafka4.README.md)을 따른다.
+
+[OpenSSL 공지](https://openssl-library.org/news/secadv/20260929.txt)와 [Alpine 3.24 공식 저장소](https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/)의 3.5.9-r0를 확인했다. 기존 Nginx/PostgreSQL zlib 후보에 정확한 libcrypto3/libssl3 두 패키지만 갱신한 새 이미지를 빌드했다. fds-zlib 보존·정확 revision·실행 파일 버전/라이브러리 로딩의 짧은 오프라인 확인은 통과했다. [Dockerfile/명령/식별값](../deploy/images/README.md)에 기록했다. 새 archive/Grype 보고서는 아직 없어 **취약점 제거·gate 통과를 선언하지 않는다.**
+
+기존 archive/보고서·배포 manifest·EC2·보안 정책은 보존한다. Spring MVC 두 매칭은 별도 결정이며 major 업그레이드·유료 지원·ignore/VEX를 적용하지 않았다. 아래 819개/scan 수치는 이번 수정 전 결과다. 14단계 완료/원본 교체는 계속 보류한다.
+
+후속 [Spring MVC 영향 검토](SPRING_MVC_SECURITY_ASSESSMENT.md)에 이어 사용자 승인으로 선별 MVC 자동 구성 단위 테스트 6개를 추가·실행해 통과했다. 실제 Controller/보안·기본 error view/중첩 resolver/정적 리소스와 JSON·HTML/SSE 요청 경계를 확인했지만 배포 전체 비영향/VEX 승인은 아니다. 예외 적용 또는 Boot 4 이관은 별도 선택 대기다. 운영 코드·버전·보안 정책과 기존 원시 gate는 그대로이며 새 scan은 하지 않았다.
+
+## 직전 재검사: 종료 회귀 통과, 후보 4개 high gate 실패 — 2026-10-15
+
+동일 후보 archive 5개를 원래 SHA-256과 대조하고 고정 Grype 0.118.0 Linux/amd64에서 새 DB로 검사했다. DB는 v6.1.10/built `2026-10-14T06:30:34Z`/valid=true다. 기존 정책 SHA `fd2e9297a34e94a3778b466ef16a098a6ef9d887d9c7828281bf2f7c0693569d`, only-fixed=false/ignore-wontfix 빈 값/high gate/VEX·exclude 없음과 실제 report config/image ID를 대조했다. 정책 파일은 빈 ignore이며 도구 자체 exact-indirect-match 기본 규칙과 구분한다. 검사 오류 0, gate 실패 4개로 배치 exit 2다.
+
+| 실제 후보 | Critical | High | Medium | Low | Negligible | exit/gate |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| clean SHA 앱 | 2 | 1 | 80 | 26 | 3 | 2/실패 |
+| Nginx zlib 후보 | 0 | 8 | 13 | 8 | 0 | 2/실패 |
+| PostgreSQL zlib 후보 | 0 | 8 | 14 | 8 | 0 | 2/실패 |
+| Redis zlib 후보 | 0 | 0 | 3 | 2 | 0 | 0/통과 |
+| Kafka 4.2.2 후보 | 0 | 1 | 76 | 26 | 3 | 2/실패 |
+
+Unknown은 모두 0이다. 이는 이미지/패키지별 매칭 수이며 중복을 포함한다. 기능 회귀 87개 클래스·819개/실패·오류·건너뜀 0과 후보 실제 처리/별도 복원 인수는 통과했지만, 이 보안 gate를 대신하지 않는다. 아래 10월 5일 0/0은 당시 DB의 역사적 결과로만 유지한다. 같은 이미지에서 새 DB로 매칭이 달라진 세부 내부 원인/공개 시점까지 모두 증명한 것은 아니다.
+
+### 차단 매칭과 공식 출처의 구분
+
+- 앱 `spring-webmvc 6.2.19`: GHSA-pc63-qcmh-9cmg/CVE-2026-47884 및 GHSA-j9f9-w8pj-32f8/CVE-2026-47890, Grype Critical 2개다. [공식 XsltView 공지](https://spring.io/security/cve-2026-47884/)는 특정 view-rendering 매핑 조건, [공식 SSE 공지](https://spring.io/security/cve-2026-47890/)는 SSE view fragment/공격자 데이터 제어 조건을 제시한다. 공급자 등급은 각각 Medium/Low로 scanner 분류와 다르다. 두 공지의 6.2.20은 Enterprise 전용, 공개 수정 계열은 7.0.9다. scanner의 not-fixed를 세상에 수정본이 없다는 뜻으로 해석하지 않는다. 정적 검색에서 프로젝트의 명시적 XsltView/SSE fragment 사용은 찾지 못했지만, 이것만으로 런타임 전수 비영향이나 gate 예외를 선언하지 않는다.
+- 앱 `at.yawk.lz4:lz4-java 1.10.1`, Kafka `1.11.2`: GHSA-mcr4-qmvw-px4g/CVE-2026-106451, 각각 Grype High다. [공식 유지관리자 공지](https://github.com/yawkat/lz4-java/security/advisories/GHSA-mcr4-qmvw-px4g)는 공유 임시 디렉터리의 로컬 파일 교체 조건과 수정본 1.11.4를 설명하며 공급자 등급은 Low다. 버전/조건/배포의 tmp 격리를 함께 검토하되 현재 gate는 실패로 유지한다.
+- Nginx/PostgreSQL `libcrypto3`, `libssl3 3.5.8-r0`: CVE-2026-54873/84782/84784/72897의 CPE 매칭이 각 이미지 8개다. report fix state unknown과 [OpenSSL 2026-09-29 공식 공지](https://openssl-library.org/news/secadv/20260929.txt)의 3.5.9 수정 경로를 구분한다. 실제 Alpine 패키지/ABI와 관련 DTLS·QUIC·context-switch 사용 조건은 후속 확인 대상이며 CPE 매칭만으로 서비스 악용을 입증하지 않는다. 반대로 등급/조건 차이를 근거로 무시 규칙을 자동 추가하지도 않는다.
+
+보완 방향은 LZ4/OpenSSL 실제 수정 패키지 확인과 새 후보 준비, Spring 계열/지원/영향 판정의 별도 선택이다. 이 재검사에서 앱 코드·dependency/recipe·ignore/VEX·원본 EC2를 변경하지 않았고 14단계 완료나 공개 재배포를 승인하지 않는다. 자체 fds-zlib의 scanner 식별 사각지대도 여전히 존재하며 이 gate 판정만으로 전체 안전성을 주장하지 않는다.
+
+### 원본 증거와 검사 실행 경계
+
+처음 Windows bind cache에서 DB 다운로드가 지연돼 유효 보고서 없이 own scanner 배치를 중지했다. 임시 DB를 정식 `/6/vulnerability.db`로 복사하는 시도는 경로 부재로 실패했다. 불완전한 검사 전용 volume만 라벨/미사용 확인 뒤 제거·새로 만들고 Linux cache에서 DB를 다시 받아 검증했다. 원본 archive/이전 보고서/Windows 임시 파일은 보존했다. 이 준비 실패를 gate 통과나 DB 복원 성공으로 숨기지 않는다. [Docker 공식 WSL 권고](https://docs.docker.com/desktop/features/wsl/best-practices/)를 참고했으며 지연의 내부 원인을 단일 요인으로 정량 증명한 것은 아니다.
+
+같은 도구/정책/2GiB·2CPU·UID10001·read-only root·cap-drop·pids128·tmpfs 제한을 유지했다. archive/정책은 read-only, 보고서와 검사 DB만 writable이며 Docker socket/AWS/실제 비밀은 mount하지 않았다. 완료 scanner는 모두 제거됐고 최종 실행 목록은 비었다. 유효 DB cache volume `fds-stage14-scan-db-20261015-69368113`은 후속 검사에 남겼다.
+
+최종 JSON은 `build/stage14-evidence/final-scan-20261015-69368113/linux-cache-retry/reports/`에 있다. 오늘 테스트/정책/보고서 213개(8,807,183 bytes)는 `D:\Project\realtime-transfer-fds-evidence\stage14-results-20261015-e2ade5b3`에 SHA 검증해 보존했다. 아래 hash는 그 scan-reports 사본과 일치한다. 과거 source archive/보고서 464개는 `D:\Project\realtime-transfer-fds-evidence\stage14-preclean-20261015-69b16bd6` 아래 생성 시점의 build 하위 구조로 보존했고 Git으로 자동 전달되지 않는다.
+
+| 최종 JSON | SHA-256 |
+| --- | --- |
+| app.json | `0864c3461e43d0b816be3d889139d1d33fbbc4a37313b8f12f9bce2f6b6fa60b` |
+| nginx.json | `3b14396709a2aa7545e7f6405a1e500921b379049d7d5e4a276d177c3cc99856` |
+| postgres.json | `c4d968ddb1bb26a50eb8aae9c5cc7b7f48a873df91874d53ddfb86650051d883` |
+| redis.json | `fe73bff3326b9e9c619e7def9c60751f48da7996a60261f86fce19cda5d7e61c` |
+| kafka.json | `6226c30d5da4e33fb829aeafa913c313adbca6d81d57a7c88c19d26081fd8125` |
+
 ## 최신 추가: clean 커밋 앱 이미지 — 2026-10-05
 
 테스트/CI 완료 커밋 `5851f2bb8b93180757467459dbf5a69f33ac4238`의 앱 빌드 입력만 git archive로 추출해 새 이미지를 만들었다. Dockerfile의 bootJar는 exit 0/1분 2초이며 서비스 기동·테스트는 하지 않았다. Linux/amd64, UID10001:10001, revision 전체 SHA를 확인했다. 동일 소스의 새 산출물이며 과거 CI image bytes나 기존 local-dirty 앱을 재태그한 것이 아니다.

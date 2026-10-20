@@ -9,9 +9,9 @@ import com.example.realtime.transfer.messaging.command.TransferCommand;
 import com.example.realtime.transfer.messaging.producer.TransferDltErrorCode;
 import com.example.realtime.transfer.messaging.recovery.TransferFailureRecoveryService;
 import com.example.realtime.transfer.service.CompletedTransferLookup;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -44,7 +44,7 @@ public class TransferRecordProcessor {
     private final CompletedTransferLookup completed;
     private final AuditLogService audits;
     private final TransferFailureRecoveryService recovery;
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
     private final String group;
     private final LongSupplier clock;
     private final Pause pause;
@@ -57,14 +57,14 @@ public class TransferRecordProcessor {
 
     public TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
                                    AuditLogService audits, TransferFailureRecoveryService recovery,
-                                   ObjectMapper mapper, String group, TransferMessageTransactions transactions) {
+                                   JsonMapper mapper, String group, TransferMessageTransactions transactions) {
         this(handler, completed, audits, recovery, mapper, group, transactions, ProcessingMetrics.noop());
     }
 
     @Autowired
     public TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
                                    AuditLogService audits, TransferFailureRecoveryService recovery,
-                                   ObjectMapper mapper, @Value("${spring.kafka.consumer.group-id}") String group,
+                                   JsonMapper mapper, @Value("${spring.kafka.consumer.group-id}") String group,
                                    TransferMessageTransactions transactions, ProcessingMetrics metrics) {
         this(handler, completed, audits, recovery, mapper, group, transactions, System::nanoTime,
                 duration -> TimeUnit.NANOSECONDS.sleep(duration.toNanos()), metrics);
@@ -72,14 +72,14 @@ public class TransferRecordProcessor {
 
     TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
                             AuditLogService audits, TransferFailureRecoveryService recovery,
-                            ObjectMapper mapper, String group, TransferMessageTransactions transactions,
+                            JsonMapper mapper, String group, TransferMessageTransactions transactions,
                             LongSupplier clock, Pause pause) {
         this(handler, completed, audits, recovery, mapper, group, transactions, clock, pause, ProcessingMetrics.noop());
     }
 
     TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
                             AuditLogService audits, TransferFailureRecoveryService recovery,
-                            ObjectMapper mapper, String group, TransferMessageTransactions transactions,
+                            JsonMapper mapper, String group, TransferMessageTransactions transactions,
                             LongSupplier clock, Pause pause, ProcessingMetrics metrics) {
         this.metrics = metrics;
         this.transactions = transactions;
@@ -127,13 +127,11 @@ public class TransferRecordProcessor {
                     .decode(ByteBuffer.wrap(original.key())).toString();
             command = original.value() == null ? null : mapper.readerFor(TransferCommand.class)
                     .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readValue(original.value());
-        } catch (com.fasterxml.jackson.databind.exc.InvalidDefinitionException configurationFailure) {
+        } catch (tools.jackson.databind.exc.InvalidDefinitionException configurationFailure) {
             throw new IllegalStateException("Transfer command decoder is misconfigured");
-        } catch (JsonProcessingException | CharacterCodingException invalid) {
+        } catch (JacksonException | CharacterCodingException invalid) {
             recoverInvalid(original);
             return RECOVERY_RETURNED;
-        } catch (java.io.IOException unexpected) {
-            throw new IllegalStateException("Cannot decode transfer command");
         }
         if (command == null) {
             recoverInvalid(original);
