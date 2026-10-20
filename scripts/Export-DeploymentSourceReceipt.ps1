@@ -65,7 +65,7 @@ $receipt = [ordered]@{
     deploymentSourceArchiveSha256 = (Get-FileHash -LiteralPath $sourceArchive).Hash.ToLowerInvariant()
     committedPaths = $sourcePaths; matchedBundleConfiguration = $configuration
     limitations = @('Infrastructure images were built before this commit; committed recipes are not signed build attestations.',
-        'Original bundle manifest and documentation retain their historical uncommitted state; this separate receipt supplements them.',
+        'Original bundle files are preserved; this separate receipt supplements their recorded source-state fields.',
         'No rebuild, fresh scan, native import, backup, restore, service compatibility or deployment acceptance.')
 }
 $receiptPath = Join-Path $output 'source-receipt.json'

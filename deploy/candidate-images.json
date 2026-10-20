@@ -11,8 +11,8 @@
       "configDigest": "sha256:0e6e851072494184bf8b1a3f54e5c8c24116b35134fd9e88603889243096483d",
       "archive": "build/stage14-evidence/20261020-boot4-ready-4033726a/source/nginx.tar",
       "archiveSha256": "27c4c885e3cc11b0fdf40c9befbe68d7be93e5f30da99c8a3967ede51e055c14",
-      "report": "build/stage14-evidence/20261020-boot4-ready-4033726a/reports/nginx.json",
-      "reportSha256": "ddeff2dc8da19b53021e32ee36fddcb90262f186b0a0e01cc1e0621a77a8159e"
+      "report": "build/stage14-evidence/20261020-boot4-ready-4033726a/reports-current/nginx.json",
+      "reportSha256": "fc18bbaaf4ad2abe1a5b63ba5e59bf85f9f14ca31d0c2bcb1073010ff87d1a6d"
     },
     {
       "service": "postgres",
@@ -21,8 +21,8 @@
       "configDigest": "sha256:fa4953dbe2ef24ccf8bdb3643ca61713cd07fb71cd4ac908f4700c95def9a7fb",
       "archive": "build/stage14-evidence/20261020-boot4-ready-4033726a/source/postgres.tar",
       "archiveSha256": "3d460d1f8fcd2fc0b01a40ca68f61f6467d06b5b1394bcbb19a9c65c29b38f93",
-      "report": "build/stage14-evidence/20261020-boot4-ready-4033726a/reports/postgres.json",
-      "reportSha256": "b036079e39430a366cd8f00c641e827410d5300dde905abad347b6353074506b"
+      "report": "build/stage14-evidence/20261020-boot4-ready-4033726a/reports-current/postgres.json",
+      "reportSha256": "5d4fe05b50f0dfbfb138fdfa7d0d9bbb747c9859aee259a4b1cf302751f6fb0d"
     },
     {
       "service": "redis",
@@ -31,8 +31,8 @@
       "configDigest": "sha256:5f17b96cbe008acf4078323cd59add6301979b4ab3a0ea4f8cd8633e279d561a",
       "archive": "build/stage14-evidence/20261020-boot4-ready-4033726a/source/redis.tar",
       "archiveSha256": "4cb9d41c25b22c1b6fe43b7452995e9df035546b59416d694286413591ca6e27",
-      "report": "build/stage14-evidence/20261020-boot4-ready-4033726a/reports/redis.json",
-      "reportSha256": "6d1d04d8725cb630be3035a3a53bb5d3742bfeb9c91a785ae455f67f3e7c0012"
+      "report": "build/stage14-evidence/20261020-boot4-ready-4033726a/reports-current/redis.json",
+      "reportSha256": "2c4742977fa7b01014b1175b1fe0617fa8f2900c995f5e807163a1e2b62cd019"
     },
     {
       "service": "kafka",
@@ -41,8 +41,8 @@
       "configDigest": "sha256:739d6e0da68823674c45d566e80199d7ff80e44cefc81fd77ad44e0d1eef8757",
       "archive": "build/stage14-evidence/20261020-boot4-ready-4033726a/source/kafka.tar",
       "archiveSha256": "274bb21e376badb5c56baea7ec2c6ad1f84cd16085e4479d8add8d767773d32c",
-      "report": "build/stage14-evidence/20261020-boot4-ready-4033726a/reports/kafka.json",
-      "reportSha256": "0c5082d04a0549436b3e100c3f4da7e434b5eaa17349237a3d0462523f562582"
+      "report": "build/stage14-evidence/20261020-boot4-ready-4033726a/reports-current/kafka.json",
+      "reportSha256": "4961cb7fba7d8b8c2da8ded626f98c00392b31f687e0b6bababb3eb8e2f48b61"
     }
   ]
 }
