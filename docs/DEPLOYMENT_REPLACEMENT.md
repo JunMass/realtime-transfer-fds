@@ -1,5 +1,49 @@
 # 14단계 후보 연결과 교체·복귀 준비
 
+## 현재 교체·복귀 판정 — 2026-10-21
+
+**합의한 개인 비공개 단일 EC2/SSM 데모의 원본 교체·선택 인수와 14단계 문서 마무리를 완료했다.** 검증한 새 이미지 5개를 기존 6개 volume/자격 증명에 연결하고, 실제 readiness·선택 DB/Kafka 기준값과 정상/중복 최소 이체를 확인했다. 이전 사본의 선택 복원과 최종 후보 격리 인수는 각각 해당 데이터/이미지 조건의 근거다. [운영·보관 기준](STAGE_14_OPERATIONS.md), [구현·검증·면접 복습](STAGE_14_REVIEW.md)을 따른다.
+
+현재 원본은 8거래·잔액 983000/17000·Alert 1건이며 실행 중이다. 교체 전 77M snapshot/기존 외부 백업은 7거래 경계이므로 새 쓰기를 보존하는 무손실 downgrade나 독립 호스트 DR을 보장하지 않는다. 운영 기준은 `/opt/fds-promote-kgeh6psb/compose.promotion.json`/`-p fds-demo`이고 Consumer·FDS 집계/복구만 true, 알림/수동 4개는 false다. 문서 마무리에서 추가 runtime/테스트/scan·AWS 설정·중지·삭제를 실행하지 않았으며 공개 배포·법률 승인·숫자 보관 주기/금액 확정은 범위 밖이다.
+
+## 교체·복귀의 관측 이력
+
+아래 날짜·시각별 대기/미완료 문구는 당시 결과로 보존한다. 현재 판정은 위 요약을 우선하며 오래된 base Compose/격리 override를 원본 운영 명령으로 사용하지 않는다.
+
+## 원본 교체·정상/중복 최소 인수 완료 — 2026-10-21
+
+UTC 06:18:45 동일 1,000원 두 POST 모두 202였지만 신규 거래는 1건(총 8/해당 UUID 1), 잔액은 983000/17000으로 한 번만 변경됐다. source 11/DLT 0·group 11/11·lag 0을 확인했다. 거래 8 이체 COMPLETED/FDS 이력 부족 FAILED·시도 1·retry 없음, Alert 총 1/신규 0을 구분한다. Consumer RUNNING·집계/복구 true·복구 스캔 COMPLETED·알림 false, FDS PENDING 0/알림 PENDING 1이다. 원본 교체와 최소 인수는 완료했고 동일 최종 후보의 격리 FDS/빈도/DLT/재시작 근거를 활용해 추가 테스트를 반복하지 않는다. 현재 원본 8거래와 교체 직전 77M/기존 외부 백업 7거래 경계를 구분한다. 다음은 운영/보관·고지·복습/인계 마무리이며 14단계 전체 완료는 아직이다. 운영 기준은 `/opt/fds-promote-kgeh6psb/compose.promotion.json`/`-p fds-demo`다. 아래 최소 인수 대기는 이전 이력이다.
+
+## 원본 새 이미지 적용·비활성 웹 기동 완료 — 2026-10-21
+
+후속 앱 단독 활성화도 UTC06:05:38 실제 확인했다. 인증readiness/info200/UP·Consumer RUNNING·FDS집계/자동복구true·알림/dispatchfalse이며 FDS PENDING0/알림 PENDING1, 복구NEVER_RUN은 첫스캔미실행이다. 새POST는 아직이며 다음은 새UUID의 동일1000원2POST/DB1거래·잔액1회변경 최소 인수다. 발행 직전 DB/Kafka/실제운영상태를 확인하고 POST자동재시도는 하지 않는다. 저장소/Nginx/metadata는 유지하며 아래 활성화대기는 이전 이력이다.
+
+후속 UTC05:51:53 선택 조회도 통과했다. 계좌2·잔액984000/16000·거래7·Alert1·V1~V6/거래7 양쪽COMPLETED가 과거원본 기록과 일치하고 Redis AOF정상, Kafka finalized3.9-IV0/kraft0·기존TopicId/3partition·earliest/latest source9·DLT0을 확인했다. 다른3개사본도 중지다. 다음은 비활성config를 private 고유사본으로 보존한 뒤 resolved구성 차이3개값만 허용해 Consumer/FDS집계/복구를 true로 바꾸는 앱 단독 재생성이다. 알림/수동4개false·저장소/Nginx·metadata를 유지한다. 활성화결과/새POST는 아직 없고 실패 시 자동rollback하지 않는다. 아래 선택 조회 대기는 이전 이력이다.
+
+사용자 실제 `ORIGINAL_START_RESULTS_COLLECTED`(UTC05:46:58)에서 원본5개가 승인 새 이미지로 재생성/기동됐고 health·인증 readiness/info 모두200·UP이다. Nginx loopback8080, Consumer/FDS/복구/알림 비활성·FDS PENDING0/알림 PENDING1을 확인했다. app에는 Docker healthcheck가 없어 actualHTTP로 판정했다. 기존6volume/원본 설정과77M snapshot은 보존했다. 다음은 기동 후 선택 DB/Redis/Kafka 관측과 처리 활성화/최소 인수이며 결과는 아직 없다. 과거 원본7거래 기준과 대조하되 교체 직전 SQL 전수 일치나 격리14거래 복사·무손실 downgrade로 해석하지 않는다. 실제 이미지 적용은 완료지만14단계 전체 완료는 아니다. 아래 기동 미실행 문구는 이전 준비 이력이다.
+
+최신 staging 검사는 `/opt/fds-promote-kgeh6psb`에서 `IMAGES_MATCH=5`·`EXISTING_VOLUMES_FIXED=6`·`PROCESSING_FLAGS_FALSE=7`·`ORIGINAL_FILES_UNCHANGED`·`STAGING_CONFIG_OK`로 통과했다. 이후 실제 원본 적용은 이곳의 standalone `compose.promotion.json`과 `-p fds-demo`를 기준으로만 진행한다. 기존 원본/acceptance Compose를 섞거나 기존 env 변경만으로 활성화하지 않는다. 자동 pull/build 없이 5개를 재생성/기동하고 익명 health·인증 readiness/info를 실제 확인할 예정이며, 아직 결과는 없다. 기존6volume와 백업을 보존하며 앱에 Docker Healthy를 요구하지 않는다. 아래 staging 미실행 문구는 이 결과 이전의 이력이다.
+
+최신 결과: `/var/backups/fds-preupgrade-uDX706BL`의 현재 원본6volume·private 설정/연결/참조 기록 총11개 checksum OK·77M, `CURRENT_ORIGINAL_BACKUP_OK`를 확인했다. 새 백업은 root700/파일600이며 원본은 중지·무수정 상태다. 초기 안내의 Bash 변수 충돌을 수정해 같은 private 경로의 volume 단계부터 이어 완료했다. 다음은 새 staging의5이미지/native ID·원본6volume external 연결·기존 secret/cluster ID·loopback8080·처리/알림/수동7개false 구성 검사이며 아직 실행 결과가 없다. 원본 이미지 교체/기동·metadata 승격·새 외부 백업/복원은 미실행이다. 아래 새 백업 미실행 문구는 이 결과 이전의 준비 이력이다.
+
+사용자가 원본 `fds-demo`에 검증한 새 버전 적용을 명시적으로 승인했다. 원본 데이터·기존 설정/이미지·백업은 보존하고 새 후보 사본의14거래를 가져오지 않는다. 사용자 결과 `ORIGINAL_LAYOUT_COLLECTED`에서 원본5개 exited·기존 이미지 ref/ID 일치, Nginx/DB secret bind와 저장소6개 volume의 정확한 연결 및 설정 metadata를 확인했다. 기존 보관 파일7개 checksum OK는 현재 원본 volume과 동일함의 증거가 아니므로 쓰기 직전의 일관된 원본 백업을 새 private directory에 확보한다. 새 백업은 아직 미실행이며 경로/완료 결과도 없다. 전체 복원/회귀를 무조건 반복하지는 않는다.
+
+백업 예정 범위는 PostgreSQL/Redis/Kafka main/추가 data와 Kafka shared-config/secrets volume 총6개, 명시한 Compose/Nginx/env·DB password/인증 hash·원문 token 파일8개와 부모 directory metadata다. 중지/실제 mount/volume 미사용을 검사하고 numeric UID/GID·최상위 directory metadata를 보존하며 원본 권한을 바꾸지 않는다. 새 보관 경로700/root·파일600/root, 기존 백업 비덮어쓰기를 유지한다. 검증한 구버전 image archive는 현재 ref/ID와 inventory 대조 후 참조만 남겨548MB를 다시 저장하지 않는다. 이는 교체 전 복구 경계이며 교체 이후 쓰기까지 포함하는 무손실 복귀를 뜻하지 않는다. private archive는 비밀을 포함하므로 Git/공개 artifact에 올리지 않는다.
+
+기존 named/익명 volume을 재사용하는 경로와 secret/Nginx 상대 경로를 고정하고, 새 공개 설정은 별도 staging에서 검증한다. candidate override는 인프라4개만 선택하므로 앱은 DEPLOY_APP_IMAGE로 따로 고정한다. 격리 acceptance override·그 사본 데이터를 원본에 사용하지 않는다. 첫 원본 기동은 Consumer/FDS/알림을 비활성화하고 실제HTTP/선택 데이터/Topic 확인 뒤 처리만 활성화한다. Docker healthcheck가 없는 app에 Healthy 대기를 요구하지 않는다. metadata승격/format·volume갱신/삭제·실제Slack·외부접근/IAM 확대는 하지 않는다. 아직 원본 설정/이미지/데이터를 변경하거나 서비스를 시작하지 않았으며 아래 승인 대기는 이전 이력이다.
+
+## 복귀 파일 재확인 완료·원본 적용 선택 대기 — 2026-10-21
+
+사용자 조회로 네 프로젝트20개 모두 Exited를 확인했다. 이어 교체 전 데이터4개·설정archive·이미지목록·구버전이미지archive 총7개가 **보관 checksum OK·600/root:root**다. 고정 보관 디렉터리2개의 realpath/700/root·비링크 조건도 통과했다. 정확한7개 크기는 [진행 기록](PROGRESS.md)에 남겼으며 내용/비밀 출력·추출·재load·기동은 하지 않았다.
+
+이전7거래 스냅샷의 선택 복원 근거는 동일 보관 자료의 범위에서 활용하며 새 후보14거래 쓰기의 무손실 downgrade나 오늘 새 복원 성공으로 확대하지 않는다. 다음은 원본 `fds-demo` 적용과 격리 검증 상태 유지 중 사용자 선택이며 **아직 실제 교체 승인은 없다**. 원본/후보를 기동하거나 데이터·metadata·설정을 바꾸지 않았다. 유지보수/고지·운영정책·복습과 단계종료 판단은 별도다. 아래 대기 문구는 각 이전 시점의 이력이다.
+
+## 현재 판정 — 새 후보 격리 인수 완료, 원본 교체는 별도 결정 (2026-10-20)
+
+앱 소스 c382011의 새 전달 후보는 별도 사본 `/opt/fds-acceptance-qCnwbng3` / 프로젝트 `fds-acceptance-qcnwbng3`에서 기존 데이터/metadata 읽기, 선택한 정상·중복 이체/FDS·빈도 경고·잔액부족/DLT 및 정상 컨테이너 재시작을 통과했다. 최종 사용자 결과는 UTC13:14:31이며 DB거래14/Alert3/잔액977000·23000, Redis중지전후7/동일started, Kafka source18/DLT1·group18/18 lag0·finalized metadata3.9-IV0/kraft0과 HTTP200을 확인했다. 상세 결과와 보장 한계는 [진행 기록](PROGRESS.md), [격리 인수](DEPLOYMENT_ACCEPTANCE.md)를 따른다. app에는 Docker healthcheck가 없으므로 실제 HTTP 준비 상태로 판정했다.
+
+**이 결과는 원본 `fds-demo`의 이미지/데이터를 교체한 결과가 아니다.** 원본과 기존 두 사본은 마지막 검사에서 중지 상태였고 이번 안내는 새 후보만 stop/start했다. 원본 교체 여부는 별도 사용자 결정이며 새 요청을 계속 받기 전에 일관된 백업·유지보수 경계·복귀 시점/쓰기 손실 범위를 다시 확정해야 한다. 교체 전 archive/config/구버전 이미지와 이전 선택 복원 근거가 같으면 그 범위의 근거는 재사용할 수 있으나 새 후보 쓰기의 무손실 downgrade나 호스트 소실 복구를 증명하지 않는다. 후보가 기록한 데이터에 구버전 태그만 붙이거나 원본에 재format하지 않는다. 현재는 원본 교체·새 복귀 실행·운영정책/단계종료를 완료로 표시하지 않는다. 아래 날짜별 미실행/대기 문구는 각 이전 시점의 이력이다.
+
 2026-10-05. **로컬 구성 준비이며 EC2 교체 완료가 아니다.** 현재 서버는 기존 Kafka 3.9.0/인프라 그대로다. 새 서비스 기동·기존 데이터 호환성·백업 복원/rollback 인수는 아직 하지 않았다.
 
 ## 후보 선택과 짧은 확인

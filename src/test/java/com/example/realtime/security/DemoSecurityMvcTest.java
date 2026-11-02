@@ -44,6 +44,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({DemoSecurityConfiguration.class, DemoSecurityMvcTest.ProbeStub.class})
 class DemoSecurityMvcTest {
     @Autowired MockMvc mvc;
+
+    @Test void demoShellAssetsArePublicButDoNotExpandApiOrMethodAccess() throws Exception {
+        for (String path : new String[]{"/demo/index.html", "/demo/demo.css", "/demo/demo-core.js", "/demo/demo.js"}) {
+            mvc.perform(get(path)).andExpect(status().isOk())
+                    .andExpect(header().string("Content-Security-Policy", containsString("connect-src 'self'")))
+                    .andExpect(header().string("Content-Security-Policy", containsString("frame-ancestors 'none'")))
+                    .andExpect(header().string("Referrer-Policy", "no-referrer"))
+                    .andExpect(header().string("Cache-Control", containsString("no-store")));
+            mvc.perform(post(path)).andExpect(status().isUnauthorized());
+            mvc.perform(post(path).header("Authorization", bearer(OPERATOR))).andExpect(status().isForbidden());
+        }
+        mvc.perform(get("/demo/index.html")).andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                .andExpect(content().string(containsString("id=\"transfer-form\"")));
+        for (String path : new String[]{"/demo/secret.txt", "/demo/demo.js/extra", "/demo/", "/"}) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+            mvc.perform(get(path).header("Authorization", bearer(OPERATOR))).andExpect(status().isForbidden());
+        }
+        mvc.perform(get("/api/accounts/1")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(accounts, transfers, results);
+    }
     @MockitoBean AccountService accounts;
     @MockitoBean TransferRequestService transfers;
     @MockitoBean TransferResultService results;

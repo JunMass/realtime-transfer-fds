@@ -1,6 +1,40 @@
 # 14단계 격리 사본 검증
 
-2026-10-20 후속: [새 clean 앱/전달 묶음](CANDIDATE_BUNDLE.md)과 [갱신 DB의 5개 이미지 gate](STAGE_14_IMAGE_SCAN.md), 코드 커밋의 원격 CI는 통과했다. **아래 하드코딩된 경로·이미지·기준값은 과거 사본의 실행 이력이며 새 후보를 기동하는 명령이 아니다.** 새 검증은 현재 원격 컨테이너/백업 상태 조회 → 새 묶음 checksum/native 식별 대조 → 별도 데이터 사본·프로젝트의 비활성 기동부터 진행한다. 원본이나 기존 후보 volume을 임의로 재사용하거나 구버전 기준값 도구로 새 후보를 다시 생성하지 않는다. 새 원격 검증 결과는 아직 받지 않았다.
+## 현재 인수 판정 — 2026-10-21
+
+**합의한 개인 비공개 단일 EC2/SSM 데모의 14단계 구현·인수와 문서 마무리를 완료했다.** 같은 최종 후보의 native 이미지 대조·격리 FDS/빈도/DLT·정상 재기동, 별도 구버전 사본의 선택 복원, 원본 교체와 정상/중복 최소 인수의 증거를 구분해 보존한다. [수동 운영·보관 기준](STAGE_14_OPERATIONS.md)과 [단계 복습·면접 질문](STAGE_14_REVIEW.md)을 연결하며 문서 마무리를 위해 추가 EC2 POST·전체 테스트·scan·AWS 변경을 실행하지 않았다.
+
+현재 원본은 8거래·잔액 983000/17000·Alert 1건이고, 교체 전 77M snapshot과 검증된 기존 외부 백업은 7거래 경계다. 최신 쓰기 무손실 downgrade·독립 호스트 DR·공개 배포·법적 적합성 승인은 완료 범위가 아니다. 서버는 마지막 사용자 출력에서 실행 중이며, 보관 숫자/삭제·예산 알림/lifecycle은 새로 확정하거나 실행하지 않았다. 현재 운영 파일은 `/opt/fds-promote-kgeh6psb/compose.promotion.json`, 프로젝트는 `fds-demo`다.
+
+## 원본·격리 인수의 관측 이력
+
+아래 날짜·시각별 “다음/대기/미완료”는 해당 관측 당시의 기록이다. 현재 판정은 위 요약을 우선하며 최초 실패·안내 정정·제한을 삭제하지 않는다.
+
+원본 정상/중복 최소 인수 통과(2026-10-21 UTC 06:18:45): 동일 1,000원 두 POST 모두 202 뒤 거래 7→8/UUID 1·실제 8/source 1→target 2/금액 1000/COMPLETED, 잔액 984000·16000→983000·17000으로 한 번만 이동했다. source 9→11/DLT 0, settlement partition 0 committed/end 11/11·lag 0/나머지 end 0이다. Alert 총 1/신규 0/FDS 작업 0이며 FDS는 초기 이력 부족 FAILED·시도 1·nextRetry=null이다. 격리 환경 warmup 뒤 FDS 완료와 구분한다. Consumer RUNNING·집계/복구 true·복구 스캔 COMPLETED(last 06:18:37.077009317Z)·FDS PENDING 0/알림 PENDING 1·알림 false다. 원본 교체와 최소 인수는 완료했고 추가 EC2 POST/10분 warmup/전체 suite를 반복하지 않는다. 현재 원본 8거래와 교체 직전 77M/기존 외부 백업 7거래 경계를 구분하며 운영정책/고지·복습/인계·14단계 전체 완료는 남는다. 운영 기준은 `/opt/fds-promote-kgeh6psb/compose.promotion.json`/프로젝트 `fds-demo`다. 아래 발행 대기는 이전 이력이다.
+
+원본 처리 활성화 확인(2026-10-21 UTC06:05:38): 앱만 재생성/Started 뒤 readiness/info200/UP·Consumer RUNNING·FDS집계/복구true·알림/dispatchfalse, FDS PENDING0/알림 PENDING1을 확인했다. recovery NEVER_RUN은 첫 스캔 미실행이며 복구 성공/오류로 확대하지 않는다. 다음은 새UUID/동일1000원2POST·DB1거래/잔액1회변경 최소 인수다. 아직 발행 결과는 없고 직전 DB/Kafka/실제설정 확인·자동POST재시도 금지·GET bounded조회로 진행한다. 저장소/Nginx/metadata·알림false를 유지하며 전체/10분warmup검증을 반복하지 않는다. 아래 활성화대기는 이전 이력이다.
+
+원본 선택 관측 완료(2026-10-21 UTC05:51:53): 계좌2·잔액984000/16000·거래7·Alert1·V1~V6/기존거래7의 양쪽COMPLETED가 과거원본 관측과 일치했다. Redis AOF/loading/rewrite/write정상, Kafka finalized3.9-IV0/kraft0·기존TopicId/3partition·earliest/latest source9/0/0·DLT0/0/0, 다른3개사본중지를 확인했다. 교체직전SQL전수비교/격리14거래복사가 아니며 end9를 현재메시지9개로 설명하지 않는다. 다음은 Consumer/FDS집계/복구3개만true로 앱 단독 재생성하고 알림/수동4개false·저장소/Nginx/metadata를 유지하는 일이다. 활성화/새POST결과와14단계전체완료는 아직이다. 아래 선택조회 대기는 이전 이력이다.
+
+원본 적용 후 비활성 웹 준비(2026-10-21 UTC05:46:58): 원본의77M 일관 snapshot/별도 staging 검사 뒤 `fds-demo`5개를 승인 새 이미지로 재생성·기동했다. health·인증 readiness/info 모두200/UP, Consumer/FDS/복구/알림 비활성·FDS PENDING0/알림 PENDING1, loopback8080을 확인했다. 이는 아래 격리 사본 인수와 별도 원본 실행 결과다. 원본6volume·설정/backup은 보존했지만 내부 저장소 시작 쓰기까지 없다는 뜻은 아니다. 다음은 원본 선택 DB/Redis/Kafka 기동 후 관측과 처리 활성화/최소 인수이며 아직 결과는 없다. 교체 직전 SQL 기준값이 없어 과거 원본7거래 대조를 교체 직전 전수 일치로 확대하지 않으며 사본14거래를 요구/복사하지 않는다. 운영 파일은 `/opt/fds-promote-kgeh6psb/compose.promotion.json`, 프로젝트 `fds-demo`다. 14단계 전체 완료는 아직이며 아래 원본 미기동 문구는 이전 이력이다.
+
+원본 적용 승인(2026-10-21): 사용자 요청으로 검증한 후보를 `fds-demo`에 적용하는 작업을 진행한다. 이는 격리 인수 결과와 별도 실행 기록이며 원본의 실제 이미지/mount/설정 metadata 조회부터 시작한다. 아직 원본 설정/이미지 교체·기동은 하지 않았다. 원본 데이터·백업을 보존하고 사본14거래를 복사하지 않으며 metadata승격·재format·실제Slack·외부공개 확대는 포함하지 않는다. 아래 승인 대기 문구는 이전 시점의 이력이다.
+
+복귀 파일 확인 완료(2026-10-21): 네 프로젝트20개 모두 Exited를 확인한 뒤 교체 전 데이터4개·설정archive·이미지목록·구버전이미지archive 총7개를 읽기 전용으로 대조해 모두 보관 checksum OK·600/root:root를 확인했다. 보관 디렉터리2개의 realpath/비링크/700/root 조건도 통과했고 marker는 `ROLLBACK_BACKUP_CHECKS_COLLECTED`다. 실제 비밀/내용 출력·추출·기동·재복원·재load는 하지 않았다. 같은 자료의 기존7거래 스냅샷 선택 복원 근거를 활용할 수 있지만 새 후보14거래 쓰기의 무손실 downgrade나 오늘 새 복원 성공은 아니다. 다음은 원본 교체 여부 선택이며 아직 승인/실행하지 않았다. 정확한 파일 크기는 [현재 기록](PROGRESS.md)을 따른다. 아래 대기 문구는 각 이전 관측 시점의 이력이다.
+
+최신 정상 재시작 결과(2026-10-20 UTC13:14:31): 새 Nginx 시작 뒤 익명health·인증readiness/info 모두200·UP이다. Redis 중지전후 count7/started1792500333149, DB거래14/Alert3/잔액977000·23000과 거래14 이체/FDS COMPLETED가 유지됐다. source18/0/0·DLT1/0/0·group18/18 lag0, finalized metadata3.9-IV0/kraft0(epoch54057), Consumer RUNNING·집계/복구true·복구스캔COMPLETED·FDS PENDING0/알림 PENDING3·알림false도 확인했다. app은 Docker healthcheck가 없으므로 running과실제HTTP로 판정했다. 전체재시작·새POST·코드/이미지변경은 반복하지 않았다. 새 후보의 대표 기능·정상 재시작 선택 인수는 완료이나 원본교체/무손실downgrade/14단계완료는 아니다. 아래 부분진행/대기 문구는 각 이전 관측 시점의 이력이다.
+
+재시작 안내 정정(2026-10-20): 중지 전 Redis count7/started1792500333149, 새5개 stop, 저장소3개 Healthy 뒤 앱 `running NONE`을 확인했다. app에는 Docker healthcheck가 없는데 에이전트 대기가 Healthy를 요구해 timeout이 났고 Nginx/이후 비교는 미실행이다. NONE을 앱 장애로 단정하거나 과거 Compose 진행 표시를 Docker healthcheck 존재 근거로 쓰지 않는다. 현재 앱 running 확인 후 새 Nginx만 시작하고 HTTP health·인증 readiness/info 및 기록한 Redis 전후/DB14·Alert3·잔액977000/23000/Kafka source18·DLT1·group18·finalized metadata3.9/kraft0을 비교한다. 아직 후속 결과는 없으며 전체재시작/Compose재생성·healthcheck구현/재빌드·새POST로 확대하지 않는다.
+
+최신 FDS 완료 결과(2026-10-20 UTC13:00:21): 끝번호8 요청202/조회200, 거래14의 이체/FDS COMPLETED·failureCode=null·시도1·신규경고0, SQL 거래총14·경고총3·잔액977000/23000, group18/18·lag0을 확인했다. info는 Consumer RUNNING·집계/복구true·복구스캔COMPLETED·FDS PENDING0/알림 PENDING3·알림false다. 동일 Redis started와610초 경과 검사 뒤 새 거래의 결과이며 과거FAILED 재평가가 아니다. 다음은 새 프로젝트5개만 정상 stop/start해 DB·중지전후 Redis·Kafka offset/metadata 및 실제 활성화 설정 보존을 확인하는 일이다. 아직 결과는 없다. 기본Compose 재생성/구버전helper/원본기동/metadata승격/실제Slack은 하지 않는다. 아래 대기 문구는 각 이전 관측 시점의 이력이다.
+
+후속 DLT 결과(2026-10-20 UTC12:54:39): 새 사본의 끝번호7·1000000.00 단일 POST202 뒤 조회200/UNKNOWN·transferId=null·MESSAGE/INSUFFICIENT_BALANCE를 확인했다. 실패요청 거래0·전체13·Alert3·잔액978000/22000 불변, 동일 source partition0 offset16의 FINAL_FAILURE/FAILED·DLT_PUBLISHED/SENT 감사 시도1, source17/DLT1 및 group17/17·lag0이다. Redis started1792500333149도 유지됐다. 다음은 끝번호8의 정상1000.00 새 요청으로 started+610초(UTC12:55:43.149) 이후 FDS 완료를 확인하는 일이며 아직 발행 결과는 없다. WAIT_SECONDS만 나오면 대기 뒤 재실행할 수 있지만202 이후 전체재실행은 하지 않는다. 아래 빈도 결과와 과거 경로 명령은 각 이전 관측 시점의 이력이다.
+
+최신 결과(2026-10-20 UTC12:49:56): 새 사본 `fds-acceptance-qcnwbng3`의 서로 다른1000.00 요청5개 모두202, source committed/end16/16·lag0, 거래13·잔액978000/22000을 확인했다. 거래12/13에 HIGH_FREQUENCY 관측5/6·임계5·PT5M·WARMING_UP 경고가 저장돼 Alert총3이며 이체는COMPLETED/전체FDS는이력부족FAILED다. Redis started1792500333149 / UTC12:45:33.149 유지, 복구스캔COMPLETED·FDS PENDING0/알림 PENDING3·알림false다. 다음은 끝번호7의1000000.00 잔액부족 요청을 한 번 발행해 DLT/감사/ACK·잔액 불변을 확인하고, 실제10분 관측 뒤 끝번호8의 정상 새 거래로 FDS 완료를 확인하는 일이다. 아직 후속 발행 결과는 없다. 아래 하드코딩 명령은 과거 사본 이력으로 실행하지 않으며 [최신 진행](PROGRESS.md)·[인수인계](CLAUDE_HANDOFF.md)의 새 경로/요청ID를 우선한다.
+
+2026-10-20 후속: [새 clean 앱/전달 묶음](CANDIDATE_BUNDLE.md)과 [갱신 DB의 5개 이미지 gate](STAGE_14_IMAGE_SCAN.md), 코드 커밋의 원격 CI는 통과했다. **아래 하드코딩된 경로·이미지·기준값은 과거 사본의 실행 이력이며 새 후보를 기동하는 명령이 아니다.** 새 사본 `/opt/fds-acceptance-qCnwbng3`의 전달/native 식별·파일/격리 config、Kafka 권한 보완·저장소/선택 데이터・비활성 웹/인증 조회와 처리 활성화까지 통과했다. 실제 기본 파일/원본/저장소는 변경하지 않았다. 이어 requestId `fd500014-0020-4000-8000-000000000001`의 동일1000.00 두 POST 모두202, source partition0 group committed/end11/11·lag0·DB거래8 한 건/총8·잔액983000/17000·Alert총1을 확인했다. 거래8의 FDS는 초기 이력 부족 FAILED이며 이체는COMPLETED다. Redis started1792500333149 / UTC12:45:33.149Z, info12:45:35에서 Consumer RUNNING·FDS집계/복구true·복구COMPLETED·알림false·backlog FDS0/알림1이다. 다음은 새 요청 끝번호2~6의1000.00 이체5개로 빈도 경고를 확인한 뒤 실제10분 관측 후 신규 거래의 FDS 완료를 검증하는 일이다. 아직 후속 결과는 없다. 원본/기존 volume 재사용·구버전 helper 호출·POST전체재실행·실제Slack·metadata승격은 하지 않는다. 상세 값/보장 한계는 [현재 결과](PROGRESS.md)를 우선한다.
+
+복원 권한 주의(2026-10-20 실제 실패): 새 사본 `/opt/fds-acceptance-qCnwbng3`의 Kafka bind 루트 두 개가 700/root:root로 남아 UID 1000의 meta.properties 읽기가 AccessDeniedException으로 실패했다. metadata 파일은 644/1000:1000으로 읽을 수 있지만 부모 디렉터리를 통과하지 못했다. archive 옵션/파일 존재/Compose 경로 일치만으로 복원 디렉터리의 UID와 mode까지 검증됐다고 보장하지 않는다. 기동 전 서비스 실행 UID와 실제 bind 루트 권한을 대조한다. 저장소를 정지한 뒤 **이 새 사본의 두 Kafka 디렉터리 소유자만 1000:1000으로 비재귀 변경하고 mode 700과 하위 파일을 유지**했다. 사용자 후속 stat에서 두 폴더 700/1000:1000·metadata 644/1000:1000 유지를 확인했고, 기존 컨테이너만 재시작해 PostgreSQL·Redis·Kafka 모두 running/healthy / CANDIDATE_STORES_READY를 확인했다. 데이터/metadata 기준값 인수는 다음이다. 원본/이전 사본에 적용하거나 재format·재귀 권한 변경으로 확대하지 않는다. [현재 결과](PROGRESS.md)를 우선한다.
 
 최신 결과(2026-10-15): 후보 대표 기능과 별도 복원 사본의 구버전 저장소/앱/Nginx 기동·인증 조회·정상 중지는 선택 범위에서 통과했다. 로컬 전체 clean build도 819개/실패·오류·건너뜀 0이다. 다만 [최신 보안 검사](STAGE_14_IMAGE_SCAN.md)에서 5개 중 4개 high gate 실패이므로 원본 교체/단계 완료로 진행하지 않는다. 세 데이터 집합과 보고서는 모두 보존한다. 아래 명령은 실행 이력이며 보안 보완 없이 원본을 재개하거나 구버전/후보를 다시 적용하라는 안내가 아니다.
 

@@ -1,5 +1,211 @@
 # 진행 상태
 
+## 현재 작업 Git 게시 준비 — 2026-11-02
+
+사용자 요청으로 14단계 운영/인수 기록, 로컬 데모 UI와 선택 검사, 수동 가이드, 15단계 설명 자료/PDF 초안을 함께 커밋·푸시할 대상으로 확인했다. 원격 fetch 후 HEAD와 origin/main은 같은 a64d48e로 앞섬/뒤처짐 0이다. 변경 파일 32개 및 PDF 텍스트의 제한된 비밀값 패턴 검사에서 일치가 없었고 `git diff --check`를 확인했다. 비밀 토큰/.env/덤프/캐시 파일은 게시 대상에 없다.
+
+아래 점검의 P2 두 건(계좌 조회 응답 역전, JS 핵심 테스트 CI 미연결)은 여전히 미수정이다. 이번 작업은 게시 요청으로 기능 보완이나 테스트/build·EC2 배포를 추가 실행하지 않는다. 과거 테스트 결과를 새 CI 성공으로 간주하지 않으며 실제 푸시/원격 반영 결과는 Git 기록으로 확인한다. 15단계 전체 완료와 사용자 웹 수동 테스트는 계속 대기 상태다.
+
+## 전체 점검 요청: 핵심 경로·최근 변경 검토 — 2026-10-27
+
+코드/보안 설정·로컬 실행기·문서·PDF 및 선택 테스트를 점검했다. 수정 요청이 아니므로 기능/설정 수정 없이 아래 미해결 항목과 검증 결과만 기록한다. 소단계 통합 테스트 금지 원칙에 따라 Docker/Testcontainers·전체 clean build·부하/장애 인수·새 이미지 scan은 실행하지 않았다. 모든 코드 경로의 무결성이나 15단계 종료를 보증하는 점검은 아니다.
+
+발견 사항(미수정):
+
+1. **P2 - 같은 계좌의 역순 조회 응답이 최신 화면 잔액을 덮어씀.** `demo.js`의 `loadAccount`/`rememberAccount`는 인증 epoch만 구분하고 계좌별 요청 순서는 구분하지 않는다. 실제 JS를 Node VM의 합성 DOM/fetch에 로드해 동시 GET 두 개를 제어한 결과, 최신 응답 900원이 먼저 표시된 뒤 늦은 과거 응답 1,000원이 도착하면 최신 조회값처럼 덮어썼다. 실제 네트워크/DB 호출은 0이며 DB 잔액 변경 문제가 아닌 화면 표시 경합이다. 계좌별 요청 버전 검사와 응답 역전/오래된 실패 응답 회귀 테스트가 필요하다.
+2. **P2 - 새 JS 핵심 테스트가 CI에 연결되지 않음.** `.github/workflows/ci.yml`은 Gradle build/test와 이미지 검사만 실행하며 `scripts/demo-core.test.cjs`를 호출하지 않는다. Gradle에도 JS 테스트 task 연결이 없어 JS 회귀가 있어도 기존 CI가 통과할 수 있다. Node 실행 환경 및 핵심 JS 테스트 단계를 추가하는 보완이 필요하다. 브라우저 fixture 전체를 필수 CI로 확대할지는 별도 선택이다.
+
+검증 결과:
+
+- `node --test scripts/demo-core.test.cjs`: 8개 성공. `node --check`로 demo.js/브라우저 테스트 스크립트 구문 확인.
+- D 캐시 실행기로 `test --offline` 및 정확한 클래스 selector 7개(DemoSecurityMvcTest, MvcSecuritySurfaceTest, DemoSecurityConfigurationTest, SettlementServiceTest, TransferRecordProcessorTest, FdsStateServiceTest, FdsProcessingServiceTest): 최종 7클래스/102개, 실패·오류·건너뜀 0, BUILD SUCCESSFUL 21초. 이 수에는 먼저 실행한 보안 31개가 포함되므로 합산하지 않는다. 컴파일 task는 UP-TO-DATE, test는 실제 실행됐다.
+- 최초 샌드박스 Java 검사는 Gradle daemon 연결 실패로 테스트 전 종료했다. 승인된 재실행에서 보안 31개 성공(32초), 이후 위 102개 범위로 확인했다.
+- 문서 56개 상대 파일 링크 916개 누락 0, scripts의 PowerShell 구문 오류 0, `git diff --check` 통과.
+- 기존 PDF 6쪽 텍스트 추출/대체 문자 없음 및 Poppler 렌더 6장 시각 검사에서 한글·구조도·표·페이지 구성의 깨짐/잘림을 발견하지 않았다. PDF를 변경하지 않았다.
+- Git 추적 대상의 주요 텍스트 파일에서 실제 Slack Webhook 형태/AWS access key ID/개인키 헤더의 제한된 패턴 검색은 일치 0. 비밀 파일의 Git 추적도 발견하지 않았다. 전문 secret scan이나 최신 취약점 검증을 대신하지 않는다.
+
+실서버 POST·데이터 변경·EC2/Docker 조작·커밋/푸시는 하지 않았다. 다음은 위 2개 보완 여부 결정, 사용자 웹 수동 결과 반영, 단계 종료 시 최종 검증이다. 이번 선택 테스트 성공으로 전체 통합 검증이나 15단계 완료를 처리하지 않는다.
+
+## 포트폴리오 PDF 초안 — 2026-10-27
+
+사용자 요청으로 [6쪽 PDF](../output/pdf/Realtime_Transfer_FDS_Portfolio.pdf)를 작성했다. 소개·벡터 구조도·중복/잔액 정합성 사례·FDS/메시지 실패 경계·날짜별 검증 근거·시연/남은 작업을 포함한다. 이름/경력·실제 화면 캡처·미실행 테스트 결과는 임의로 만들지 않았다. 웹 수동 결과와 단계 종료 검증 반영 전 초안이며 15단계 완료 선언이 아니다.
+
+재생성 소스는 `scripts/build_portfolio_pdf.py`이며 Windows 맑은 고딕과 ReportLab/pypdf가 필요하다. 번들 Python으로 생성했고 pypdf 6쪽/페이지별 텍스트 추출·대체 문자 없음 확인, Poppler PNG 6장 전체 시각 점검으로 한글·표·구조도·여백·페이지 번호를 확인했다. PDF는 D 드라이브 저장소의 output/pdf에 저장했다. 기존 문서의 검증 근거를 요약했으며 앱 테스트/build·서버·DB·Docker·AWS·커밋/푸시는 실행하지 않았다.
+
+## 15단계 포트폴리오 자료 정리 — 2026-10-26
+
+사용자의 조건부 진행 요청에 따라 14단계가 합의한 개인 비공개 EC2/SSM 데모 범위로 완료됐음을 문서에서 확인하고 15단계 자료 정리를 진행했다. 사용자가 수행할 웹 수동 테스트와 병행 가능한 문서 작업이며 테스트 완료를 전제하지 않는다.
+
+README를 목적·구조·직접 실행·대표 사례·날짜별 검증과 한계 중심으로 정리하고 이전 내용을 [README_HISTORY](README_HISTORY.md)에 보존했다. [아키텍처](ARCHITECTURE.md), [설계/장애/배포 사례](PORTFOLIO_CASES.md), [면접 질문 10개·1~2분 설명·종료 체크리스트](STAGE_15_REVIEW.md)를 작성하고 개요/결정/인수인계의 최신 상태를 맞췄다. 12단계 2,400건, Boot 4 이관 833개, UI 선택 검사, EC2 후보/원본 인수를 서로 다른 근거로 구분했다.
+
+검증: 대상 문서 9개의 상대 파일/코드 링크 424개 누락 0, README 사례 anchor 4개 누락 0을 확인했다. 신규 문서 4개의 fence 짝/후행 공백과 `git diff --check`도 통과했다. Mermaid는 텍스트 구조를 확인했으며 렌더러 실행 검증은 하지 않았다. 애플리케이션 테스트/통합/전체 build·새 시연 요청·서버/데이터·AWS 변경·커밋/푸시는 하지 않았다. 다음은 사용자 [수동 가이드](LOCAL_DEMO_TEST_GUIDE.md)의 실행 결과 반영과 단계 종료 검증이며 **15단계 전체 완료는 대기**다.
+
+## 저장용 웹 수동 테스트 가이드 작성 — 2026-10-26
+
+사용자 요청으로 [LOCAL_DEMO_TEST_GUIDE.md](LOCAL_DEMO_TEST_GUIDE.md)를 작성하고 README/DEMO_UI에서 연결했다. 로컬 Docker·기존 앱 종료·Kafka 대기 확인·기존 토큰 해시를 사용하는 처리 활성 bootRun 명령, 정상/고정 중복/잔액 부족/입력 검증/READER 권한, 독립 계좌의 빈도 탐지·11분 후 새 거래 평가, 선택 고액/수취인/재시작 보존 및 종료 절차와 빈 결과 기록표를 포함한다. Start-LocalDemo가 자동 처리를 끄는 실행기라는 점, 202/404/503·UNKNOWN·FDS 이력 부족의 의미와 실제 rule_code를 현재 코드와 대조했다.
+
+문서만 작성했으며 활성화 명령·계좌 생성/이체·FDS 관측·새 서버 기동·테스트/build·AWS 변경은 실행하지 않았다. PowerShell 코드 블록 9개의 구문 검사를 실행 없이 통과했고, 가이드/DEMO_UI 상대 파일 링크 7개 누락 0과 `git diff --check`를 확인했다. 현재 서버/초기화 후 데이터는 직전 관측을 유지하며 다음은 사용자가 가이드에 따라 수행할 수동 확인이다. 자동화 전체/15단계 완료 증거로 취급하지 않는다.
+
+## 사용자 요청 로컬 테스트 데이터 초기화 — 2026-10-26
+
+초기화 후 기존 토큰으로 로컬 앱을 재기동했고 `/demo/index.html` HTTP 200을 확인했다. 자동 처리 비활성 상태를 유지했으며 `git diff --check`도 통과했다.
+
+사용자가 로컬 전체 초기화와 DEMO-1024/DEMO-0319 정리를 요청했다. PC Docker 프로젝트 `realtime-transfer-fds`와 로컬 DB `realtime_transfer`를 확인했다. 삭제 전 계좌는 demo-001/DEMO-1024/DEMO-0319 총 3개, 거래·경고·감사·메시지상태·수동복구는 0건이었다. Redis DB0 키 0, 두 Kafka 토픽의 모든 partition earliest/latest는 기존 관측과 이번 latest 0이며 소비자 그룹 목록도 비어 있어 메시지·캐시 삭제나 volume 재생성이 필요하지 않았다.
+
+로컬 앱을 종료하고 8080 미수신을 확인한 뒤 PostgreSQL custom dump(28,075 bytes)를 D 캐시 `pre-reset-20261026-e37786cc88274fc5a40826e37d55c11d/realtime_transfer.dump`에 접근 제한해 보관했다. SHA-256 `291538a88cde23ee0a7db76baf37636ca800deec54f6bd8c8d6e64e8397d1c79`, archive 목차의 account 데이터 포함을 확인했으며 별도 복원 시험은 하지 않았다.
+
+백업 hash·로컬 프로젝트·앱 정지·삭제 전 계좌/업무 건수를 재확인하고 단일 트랜잭션에서 업무 6개 테이블을 TRUNCATE RESTART IDENTITY했다. notification_destination의 SLACK seed 행은 유지하고 정지/대기 상태만 기본값으로 되돌렸다. 업무 6개 테이블 모두 0건, account_id_seq=1/is_called=false, 성공 migration 6개 보존을 확인했다. 토큰/.env/스키마·컨테이너·volume·EC2는 삭제/변경하지 않았다. 이후 기존 로컬 실행기로 자동 처리 7개 false 상태의 서버 재기동을 진행한다. 화면에는 이전 계좌가 메모리에 남을 수 있으므로 새로고침과 토큰 재연결이 필요하다. 삭제 데이터는 위 백업으로 복구 가능하며 전체 테스트·새 거래 생성·커밋/푸시는 하지 않았다.
+
+## 로컬 토큰 준비 및 화면 기동 성공 — 2026-10-22
+
+사용자가 기존 토큰을 모른다고 답하고 로컬용 신규 생성에 동의했다. `Start-LocalDemo.ps1`로 CSPRNG 32byte/역할별 64hex 토큰을 저장소 밖 D 캐시 `local-demo-credentials`에 생성했다. 폴더/파일의 상속 차단과 현재 사용자·SYSTEM만 FullControl인 ACL을 확인했다. 기존 토큰을 덮어쓰지 않고 이후 재사용하며 해시만 프로세스 환경에 주입한다. `.env`/EC2/사용자 전역 환경은 그대로다. 승인 프로세스에서 불필요한 ACL 재설정의 권한 오류가 발생해 이미 정확히 제한된 ACL은 검사 후 재사용하도록 보완했다.
+
+로컬 DB·Redis·Kafka healthy, 앱은 8080/127.0.0.1에서 6.397초에 기동했다. 실제 GET으로 데모 HTML HTTP200/제목 일치, 두 역할 각각 info 인증 성공, 인증 readiness UP을 확인했다. Consumer DISABLED/FDS false/알림 false이며 실제 계좌 생성/이체 POST·Slack 발송은 하지 않았다. 로컬 화면 연결까지 완료했고 다음은 사용자가 OPERATOR 토큰을 직접 붙여넣어 연결하는 단계다. 사용법은 [DEMO_UI](DEMO_UI.md). PowerShell 구문·ACL·재사용 확인을 수행하며 전체 테스트/컨테이너 재생성·이미지 빌드·커밋/푸시는 하지 않는다. 아래 기동 실패 기록은 해결 전 이력이다.
+
+## 로컬 데모 기동 준비 — 2026-10-22
+
+사용자가 Docker Desktop을 켠 뒤 기존 로컬 PostgreSQL·Redis·Kafka 컨테이너를 재생성/삭제 없이 시작했다. D 캐시 실행기로 bootRun을 시도하면서 Consumer/FDS 집계·복구·수동 및 알림/dispatch/수동 7개 설정은 실행 인자로 false를 지정했다. DB 연결과 Flyway V1~V6 검증(새 migration 없음)은 성공했지만 `Two valid SHA-256 demo credential digests are required for web startup`으로 종료했다. 현재 실행 환경의 데모 토큰 해시 구성이 유효하지 않아 웹 서버는 아직 실행되지 않았다. 기존 토큰 보유 여부를 사용자에게 확인하고 해시 설정을 준비하는 것이 다음 작업이다. 토큰/해시 생성·교체, .env 내용 출력/수정, 실제 이체·알림 전송, 통합 테스트·전체 build·EC2 변경은 하지 않았다.
+
+## 15단계 데모 UI — 2026-10-21
+
+사용자의 “지금 데모 화면 만들어 줄래?” 요청으로 `/demo/index.html`과 CSS/JS를 추가했다. 기존 같은 서버 API로 토큰 연결·운영 상태·합성 계좌 생성/ID 조회·새 이체·고정 동일 payload 중복 요청·UUID 결과 조회·잔액 갱신을 제공한다. 이체/FDS 상태·경고 건수와 원문 JSON을 분리해 표시한다. 새 API/Entity/계좌 목록·경고 상세 API는 만들지 않았다. [사용법·한계](DEMO_UI.md)를 따른다.
+
+정확한 정적 파일 4개의 GET만 공개하고 보호 API의 READER/OPERATOR 계약은 유지했다. 토큰은 메모리/헤더 전용이며 same-origin·CSP·no-referrer를 적용했다. Long/금액은 숫자 문자열로 정밀도를 보존하고 202/404/503의 불확실성·FDS 이력 부족을 별도로 보여준다. POST 자동 재시도는 없으며 GET만 약 60초 bounded poll한다.
+
+검증: `node --test scripts/demo-core.test.cjs` 8개 성공. D 캐시 실행기 `scripts/Invoke-LocalGradle.ps1 test`로 DemoSecurityMvcTest 20·MvcSecuritySurfaceTest 7·DemoSecurityConfigurationTest 4, 합계 31개(실패/오류/건너뜀 0), BUILD SUCCESSFUL 1분 11초. 첫 시도는 Gradle 데몬 연결 실패로 테스트 전 종료했고 승인된 재실행에서 성공했다. 선택 브라우저 스크립트 `scripts/demo-browser.test.cjs`는 설치된 Chromium/로컬 합성 응답으로 계좌·잔액·고정 중복 요청·503/404 조회·권한·토큰 비저장·모바일을 확인했다. Edge 기동 실패 후 기존 Chromium을 사용했으며 추가 설치는 하지 않았다. 실제 DB/Kafka 통합·전체 build·이미지 scan·EC2 호출은 하지 않았다. 기존 833개 전체 결과를 이번 UI 검증으로 재사용하지 않는다.
+
+브라우저 증거는 D 드라이브 `realtime-transfer-fds-evidence/demo-ui-20261021`에 보존한다. 기존 Stage14 더티 문서를 유지했고 커밋/푸시·실제 비밀 변경·새 배포는 하지 않았다. 현재 EC2 c382011 이미지에는 새 UI가 없으며 로컬 서버는 재시작이 필요하다. 다음은 사용자 로컬 화면 확인과 포트폴리오 요약/구조도·대표 시연 자료 정리이며 15단계 전체 완료는 아니다. 아래 미착수/대기 문구는 당시 이력이다.
+
+## 14단계 마무리 — 개인 비공개 EC2 데모 범위, 2026-10-21
+
+합의한 단일 EC2/SSM 학습 데모의 구현·선택 인수·수동 운영 기준·복습 문서를 마무리했다. [운영·보관 기준](STAGE_14_OPERATIONS.md), [유지보수·고지 범위](CANDIDATE_MAINTENANCE.md), [면접 질문 11개와 답변](STAGE_14_REVIEW.md)을 연결했다. 최종 후보의 격리 인수와 원본 교체·최소 정상/중복 인수, 로컬 XML 90클래스/833개·정확한 코드 CI·10월 20일 동일 DB 이미지 5개 high gate는 기존 실제 근거다. 이번 문서 작업으로 다시 실행하지 않았다. 최종 로컬 전체 명령의 exit·완전한 로그/시간 미보존 한계도 유지한다.
+
+현재 원본은 8거래·잔액 983000/17000·Alert 1이며 검증된 교체 전/외부 백업 경계는 7거래다. 기존 volume·설정·구이미지·백업·격리 사본·D 드라이브 증거는 보존한다. 숫자 보관 일수·자동 백업/삭제·예산 알림·S3 lifecycle을 대신 확정하거나 실행하지 않고, 삭제나 다음 변경 전 대상·대체 복구 근거를 별도로 검토하는 수동 기준만 정리했다. 독립 새 호스트 전체 복구·PITR/HA·무손실 downgrade·공개 HTTPS·전체 라이선스 법률 검토/공개 재배포 승인은 이번 완료 범위가 아니다.
+
+다음은 **15단계 포트폴리오 전달 자료 정리(아직 미착수)**다. 기존 목적·구조·대표 검증/장애 사례·재현 자료를 연결하며 새 기능이나 추가 EC2 실험은 시작하지 않는다. 운영 파일은 `/opt/fds-promote-kgeh6psb/compose.promotion.json`/프로젝트 `fds-demo`이고 서버/원본 5개는 마지막 사용자 출력에서 실행 중이다. 이번 작업으로 중지·기동·POST·AWS 설정 변경·커밋/푸시를 하지 않았다. 아래 날짜별 대기·미완료 표시는 각 당시의 이력이다.
+
+문서 변경 13개(기존 갱신 11개·신규 운영/복습 2개)의 상대 파일 링크 492개/누락 0, `git diff --check`와 신규 파일의 줄 끝 공백 검사를 통과했다. 링크 검사는 파일 존재 범위이며 외부 URL/문서 내 anchor를 재검증한 것은 아니다. 컴파일·앱 테스트·전체 build·이미지 scan·AWS 조회를 새로 실행하지 않았다. 이번 변경은 미커밋 상태이며 커밋/푸시도 하지 않았다.
+
+## 원본 교체·정상/중복 최소 인수 완료 — 2026-10-21
+
+사용자 실제 `ORIGINAL_DUPLICATE_RESULTS_COLLECTED`(UTC 06:18:45)로 새 UUID `fd500014-0021-4000-8000-000000000001`의 동일 1,000원 요청 두 건이 모두 202를 반환했음을 확인했다. 발행 직전 계좌 2개·잔액 984000/16000·거래 7·Alert 1·FDS 작업 0·해당 UUID 0이었고, 발행 후에는 거래 8·해당 UUID 1·잔액 983000/17000이다. 실제 거래 8의 source 1→target 2, amount 1000, COMPLETED를 확인해 신규 거래와 잔액 변경이 한 번임을 검증했다. Kafka source end 9→11, DLT 0/0/0, settlement partition 0 committed/end 11/11·lag 0이며 다른 partition은 end 0/미사용이다. 두 202만으로 exactly-once를 주장하지 않고 DB·소비 결과를 함께 근거로 삼는다.
+
+거래 8의 FDS는 FAILED/FDS_INSUFFICIENT_HISTORY·시도 1·nextRetryAt=null·신규 Alert 0·messageFailure=null이다. 전체 Alert 1/FDS 작업 0이며 이력 부족은 이체 실패/rollback이나 FDS 평가 COMPLETED가 아니다. info는 Consumer RUNNING·FDS 집계/복구 true, 복구 스캔 COMPLETED(lastScanCompletedAt=06:18:37.077009317Z), FDS PENDING 0/알림 PENDING 1·알림/dispatch false다. 빈 스캔 완료를 새 장애 복구 실험으로 확대하지 않는다. 같은 최종 후보의 격리 FDS 완료/빈도/DLT/정상 재시작 근거와 구분해 원본에서 10분 warmup·전체 suite를 반복하지 않는다.
+
+원본 새 버전 교체·선택 데이터/metadata 확인·처리 활성화·정상/중복 최소 인수는 완료다. 현재 원본 8거래와 교체 직전 77M snapshot/기존 외부 백업의 7거래 경계를 구분하며, 이번 신규 거래까지 새 외부 백업에 포함됐다고 기록하지 않는다. 다음은 운영/보관·고지 범위·면접 복습/인계 문서 마무리다. 보관 기간·예산 알림·S3 lifecycle·삭제/비밀 외부 보관을 새로 설정하지 않았고, STAGE_14_REVIEW.md·14단계 전체 완료·커밋/푸시는 아직이다. 추가 POST/재시작/전체 테스트/scan은 하지 않는다. 운영 기준은 `/opt/fds-promote-kgeh6psb/compose.promotion.json`과 `-p fds-demo`이며 서버/원본 5개는 마지막 관측에서 실행 중이다. 아래 발행/활성화 대기는 이전 시점 이력이다.
+
+이번 후속 정리는 문서 8개만 갱신했으며 `git diff --check`와 상대 파일 링크 343개/누락 0을 확인했다. 원격 기동·조회·POST는 사용자 실행 결과로 기록했고 에이전트가 AWS/EC2를 직접 호출하거나 추가 앱 테스트/build/scan·커밋/푸시를 실행하지 않았다.
+
+## 원본 처리 활성화·실제 readiness 통과 — 2026-10-21
+
+사용자 실제 `PROCESSING_ENABLE_RESULTS_COLLECTED`(UTC06:05:38)에서 앱만 재생성/Started, 인증 readiness/info200·UP, Consumer RUNNING·FDS 집계/자동 복구true를 확인했다. 알림/dispatchfalse·worker DISABLED·destination NOT_CHECKED, FDS PENDING0/알림 PENDING1이다. recoveryState NEVER_RUN은 아직 첫 복구 스캔 미실행 관측이며 오류나 복구 스캔 성공으로 확대하지 않는다. 안내는 비활성config 고유사본 저장·3개 환경값만 변경한 resolved모델 비교/atomic replace 뒤 앱만 재생성하는 순서였고 구체 backup파일명은 사용자 출력에 포함되지 않았다. 저장소/Nginx는 재시작하지 않았으며 metadata/offset/알림은 변경하지 않았다. Consumer/복구 활성화로 발생 가능한 내부 쓰기와 새 API POST를 구분한다.
+
+다음은 새 UUID `fd500014-0021-4000-8000-000000000001`의 합성1000원 동일payload POST2개로 원본 정상/중복 경로만 확인하는 일이다. 아직 발행 결과는 없다. 직전 SQL snapshot에서 원본 잔액984000/16000·계좌2/거래7/경고1·해당UUID0 및 최신 Kafka end source9/DLT0, 실제 readiness/Consumer/FDS/알림 설정을 다시 확인해 다르면 발행하지 않는다. 각 POST가202와 동일UUID를 반환할 때만 두 번째 의도된 발행을 하며 자동 POST재시도는 없다. GET만 제한적으로 조회하고 DB 잔액983000/17000·총8/UUID1·금액/계좌/완료 상태 및 Kafka group관측으로 판단한다. 초기FDS이력부족은 이체실패와 별도로 설명하고 전체/10분warmup 검증을 반복하지 않는다. 오류/응답불명/timeout 때 재POST하지 않는다. 운영정책/복습·14단계 종료도 아직이다. 아래 활성화대기는 이전 시점 이력이다.
+
+## 원본 선택 데이터·Kafka metadata 조회 통과 — 2026-10-21
+
+사용자 실제 `ORIGINAL_BASELINE_COLLECTED`(UTC05:51:53)에서 계좌2개·잔액984000/16000·거래7·Alert1, Flyway V1~V6 성공, 거래7/기존 UUID 끝번호7의 이체/FDS COMPLETED를 확인했다. 과거 원본 관측과 일치하며 격리 사본14거래를 가져온 상태가 아니다. 교체 직전 SQL 전수 비교를 새로 수행한 것으로 확대하지 않는다. Redis loading0·AOF enabled1·rewrite/write status ok다.
+
+Kafka finalized metadata.version3.9-IV0/kraft.version0(epoch47244), 두 토픽의 기존 TopicId와 각3partition·replication1·기존 보관 설정을 확인했다. earliest/latest는 둘 다 source9/0/0·DLT0/0/0으로 현재 보관된 처리대상 레코드는 없고 end offset9는 메시지9개가 아직 남았다는 뜻이 아니다. 기존 세 사본 qcnwbng3/hcjepyoh/kk6pl8oa도 모두 중지다. offset reset·feature 승격·재format·새 POST·처리 활성화는 하지 않았다.
+
+다음은 운영 JSON에서 Consumer/FDS 집계/자동 복구3개만 true로 바꾸고 알림/dispatch/수동4개false를 유지한 앱 단독 재생성이다. 아직 실행 결과는 없다. 변경 전7개false를 요구하고 전후 Compose 해석 차이가 정확히3개 환경값인지 비교한 뒤 비활성 구성의 고유 private 사본을 보존하고 atomic replace한다. 저장소/Nginx는 재시작하지 않으며 actual 인증 readiness/info를 확인한다. 활성화 순간부터 처리 쓰기가 가능하므로 dry run으로 표현하지 않고 실패 시 자동 config rollback·구버전 기동을 하지 않는다. 이후 정상/중복 요청 최소 인수·운영정책/복습·14단계 종료가 남는다. 아래 원본 선택 조회 대기는 이전 시점 이력이다.
+
+## 원본 새 이미지 기동·비활성 웹 인수 통과 — 2026-10-21
+
+사용자 결과 `ORIGINAL_START_RESULTS_COLLECTED`(UTC05:46:58)에서 원본 `fds-demo` 5개가 승인 후보 이미지로 재생성·기동된 것을 확인했다. 실제 ps는 clean 앱 c382011 Up, Kafka4.2.2/나머지4개 Healthy, Nginx host loopback8080만 공개다. 익명 health·인증 readiness/info 모두 HTTP200·health/readiness UP이다. Compose 진행 표시의 app Healthy를 Docker healthcheck 존재 근거로 삼지 않으며 app의 ps에는 health가 없고 실제HTTP로 판정했다.
+
+info는 Consumer DISABLED·FDS 집계/복구false·복구 DISABLED, 알림/dispatchfalse·worker DISABLED·destination NOT_CHECKED다. FDS PENDING0, 알림 PENDING1을 확인했다. 구성의 수동 기능도 false이며 새 POST/처리 활성화/실제Slack은 실행하지 않았다. **원본 이미지 적용과 비활성 웹 기동은 이제 완료**지만 선택 데이터/metadata 조회와 처리 활성화 뒤 최소 인수·운영정책/복습·14단계 종료는 남는다. 기존 원본 설정 파일과6volume·교체 전77M snapshot은 보존했다. 저장소의 새 실행에 따른 내부 쓰기까지 없다고 표현하지 않는다.
+
+다음은 PostgreSQL 잔액/건수·V1~V6/기존 거래7, Redis AOF 상태, Kafka finalized metadata/토픽/offset과 다른3개 사본 중지 상태의 읽기 전용 조회다. 아직 이 결과는 없다. 교체 직전 SQL 기준값을 수집하지 않았으므로 기동 후 관측을 즉시 교체 전 값과 전수 일치한 증거로 확대하지 않고 과거 원본7거래 기록과 대조한다. 격리 사본14거래 기준값을 원본에 요구하지 않으며 retention 만료/소비자 그룹 소실을 임의 reset/복구하지 않는다. 원본 운영 기준은 `/opt/fds-promote-kgeh6psb/compose.promotion.json`과 프로젝트 `fds-demo`이며 아래 기동 대기는 이전 시점 이력이다.
+
+## 원본 새 구성 검사 통과·적용 기동 대기 — 2026-10-21
+
+사용자 실제 결과는 `STAGING_DIR=/opt/fds-promote-kgeh6psb`, `IMAGES_MATCH=5`, `EXISTING_VOLUMES_FIXED=6`, `PROCESSING_FLAGS_FALSE=7`, `ORIGINAL_FILES_UNCHANGED`, `STAGING_CONFIG_OK`다. 승인 payload의 공개 구성3개 checksum·후보5개 native image ID/앱 revision·기존6volume와 미사용·원본 secret 경로/Kafka cluster ID·loopback8080·처리/알림/수동7개false를 확인하고 standalone `compose.promotion.json`의 Compose 구문 검사를 통과했다. 원본 설정/권한/데이터와 컨테이너는 아직 변경하지 않았다. private stage700·JSON/env600, Nginx 공개 구성은 bind 안에서 읽을 수 있도록644다.
+
+다음은 이 JSON과 `-p fds-demo`만 사용해 자동 pull/build 없이 원본5개를 새 이미지로 재생성·기동하고 실제 익명 health와 인증 readiness/info를 확인하는 일이다. 이는 이제 실제 원본 변경이며 기존6volume·복귀 백업은 보존한다. 아직 원격 기동 결과는 없고 서비스 성공/14단계 완료로 기록하지 않는다. 앱은 Docker healthcheck가 없어 actual HTTP로 판정한다. 원본/격리 data를 복사하거나 metadata를 승격하지 않으며 실패 시 volume 삭제나 구버전 태그의 무조건 재기동을 하지 않는다. 기동 뒤 원본 선택 데이터 기준값/처리 활성화·운영 정책/복습이 남는다. **향후 운영 기준 파일은 `/opt/fds-promote-kgeh6psb/compose.promotion.json`이며 기존 원본 base Compose나 env만 바꿔 실행하지 않는다.** 아래 staging 미실행 문구는 이전 시점 이력이다.
+
+## 현재 원본 일관 백업 완료·새 구성 준비 대기 — 2026-10-21
+
+변수 충돌을 수정한 재개 명령의 사용자 결과 `CURRENT_ORIGINAL_BACKUP_OK`로 `/var/backups/fds-preupgrade-uDX706BL`의 완료를 확인했다. 원본 저장소6개(postgres/redis/kafka/kafka-extra-data/kafka-shared-config/kafka-secrets) archive와 private-config·original-layout·volume-map·prior-image-checksum·recovery 총11개 파일의 SHA-256 검사가 모두 OK이며 표시 사용량은77M다. 명령의 private 디렉터리700/root·완료 파일600/root와 원본 중지/volume 미사용 조건도 통과했다. 앞선 부분 백업/실패를 이 결과로 갱신한다. 원본 데이터·권한·설정과 서비스 기동은 변경하지 않았다. 같은 서버의 교체 전 복구 경계이며 외부 보관·복원 실행이나 이후 쓰기의 무손실 복귀를 새로 입증한 결과는 아니다.
+
+다음은 별도 root700 staging에 승인 payload의 Compose/Nginx와 private env 사본을 준비하고, 정확한5개 이미지 native ID/앱 revision·기존6개 volume external 연결·원본 secret/cluster ID·loopback8080·처리/알림/수동7개false를 검사하는 일이다. app이미지를 별도 고정하고 Docker inspect는 환경값이 아닌 필요한 식별/연결 필드만 조회한다. 새 구성은 standalone Compose JSON으로 재해석하며 아직 원격 실행/폴더 생성/검사 결과는 없다. 기동/metadata 변경·volume 갱신/원본 덮어쓰기·전체 회귀/scan은 하지 않는다. 아래 백업 미완료/실패 문구는 각 이전 시점 이력이다.
+
+## 현재 원본 백업 중단·안내 함수 수정 — 2026-10-21
+
+사용자 결과는 `BACKUP_DIR=/var/backups/fds-preupgrade-uDX706BL` 뒤 `VOLUME_NAME_MISMATCH=postgres`다. 원인은 안내한 Bash 함수의 변수 범위 오류다. `fdsSaveVolume`의 local `fdsService`가 `fdsCheckStopped`의 같은 이름 비local 반복변수에 의해 kafka로 바뀌어 PostgreSQL 목적지를 Kafka 컨테이너에서 조회했다. 실제 volume 변경/불일치가 확인된 것은 아니다. 설정/식별 파일 작성 단계 뒤 첫 volume archive 작성 전에 멈췄으며 원본 권한/데이터/서비스는 변경하지 않았다. 새 snapshot 전체 완료/무결성은 미확인이다.
+
+수정은 중지 검사 함수의 반복변수를 별도 local `fdsCheckService`로 분리하고 실패를 명시 전파하는 것이다. 로컬의 Docker/파일 비접근 Bash 예제에서 수정 전 kafka/수정 후 postgres를 확인했다. 다음은 위 private snapshot의 기존 파일 mode/소유권과 미작성 출력 경로를 검사하고 volume 백업부터 이어가는 일이다. 기존 파일을 덮거나 기존 명령 전체를 재실행하지 않는다. 원격 수정 재개 결과는 아직 없다. 아래 새 백업 경로 미생성/대기 문구는 이전 시점 이력이다.
+
+## 원본 연결 확인 완료·현재 원본 백업 대기 — 2026-10-21
+
+사용자가 **“원래 배포 버전 적용하자”**고 명시적으로 요청했다. 이에 검증한 새 앱/인프라를 원본 `fds-demo`에 적용하는 작업을 진행한다. 기존 원본 데이터·설정·이미지와 백업을 보존하며 검증 사본의14거래 데이터를 원본으로 복사하지 않는다. Kafka metadata/features 승격·재format, 실제Slack 전송·외부포트/IAM 확대·새AWS자원 생성은 승인 범위에 추가하지 않는다.
+
+사용자 결과 `ORIGINAL_LAYOUT_COLLECTED`에서 원본5개 모두 exited·기존 이미지 ref/ID 기록 일치, Nginx/DB secret bind와 기존 PostgreSQL/Redis/Kafka named volume 및 Kafka 익명 volume3개 연결을 확인했다. 원본 root는755/root, Compose/Nginx/env는644/root이며 크기는 각각5214/1300/509bytes다. 비밀 본문은 출력하지 않았다. 정확한 mount 목록은 [인계 기록](CLAUDE_HANDOFF.md)에 남겼다.
+
+다음은 중지된 현재 원본의6개 volume(기존 데이터4개와 Kafka 보조 설정/비밀2개) 및 명시한 설정파일8개·부모 directory metadata를 새 root700/파일600 백업에 보존하는 일이다. 아직 새 백업 경로/완료 결과는 없다. 원본 권한은 바꾸지 않고 UID/GID·volume 최상위 metadata를 보존한다. 현재 이미지 ref/ID와 보관 inventory 일치를 검사해 이미 확인한548MB 구버전 image archive를 참조하고 중복 저장하지 않는다. 이 백업은 교체 직전 경계이며 이후 쓰기를 포함하는 무손실 downgrade 보장이 아니다. 현재 원본 실제 데이터와 과거 백업의 동일성을 checksum7개만으로 증명하지 않으므로 이 백업 뒤 공개 구성 staging을 진행한다. app이미지는 환경값으로 별도 고정하고 격리 acceptance override를 원본에 사용하지 않는다. 원본 컨테이너 기동·설정 덮어쓰기·이미지 교체는 아직 실행하지 않았다. 최초 처리는 비활성 상태로 인수한 뒤 필요한 기능만 켜며 app은 실제HTTP로 확인한다. 아래 승인 대기 문구는 이전 시점의 이력이다.
+
+## 복귀 파일 확인 완료·원본 적용 선택 대기 — 2026-10-21
+
+사용자 결과 `ROLLBACK_BACKUP_CHECKS_COLLECTED`에서 고정 보관 파일 7개 모두 checksum OK·mode 600/owner 0:0을 확인했다. 안내 명령의 보관 디렉터리 두 곳 realpath·비링크·700/root 조건과 대상 일반파일·비링크 검사도 통과했다. 예상 파일명의64자리 hash만 골라 고정 경로를 대조했고 비밀 본문이나 archive 내용을 출력하지 않았다.
+
+| 파일 | 실제 크기(bytes) |
+| --- | ---: |
+| postgres.tar | 74823680 |
+| redis.tar | 10240 |
+| kafka.tar | 3655680 |
+| kafka-extra-data.tar | 10240 |
+| private-config.tar.gz | 3206 |
+| old-images.txt | 599 |
+| old-images.tar | 548211712 |
+
+데이터4개는 `/var/backups/fds-volumes-PHl2UdiL`, 설정/목록/이미지는 `/var/backups/fds-rollback-IkCTX2h5`에 있다. 이는 보관 manifest와 파일의 현재 일치/권한 확인이지 독립 서명·외부 비밀 보관·오늘 새 복원 실행의 증거는 아니다. 같은 자료의 기존7거래 스냅샷 선택 복원 근거와 새 후보14거래 쓰기의 무손실 downgrade를 구분한다. 다음은 **원본을 검증한 새 버전으로 교체할지, 격리 검증 상태로 보관할지 사용자 선택**이다. 아직 교체 승인은 없고 기동·새POST·추출/재load/재복원·전체테스트/scan·원본교체는 하지 않았다. 유지보수/고지·운영정책/단계복습·14단계완료 판단도 남는다. 아래 대기 문구는 이전 관측 이력이다.
+
+## 작업 재개·컨테이너 20개 중지 확인 — 2026-10-21
+
+사용자가 작업을 재개했고 EC2 ON·SSM 접속 가능을 확인했다. 후속 실제 `docker ps -a`에서 **새 후보 qcnwbng3 5개(16시간 전), 기존 hcjepyoh/kk6pl8oa 각5개(5일 전), 원본 fds-demo 5개(2주 전) 모두 Exited**임을 확인했다. 앱/Kafka는143, 나머지는0이며 표시된 새 후보 태그5개도 전일과 일치한다. 전일 저장소3개 중지 미확인 상태는 오늘 출력으로 갱신하지만 과거 EC2 Stop 완료·native ID·volume/backup 무결성을 이 출력으로 추정하지 않는다.
+
+다음은 `/var/backups/fds-volumes-PHl2UdiL`의 데이터4개와 `/var/backups/fds-rollback-IkCTX2h5`의 설정/이미지목록/구버전이미지, 총7개 고정 파일의 보관 checksum·권한을 읽기 전용으로 확인하는 일이다. 아직 checksum 결과는 없다. manifest의 다른 경로를 따라가지 않고 예상 파일명/64자리 hash만 골라 대조하며 비밀 본문은 출력하지 않는다. 동일 자료의 이전 7거래 스냅샷 복원 근거 재사용과 새 후보14거래 쓰기의 무손실 downgrade를 구분한다. 기동·새 POST·재복원/재load·전체 테스트/scan·원본 교체는 하지 않고, 원본 적용 여부의 별도 선택과 운영 정책/복습을 이어간다. 기존 미커밋 문서5개는 보존했고 커밋/푸시하지 않았다. 아래 종료 문구는 전일 이력이다.
+
+## 오늘 작업 종료 — 2026-10-20
+
+사용자가 오늘은 여기까지 진행하겠다고 해 추가 작업을 중단했다. 새 후보의 대표 기능·정상 재시작 인수까지 완료됐으며 실제 원본 교체는 선택/승인 전이다. 다음 재개 시 EC2/SSM과 새 후보 및 원본/기존 사본의 실제 상태를 먼저 확인하고 복귀 자료의 재사용 범위·원본 적용 여부를 결정한다. 운영 정책·단계 복습과 14단계 종료 판단도 남는다. 마지막 사용자 관측에서 새 후보는 실행 중이었으며, 컨테이너 stop/EC2 Stop 완료 결과는 아직 받지 않았다. 안내만으로 중지됐다고 기록하지 않는다. 오늘 추가 테스트·배포·커밋/푸시는 하지 않았다.
+
+## 새 후보 재시작·선택 데이터 보존 확인 완료 — 2026-10-20
+
+사용자 재개 결과(UTC **13:14:31**)에서 새 Nginx 시작, 익명 health 및 인증 readiness/info 모두 HTTP200·health/readiness UP을 확인했다. Redis 중지 전/후 **count7·started1792500333149**가 같고, DB **잔액977000/23000·거래14·Alert3**, 거래14의 UUID 끝번호8·이체/FDS COMPLETED도 유지됐다. Kafka source end18/0/0·DLT1/0/0, settlement partition0 committed/end **18/18·lag0**, finalized **metadata.version=3.9-IV0/kraft.version=0**(epoch54057)이 일치했다. Consumer ID는 재시작으로 바뀌었지만 committed offset은 유지됐다. info는 Consumer RUNNING·FDS 집계/복구true·복구스캔COMPLETED(lastScanCompletedAt=13:14:22.413044550Z), FDS PENDING0/알림 PENDING3·알림/dispatchfalse다.
+
+앱은 Docker healthcheck가 없으므로 **running 및 실제 HTTP 준비 상태**로 판정했다. 아래 잘못된 대기 명령 뒤 전체 재시작을 반복하지 않고 Nginx 시작부터 이어 확인했으며 코드/healthcheck/이미지/설정·새 POST는 추가하지 않았다. 새 후보의 대표 기능과 정상 컨테이너 재시작의 선택 인수는 완료다. 강제 전원 유실·호스트 재부팅·모든 데이터/장애·무중단/HA나 원본 교체 완료를 뜻하지 않는다.
+
+남은 것은 교체 전 복귀 자료/이전 복원 근거의 재사용 범위 최종 확인, **실제 원본 교체 여부의 별도 결정**, 유지보수/고지·최소 운영 보관/비용 정책 및 단계 복습이다. 새 후보가 기록한 데이터에 구버전 태그만 붙이는 downgrade는 하지 않는다. 기존 backup/config/image의 동일성이 확인된 과거 복원 근거만 조건부 재사용하고 원본 교체를 자동 승인으로 해석하지 않는다. 로컬833개/CI/scan을 문서 갱신 때문에 반복하지 않았으며 14단계 완료·커밋/푸시도 아직 아니다.
+
+### 이전 대기 조건 오류와 수정 경위
+
+사용자 실제 결과에서 Redis 중지 전 count=7/started=1792500333149, 새 후보 5개 정상 stop 응답과 저장소 3개 재시작 후 각각 Healthy를 확인했다. 앱은 시작됐지만 안내의 대기가 **`HEALTH_TIMEOUT ...app-1 running NONE`**으로 끝났다. `set -e` 때문에 다음 Nginx 시작과 Redis/DB/Kafka/HTTP 재조회는 실행되지 않았다. 재시작 보존 인수 전체를 통과로 기록하지 않는다.
+
+로컬 Dockerfile과 배포 Compose의 app에는 Docker healthcheck가 없고 Nginx/저장소에만 있다. `NONE`은 healthcheck 부재이며 앱 장애 판정이 아니다. 모든 서비스에 Docker Healthy를 요구한 에이전트 안내가 잘못됐다. 과거 Compose 진행 화면의 앱 Healthy 표시도 앱에 Docker healthcheck가 있다는 근거로 쓰지 않는다. 앱 실제 준비 상태는 아직 이번 재시작 뒤 HTTP로 확인하지 않았다.
+
+다음은 전체 stop/start를 반복하지 않고 앱 running을 확인한 뒤 **현재 새 Nginx만 시작**해 익명 health와 인증 readiness/info를 확인하는 일이다. 이어 중지 전 Redis7/started와 실제 이후 값, DB14/Alert3/잔액977000·23000, Kafka source18/DLT1/group18 및 finalized metadata3.9-IV0/kraft0을 비교한다. 아직 이 후속 결과는 없다. 코드/healthcheck 추가·이미지 재빌드·Compose 재생성·새 POST·원본 기동은 하지 않는다. 이하 기록은 이전 관측 이력이다.
+
+## 새 후보 정상 이체·FDS 완료 확인 — 2026-10-20
+
+사용자 결과(UTC **13:00:21**)에서 끝번호8의 POST202/조회200, 실제 거래 **14**의 이체/FDS **COMPLETED**·failureCode=null·시도1·nextRetryAt=null·alertCount=0·messageFailure=null을 확인했다. SQL은 거래총14·Alert총3·잔액 **977000.00/23000.00**, 해당 requestId 한 행의 양쪽 COMPLETED다. settlement partition0 committed/end **18/18·lag0**, 다른 partition end0이다. info는 Consumer RUNNING·FDS 집계/복구true·복구스캔COMPLETED(lastScanCompletedAt=13:00:01.952309159Z), FDS PENDING0/알림 PENDING3·알림/dispatchfalse다. 사전 명령의 동일 Redis started/610초 경과 검사를 통과한 새 거래이며 이전 이력부족FAILED 거래를 재평가한 결과는 아니다. 시간/TTL/규칙을 바꾸지 않았다.
+
+새 Boot4/Kafka 후보에서 선택한 정상/중복 이체·빈도 경고·이력 준비 뒤 FDS 완료·잔액부족/DLT 경로가 통과했다. 다음은 **새 프로젝트5개만 정상 stop/start**하고 DB·Redis 관측값·Kafka offset/metadata와 처리 설정 보존을 확인하는 일이다. Redis ZCARD/started는 중지 직전과 재기동 직후를 함께 수집한다. 기존 컨테이너를 사용해 stdin override의 활성화 설정을 유지하고 기본Compose 앱재생성/pull은 하지 않는다. 아직 이 재기동 결과는 없다. 원본/과거 사본15개는 계속 중지·보존하며 실제교체/복귀판단·운영정책/최종복습·14단계완료는 남는다. 문서만 갱신해 로컬 전체테스트/build/scan을 반복하지 않는다. 이하 기록은 이전 관측 이력이다.
+
+## 잔액 부족/DLT 확인 완료·다음은 FDS 관측 완료 — 2026-10-20
+
+UTC **12:54:39** 사용자 결과로 끝번호7·1000000.00 단일 POST202 뒤 조회200·transferId=null·UNKNOWN·MESSAGE/INSUFFICIENT_BALANCE를 확인했다. 거래13·Alert3·잔액978000/22000 불변, 실패요청 거래0이다. 같은 settlement/transfer-command/partition0/offset16에 FINAL_FAILURE/FAILED와 DLT_PUBLISHED/SENT 감사가 시도1로 기록됐다. source end16→17, DLT partition0 end0→1·나머지0, group committed/end **17/17·lag0**과 Redis started1792500333149 유지를 확인했다. 단일 업무 실패 경로의 선택 인수이며 모든 장애 복구나 exactly-once 보장이 아니다.
+
+다음은 끝번호8의 정상1000.00 새 요청으로 FDS 완료를 확인하는 일이다. 아직 발행 결과는 없다. 현재 Redis started가 그대로인지 확인하고 **started+610초 / UTC12:55:43.149** 이후에만 발행한다. WAIT_SECONDS만 출력되면 아직 발행하지 않은 것이므로 기다렸다 재실행할 수 있지만202 이후 전체 재실행은 하지 않는다. 기대 거래14·잔액977000/23000·신규경고0/총3이며 실제 GET/SQL로 판정한다. rollback으로 sequence가 소비될 수 있어 다음 성공 거래ID를14로 고정하지 않는다. 원본/metadata/Slack은 변경하지 않고 14단계 완료도 아직 아니다. 이하의 대기 문구는 각 이전 관측 시점의 이력이며 이 결과를 우선한다.
+
+## 새 후보 빈도 탐지 인수 통과 — 2026-10-20
+
+사용자 SSM 결과(UTC **12:49:56**)에서 requestId `fd500014-0020-4000-8000-000000000002`~`000006`의 POST 5개 모두 202, settlement partition 0 committed/end **16/16·lag 0**을 확인했다. 새 사본 `fds-acceptance-qcnwbng3`의 DB는 거래 13건·잔액 **978000.00/22000.00**이며 거래 9~13 모두 이체 COMPLETED/FDS FAILED다. 마지막 거래 13은 FDS_INSUFFICIENT_HISTORY·시도 1·retry 없음·alertCount 1이다.
+
+HIGH_FREQUENCY 경고가 거래 12/13에 각각 추가돼 총 Alert는 **3건(기존 1+신규 2)**이다. JSONB evidence는 PT5M·threshold 5·observedValue 5/6·MATCHED·WARMING_UP이며 첫 거래도 5분 창에 포함됐다. 경고의 notification_status=PENDING은 알림 비활성과 일치한다. Redis started **1792500333149 / UTC12:45:33.149**는 유지됐고 info에서 Consumer RUNNING·집계/복구 true·복구 스캔 COMPLETED(lastScanCompletedAt=12:49:31.886059169Z), FDS PENDING 0/알림 PENDING 3을 확인했다. 부분 규칙 MATCHED와 전체 관측 이력 부족 FAILED는 모순이 아니다.
+
+다음은 실제 10분 관측을 기다리는 동안 requestId 끝번호 **7**, 금액 **1000000.00**의 잔액 부족 업무 실패를 한 번만 발행해 DLT·감사·commit과 잔액 불변을 확인하는 일이다. 기대 source end/commit 17, DLT partition 0 end 1, 거래 13·Alert 3·잔액 978000/22000 불변이며 아직 실행 결과는 없다. 이후 끝번호 **8**의 정상 새 요청으로 FDS 완료를 확인한다. 최대 관측 창의 경과 기준은 UTC12:55:33.149이며 현재 Redis started를 다시 조회하고 시각/TTL을 바꾸지 않는다. 실패 rollback의 sequence 소비 가능성 때문에 다음 성공 거래 ID를 14로 고정하지 않는다. 원본 교체·metadata 승격·실제 Slack·14단계 종료는 여전히 미완료다. 아래 기록은 각 이전 관측 시점의 이력이며 이 결과가 우선한다.
+
 ## Clean 전달 후보·출처 연결·원격 CI 완료 — 2026-10-20
 
 이관 코드와 당시 결과를 **`c38201128b53e98454a3c52ab4f7f9fe0ffdb51b`로 커밋·푸시**하고 원격 main 일치를 확인했다. [GitHub CI 39385246130](https://github.com/JunMass/realtime-transfer-fds/actions/runs/39385246130)는 전체 `build` 및 `Build and scan image` 작업 모두 success다. 10월 19일 로컬 최종 XML 833개와 이 원격 실행은 별도 근거이며 로컬에서 같은 전체 테스트를 다시 돌리지 않았다.
@@ -12,7 +218,69 @@
 
 묶음·checksum·두 source tar·receipt·build 로그/metadata는 D 증거 루트의 **`delivery-20261020`**에도 복사하고 모든 SHA를 대조했다. 이전 증거/묶음·원격 파일·비밀은 보존한다. b9fe7dd는 보고서 hash와 receipt의 일반 설명문만 바꾼 metadata 후속이어서 `[skip ci]`로 같은 앱 CI를 중복 실행하지 않았다. 최종 문서 9개의 상대 파일 링크 339개/누락 0과 `git diff --check`를 통과했고 앱·테스트·CI 입력이 검증한 c382011과 변함없음도 확인했다. 문서 후속도 `[skip ci]`로 정리하며 코드 CI/gate는 그대로 유지한다.
 
-**다음은 사용자 SSM의 현재 컨테이너 조회 결과 확인과 새 묶음의 비공개 업로드·격리 인수**다. EC2 ON/SSM 가능 답변만 받았고 새로운 `docker ps` 출력은 아직 없다. 임의의 원본 기동/교체·metadata 승격·실제 Slack 전송·새 cloud 리소스 생성은 하지 않았다. 14단계는 미완료이며 [전달 안내](CANDIDATE_BUNDLE.md), [격리 실행 시 주의](DEPLOYMENT_ACCEPTANCE.md), [상세 상태](STAGE_14_STATUS.md)를 따른다.
+사용자 SSM의 `sudo docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'` 결과로 **원본 fds-demo 5개, 기존 후보 fds-acceptance-kk6pl8oa 5개, 복귀 사본 fds-acceptance-hcjepyoh 5개 모두 Exited**임을 확인했다. app/Kafka는 exit 143, Nginx/PostgreSQL/Redis는 exit 0이다. 이 출력은 중지 상태와 기존 이미지 참조만 증명하며 volume/백업 무결성이나 새 후보 적용을 증명하지 않는다. 조회 결과를 문서 3개에 기록하고 diff 검사만 수행했으며 테스트/컨테이너 기동은 추가하지 않았다.
+
+사용자 S3 화면에서 `fds-demo-artifacts-0/deployments/20261020-c382011-482502ff/`에 새 묶음(표시 571.6 MB)과 `.sha256`(98 B) 두 객체가 올라온 것을 확인했다. 이는 경로·목록·표시 크기 확인이며 객체 내용의 원격 무결성 검증은 아니다. 사용자는 묶음의 미리 서명된 URL을 복사했다고 답했다. URL/자격 증명은 받거나 문서에 저장하지 않는다.
+
+사용자 SSM 결과로 **`/opt/fds-candidate-hfWWRgmF/fds-candidate-deployment.tar.gz`의 신뢰한 SHA-256 OK, 599,356,233 bytes·mode 600, `CANDIDATE_DOWNLOAD_OK`**를 확인했다. 기존 후보 폴더/파일을 덮지 않은 새 경로다. 압축 내부 구조도 로컬의 동일 SHA archive에서 정규 파일 23개·기대 경로만 확인했다.
+
+압축 결과 예시를 명령으로 입력해 발생한 `CANDIDATE_EXTRACT_OK: not found`는 압축 성공/실패의 근거로 삼지 않았다. 읽기 전용 조회로 실제 **`/opt/fds-candidate-hfWWRgmF/payload-IQLG6eqX`** 폴더를 확인한 뒤 다시 압축을 풀지 않고 내부 검증만 수행했다. 사용자 출력에서 **checksum 22개 모두 OK / FILES=23**을 확인했다.
+
+사용자 SSM 출력에서 **새 후보 이미지 5개 모두 Linux/amd64 native ID 일치와 `CANDIDATE_IMAGES_READY`**를 확인했다. 앱·Nginx·PostgreSQL·Kafka는 새로 load됐고 Redis는 이미 같은 ID라 재사용했다. 마지막 표식은 앱 revision `c38201128b53e98454a3c52ab4f7f9fe0ffdb51b` 대조까지 통과한 결과다. Desktop index/config digest와 구분한 실제 EC2 native ID는 다음과 같다.
+
+| 이미지 | EC2 native ID (sha256) |
+| --- | --- |
+| 앱 c382011 | `51f1b3042ced1613098273e3b80b5cc282e14442f229520cf13049ea80756351` |
+| Nginx 20261015-openssl | `60f11589f1dc6237d74dcb46b808ca7ae705117216c511ed74deafd9dd3d1f24` |
+| PostgreSQL 20261015-openssl | `7414957a4b2a953fb18a050d12a412da809609af26cf15dcc3e3108371d7f6d9` |
+| Redis 20261005-zlib | `183e8bb24de63e357462ee61e1e298a30dc8274c08f6920002011f2344711f65` |
+| Kafka 20261019-lz4-a94221d0 | `9a16498c0aeb3e1604b7f4e6af1282985467372f032d6f34b438a67aeb61d8e9` |
+
+후속 사용자 SSM 출력에서 **`BACKUP_PREFLIGHT_OK`**를 확인했다. 세 기존 프로젝트의 15개 컨테이너는 모두 exited이며 데이터 archive 4개, 설정 archive·이미지 inventory 2개 checksum이 OK다. 도구의 격리 override SHA-256 `602b27dc48fe8274040c329c911515b094cf775b504a928320432f9da5724679`도 일치했다. 명령의 세 보관 디렉터리 realpath/700/root 소유 검사와 Python 3 존재·1GiB 이상 여유 검사를 통과했고, `/dev/root`는 29G 중 9.4G 사용/19G 여유/34%다. 실제 구버전 image archive의 재검사·새 저장소 기동을 수행한 결과는 아니다.
+
+사용자 SSM 출력에서 새 root 전용 **`/opt/fds-acceptance-qCnwbng3` / 프로젝트 `fds-acceptance-qcnwbng3`**와 `ISOLATED_COPY_PREPARED`를 확인했다. `postgres`/`redis`/`kafka`/`kafka-extra-data` 네 사본의 RESTORED_FILES와 부모 700/root:root가 일치한다. 안내 명령은 이 새 사본에만 백업을 복원하고 공개 Compose/Nginx/격리 override를 최신 검증 파일로 맞췄다. 실제 env·secrets/credentials는 복원 사본을 유지하며 저장소 UID/권한은 archive대로 보존한다. 기존 후보/복귀/원본 데이터는 재사용하거나 덮지 않았다. 백업 시점의 기대 DB 기준값은 잔액 984000.00/16000.00·거래 7건·Alert 1건이며, 과거 후보의 시험 거래 14건과 구분한다. 이번 출력은 파일 준비 결과일 뿐 실제 DB/Redis/Kafka 기동이나 기준값 조회 결과가 아니다.
+
+후속 사용자 출력 **`ISOLATION_CONFIG_OK`**를 확인했다. 새 사본의 Compose resolved JSON을 메모리에서 검사해 최신 이미지 5개/플랫폼, 새 경로만 사용하는 bind/secret, named volume 없음, loopback 19080 하나, 별도 기본 network, pull/restart 금지와 처리 7개 false가 일치했다. 구버전 전용 helper는 호출하지 않았고 실제 env/secret/전체 JSON도 출력하지 않았다. 설정 검사 통과는 저장소나 앱을 시작한 결과가 아니다.
+
+사용자 실행 결과로 새 프로젝트 network 생성과 저장소 3개 기동 시도를 확인했으나 **Kafka가 약 3.7초 표시 시점에 exit 1로 종료해 `up --wait`가 실패**했다. PostgreSQL/Redis는 마지막 출력에서 Waiting이며 Healthy를 확인한 결과는 아니다. `CANDIDATE_STORES_READY` 이후의 Kafka feature·DB 기준값·Redis AOF·Topic/offset 조회는 실행되지 않았다. 앱/Nginx나 처리 기능은 기동하지 않았다. exit 1만으로 권한·데이터·의존성 중 원인을 단정하지 않는다.
+
+후속 사용자 Kafka 로그는 실행 UID/GID 1000:1000과 **`AccessDeniedException: /tmp/kraft-combined-logs/meta.properties`**, 이어 `No available log directories to format`을 보여준다. 시작 과정의 기존 metadata 읽기 접근 거부는 확인됐지만 어느 경로 구성요소의 UID/mode가 원인인지는 아직 조회하지 않았다. 파일 손상·버전 비호환·재format 성공으로 해석하지 않으며 `storage format`이나 metadata 재작성으로 해결하지 않는다. 사용자가 보낸 출력에는 이전 안내의 실제 stop/종료 상태 결과가 없어 정지 완료도 아직 확정하지 않는다.
+
+후속 출력에서 `docker stop`이 새 PostgreSQL·Redis·Kafka 컨테이너 이름 3개를 반환해 정지 요청의 성공 응답을 확인했다. `--time` deprecation 경고는 `--timeout` 사용 안내이며 이번 Kafka 접근 거부의 원인이 아니다. 다만 사용자가 보낸 내용에는 `stat` 명령문만 있고 실제 mode/UID/GID 행은 없다. 추정으로 chmod/chown하지 않으며 권한 조회를 한 줄짜리 명령으로 다시 안내한다.
+
+사용자 stat 출력으로 **`data/kafka`와 `data/kafka-extra-data`가 700/0:0, `data/kafka/meta.properties`가 644/1000:1000**임을 확인했다. Kafka UID 1000이 bind 루트 디렉터리를 통과하지 못하는 직접 원인이다. metadata 파일 자체는 해당 UID가 읽을 수 있다. 앞선 사본 준비 명령은 파일 존재/PG_VERSION과 최상위 root 전용 경로만 확인해, 복원 후 Kafka bind 루트의 실제 소유권 대조를 놓쳤다. archive 복원 옵션을 지정했다는 이유만으로 디렉터리 권한까지 보존됐다고 보장하지 않으며 앞선 권한 보존 표현은 이 실제 결과로 정정한다.
+
+사용자는 이번 오류까지만 확인하고 오늘 마무리하겠다고 했다. **다음은 정지한 새 사본의 위 두 디렉터리만 비재귀 chown으로 1000:1000에 맞추고 stat으로 확인하는 일**이다. mode 700이면 소유자가 UID 1000인 Kafka에 필요한 접근권이 있으므로 chmod로 더 열지 않는다. meta.properties/하위 파일·원본/기존 사본·백업은 변경하지 않는다. 보완 실행 결과는 아직 대기이며 재기동과 실제 데이터/metadata 확인은 다음 작업으로 남긴다. 재귀 chown/chmod·재빌드·추가 테스트·앱 기동으로 확대하지 않는다. 원본 교체·metadata 승격·실제 Slack 전송·새 cloud 리소스 생성도 하지 않았다. 14단계는 미완료이며 [격리 실행 주의](DEPLOYMENT_ACCEPTANCE.md), [상세 상태](STAGE_14_STATUS.md)를 따른다. 문서와 안내만 갱신하며 추가 로컬 앱 테스트·build/scan·커밋/푸시는 하지 않았다.
+
+문서 확인은 변경 3개 파일의 상대 링크 198개/누락 0과 `git diff --check` 통과다. 새 사본 준비 안내의 Bash 본문은 `bash -n`을 통과했다. 최초 제한 환경에서 Git Bash 시작이 거절됐으나 승인된 읽기 전용 구문 검사로 재확인했으며 복원 본문/Docker/원격 작업을 실행하지 않았다. 이어 새 resolved-config 안내의 Python 본문도 로컬 `compile`로 구문 확인만 통과했다. 실제 원격 설정 검사는 위 사용자 성공 출력으로 확인했고 JSON·stderr/실제 env/비밀은 출력하지 않았다. 다음 저장소 기동·기준값 안내도 승인된 `bash -n` 구문 검사만 통과했으며 실제 실행 결과는 대기다. 사본/설정 결과를 반영한 문서 작업이므로 앱 테스트·이미지 build/scan은 다시 실행하지 않았다.
+
+사용자가 이후 "못한 거 마저 하자"고 재개를 요청했다. 앞선 오늘 종료 범위는 이후 진행 제한으로 적용하지 않는다. 후속 실제 stat에서 **두 Kafka 디렉터리 모두 700/1000:1000, meta.properties는 그대로 644/1000:1000**임을 확인해 소유권 보완은 완료됐다. chmod나 하위 파일/metadata 변경은 하지 않았다. 이는 디렉터리 접근 조건 보완이며 broker/데이터 호환성 인수 완료는 아니다.
+
+사용자 후속 출력에서 새 프로젝트의 **PostgreSQL·Redis·Kafka 모두 running/healthy와 `CANDIDATE_STORES_READY`**를 확인했다. 소유권 보완 뒤 이미 생성된 컨테이너 3개만 다시 시작했으며 새 파일/이미지 준비·pull/recreate는 하지 않았다. 이 결과는 저장소 기동/health 인수이고 DB 내용·Kafka feature/offset·앱 호환성까지 확인한 것은 아니다.
+
+사용자 읽기 전용 기준값 출력(UTC **2026-10-20 12:17:32**, `CANDIDATE_BASELINE_COLLECTED`)에서 다음 실제 값이 백업 기준과 일치했다. 붙여넣기 명령의 연속 프롬프트 `>`와 실제 SQL/CLI 결과를 구분했으며 오류 없이 COMMIT/마지막 수집 표식까지 확인했다.
+
+| 대상 | 실제 결과 |
+| --- | --- |
+| PostgreSQL | 계좌 2개, 잔액 984000.00/16000.00, 거래 7건, Alert 1건, Flyway V1~V6 모두 success=t |
+| Redis | loading=0, AOF=1, 마지막 rewrite/write status 모두 ok |
+| Kafka finalized | metadata.version=3.9-IV0, kraft.version=0, epoch=47119, 나머지 출력 feature도 모두 0 |
+| Topic | 기존 두 TopicId 유지, 각각 partition 3/RF 1/leader·ISR 1, source 7일/DLT 14일·partition당 268435456 bytes |
+| earliest/latest | 두 조회 모두 source 9/0/0, DLT 0/0/0 |
+
+source TopicId는 `ue79pGQhQ3m3QmK736xo8Q`, DLT는 `yBi_SAihQ9usbx6IOmPyXQ`다. source partition 0의 log 범위가 [9,9)로 현재 보존 레코드는 없으며 과거 메시지 영구 보존이나 committed offset 유지로 표현하지 않는다. Consumer group은 이번에 조회/리셋하지 않았다. 저장소 기동과 선택한 기존 데이터/metadata 호환성은 확인했지만 앱 처리 인수는 아직이다.
+
+사용자 결과 **`CANDIDATE_WEB_READY`**에서 새 앱/Nginx 기동과 익명 health·READER 인증 readiness/info·계좌 1/2·백업 거래 7 GET을 모두 HTTP 200으로 확인했다. health/readiness UP, 잔액 984000.00/16000.00과 거래 7의 이체/FDS COMPLETED·실패 코드 없음·시도 1·경고 0이 일치한다. info attemptedAt은 UTC **2026-10-20T12:23:50.252980032Z**다. Consumer DISABLED, FDS 집계/복구 false·복구 DISABLED, 알림/dispatch false·worker DISABLED·destination NOT_CHECKED이며 FDS PENDING 0/알림 PENDING 1이다. 이는 비활성 기동/선택 인증 조회 통과이며 실제 신규 이체/FDS 처리·복구 스캔·Slack 발송 성공을 뜻하지 않는다.
+
+사용자 후속 결과 **`PROCESSING_CONFIG_OK` / `PROCESSING_STATE_COLLECTED`**에서 새 사본의 앱/Nginx Healthy, readiness UP·info 모두 HTTP200을 확인했다. info UTC **2026-10-20T12:36:06.413469562Z**는 Consumer RUNNING, FDS 집계/복구 true, recoveryState NEVER_RUN, 알림/dispatch false·worker DISABLED·destination NOT_CHECKED이며 FDS PENDING0/알림 PENDING1이다. stdin 마지막 Compose override로 처리 3개 true/수동·알림 4개 false를 검사했고 기본 env/격리 파일·저장소/원본/이전 사본은 변경하지 않았다. NEVER_RUN은 첫 복구 스캔을 아직 관측하지 못한 상태이며 장애나 스캔 완료로 단정하지 않는다. 기존 컨테이너 stop/start는 설정을 유지하지만 stdin override 없이 기본 Compose로 앱을 재생성하면 false로 돌아갈 수 있다.
+
+신규 requestId `fd500014-0020-4000-8000-000000000001`로 계좌 1→2에 동일 1000.00을 두 번 보낸 사용자 결과를 확인했다. 두 POST 모두 202, settlement source partition 0 committed/end **11/11·lag 0**, DB 거래 총 8건·id>7 조회는 해당 requestId의 거래 8 한 건이며 잔액 **983000.00/17000.00**이다. 선택한 중복 메시지에서 거래 생성/잔액 변경이 한 번뿐임을 확인했으며 exactly-once 전체 보장이나 만료된 과거 메시지 재소비 성공으로 확대하지 않는다. Alert 총 1건은 유지됐고 거래 8은 이체 COMPLETED/FDS FAILED·`FDS_INSUFFICIENT_HISTORY`·시도 1·nextRetryAt=null·alertCount=0·messageFailure=null이다. 신규 관측 이력 부족과 이체 실패를 구분한다. 출력 마지막 표식은 `DUPLICATE_RESULTS_COLLECTE`로 잘렸지만 앞선 실제 HTTP/SQL/group 결과를 판정 근거로 삼았다.
+
+Redis started는 **1792500333149 / UTC2026-10-20T12:45:33.149Z**다. info UTC12:45:35.628927544Z에서 Consumer RUNNING·FDS 집계/복구 true와 복구 스캔 **COMPLETED**(lastScanCompletedAt=12:45:31.868453256Z)를 확인했다. FDS PENDING0/알림 PENDING1, 알림/dispatch false·worker DISABLED·destination NOT_CHECKED다. 스캔 완료는 이력 부족 FAILED 거래의 복구 성공을 뜻하지 않는다.
+
+다음은 같은 새 사본에 서로 다른 requestId 끝번호2~6의1000.00 요청5개를 발행해 대표 HIGH_FREQUENCY evidence를 확인하는 일이다. 아직 이5건의 결과는 없다. 기대 거래총13건·잔액978000/22000이며5분 창 안의 첫 거래 포함 여부에 따라 observedValue와 Alert총수는 달라질 수 있어 고정하지 않는다. 최대10분 실제 관측은 위 started부터 계산하되 현재 Redis 키를 다시 확인하며 시각/TTL/임계값을 바꾸지 않는다. 소비 Timer는 ACK 앞에서 기록돼 Kafka commit 증명으로 대체하지 않는다. POST 자동 재시도/오류 후 전체 발행 재실행은 하지 않고 토큰은 파일→메모리→curl stdin 헤더로만 전달한다. 원본 교체·실제 Slack·metadata 승격·14단계 완료는 여전히 아니다.
+
+문서 검증은 변경 4개 파일의 상대 링크 207개/누락 0과 `git diff --check` 통과다. 원격 소유권 보완·저장소 기동·기준값·비활성 웹/인증 조회 및 후속 처리 활성화는 위 사용자 실제 출력으로 확인했으며 에이전트가 직접 원격 실행한 것은 아니다. 활성화 안내의 Python compile/승인된 bash -n은 로컬 구문 확인이며 원격 인수 근거와 구분한다. 문서만 수정해 로컬 앱 테스트·build/scan은 다시 실행하지 않았다.
 
 ## 중단 후 최종 결과 보존·문서 정리 — 2026-10-20
 
@@ -54,7 +322,7 @@
 
 ## 현재 단계
 
-**14단계 진행 — Boot 4.0.8 이관·보안 패치 후 로컬 테스트 833개, 코드 커밋 c382011의 원격 build/test·이미지 CI, 새 clean 앱과 인프라 네 후보의 갱신 DB high gate(C/H 0/0)를 통과했다. 새 전달 묶음·공개 소스 연결과 구성 6개 receipt도 완료하고 D에 별도 보존했다. 새 후보의 EC2 격리 인수·실제 교체 판단·운영 정책/최종 복습은 남는다. 원본/metadata 승격은 임의로 진행하지 않고 14단계 완료도 아직 선언하지 않는다. [이관 근거](BOOT_4_MIGRATION.md), [검사 기록](STAGE_14_IMAGE_SCAN.md), [인수인계](CLAUDE_HANDOFF.md)를 따른다.**
+**15단계 진행 중 — 사용자 요청으로 브라우저 데모 UI를 로컬 구현하고 빠른 검증을 완료했다. [사용법](DEMO_UI.md)을 따르며 포트폴리오 전달 자료·단계 종료 검증/복습은 남았다. 14단계는 개인 비공개 단일 EC2/SSM 합의 범위로 완료이며 원본 8거래/백업 7거래·초기 FDS 이력 부족·검증 한계를 유지한다. 새 UI를 EC2 배포하거나 전체 검증한 것은 아니다. [운영 기준](STAGE_14_OPERATIONS.md), [면접 복습](STAGE_14_REVIEW.md), [인수인계](CLAUDE_HANDOFF.md)를 따른다.**
 
 ## Spring MVC 선별 구성 단위 테스트 6개 — 2026-10-15
 
@@ -1576,9 +1844,9 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 
 ## 다음 작업
 
-가장 가까운 작업은 **SSM 현재 상태 출력 확인 → 새 묶음 비공개 업로드/다운로드·checksum/native 식별 대조 → 원본과 다른 데이터 사본·프로젝트의 비활성 기동 → 필요한 원격 인수**다. 소스 커밋/푸시·clean 앱/새 묶음/출처 receipt·코드 커밋 CI는 완료했다. 문서/전달만으로 같은 전체 회귀를 반복하지 않는다. `clean` 전에는 D의 최종 결과/전달 묶음/과거 증거 보존을 확인한다.
+가장 가까운 작업은 **사용자 로컬 데모 화면 확인과 15단계 포트폴리오 README·구조도·대표 장애/검증 사례 정리**다. [데모 UI](DEMO_UI.md)는 로컬 구현·빠른 검증 완료이며 EC2 새 배포는 별도다. [14단계 운영 기준](STAGE_14_OPERATIONS.md)과 [면접 복습](STAGE_14_REVIEW.md)은 작성 완료이며 추가 EC2 POST/재시작/10분 warmup/전체 회귀/scan을 소단계 때문에 반복하지 않는다. 운영 JSON/project·8거래 원본/7거래 백업·기존 보존 자료를 유지하고 실제 서버 상태는 새 사용자 결과 없이 바꾸어 기록하지 않는다.
 
-이전 후보의 원격 기능/재기동·DB/볼륨/S3 복원·별도 구버전 사본 인수는 과거 이미지의 결과로 보존한다. Boot 4 새 이미지의 원격 격리 인수와 실제 교체·metadata 승격은 별도 결정이며 원본을 임의로 시작하지 않는다. 보관/비용/정리 정책·전체 종료 인수/면접 복습도 남았다. [이관 기록](BOOT_4_MIGRATION.md), [14단계 상세 상태](STAGE_14_STATUS.md), [격리 실행](DEPLOYMENT_ACCEPTANCE.md)을 따른다. 과거 인수인계 기준은 `e0fe5bd`이며 이후 커밋·원격 반영 상태는 실제 Git 조회 결과를 기준으로 한다.
+이전 DB/volume/S3·구버전 사본 복원은 그 백업/이미지 조건의 근거로 보존한다. 원본 새 버전 적용과 최소 인수는 완료했지만 새 쓰기를 보존하는 무손실 downgrade·독립 재해 복구·metadata 승격은 수행하지 않았다. 보관 일수/예산/lifecycle·삭제·공개 범위 확대는 별도 결정이며 이번 완료를 설정 승인으로 해석하지 않는다. [14단계 상세 상태](STAGE_14_STATUS.md), [격리 인수](DEPLOYMENT_ACCEPTANCE.md)를 따른다. 문서 변경은 미커밋 상태이며 원격 fetch·커밋/푸시는 이번 요청에서 하지 않는다.
 
 - 10단계 자동화·프로세스 인수와 STAGE_10_REVIEW.md를 완료했다. 검증 한계는 [인수 결과](STAGE_10_ACCEPTANCE.md)에 보존하며 모든 운영 장애를 보장한다고 표현하지 않는다.
 - [11단계 인수 기록](STAGE_11_ACCEPTANCE.md)에 자동화·프로세스·사용자 실제 Slack 수신/SENT 결과를 구분해 기록했다. 복습/면접 문서도 갱신했다.

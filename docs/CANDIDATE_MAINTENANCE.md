@@ -1,6 +1,6 @@
 # 14단계 후보 이미지 유지보수와 전달 범위
 
-기준일: 2026-10-05. **유지보수 절차 작성 완료이며 실제 EC2 교체·법적 적합성 최종 판정은 아니다.** 후보 식별은 [manifest](../deploy/candidate-images.json), 출처는 [별도 receipt](CANDIDATE_BUNDLE.md), 검사 증거는 [이미지 검사](STAGE_14_IMAGE_SCAN.md)를 따른다. 기존 이미지/백업을 삭제하지 않는다.
+기준일: 2026-10-21. **최종 후보의 격리 인수와 원본 EC2 교체·정상/중복 최소 인수를 완료했고, 개인 비공개 학습 범위의 유지보수 기준을 정리했다.** 법적 적합성·공개 이미지 재배포 승인은 아니다. 후보 식별은 [생성 당시 manifest](../deploy/candidate-images.json), 출처는 [별도 receipt](CANDIDATE_BUNDLE.md), 검사 증거는 [이미지 검사](STAGE_14_IMAGE_SCAN.md), 실제 배포 인수는 [교체 기록](DEPLOYMENT_REPLACEMENT.md)을 따른다. manifest·receipt·보고서는 당시 증거이므로 배포 완료에 맞춰 내용을 소급 변경하지 않는다. 기존 이미지/백업은 [수동 보관 기준](STAGE_14_OPERATIONS.md)에 따라 보존한다.
 
 ## 적용 범위와 관리 원칙
 
@@ -13,11 +13,13 @@
 
 | 대상 | 현재 보완과 확인 근거 | 갱신/공식 이미지 복귀 조건 |
 | --- | --- | --- |
-| Nginx 1.30.5 | pcre2 10.49-r0 및 자체 zlib, 기존 archive/scan | Nginx·Alpine·pcre2 공지를 확인하고 공식 이미지가 필요한 수정을 포함하면 새 digest로 재검사/인수 |
-| PostgreSQL 16.15 | 자체 zlib, 기존 archive/scan | PostgreSQL·Alpine 공지 확인; 공식 패키지 수정과 collation/volume 호환성을 확인한 뒤 자체 패키지 제거 검토 |
+| Nginx 1.30.5 | `candidate-20261015-openssl`: pcre2 10.49-r0·자체 zlib·OpenSSL 3.5.9-r0 | Nginx·Alpine·pcre2/OpenSSL 공지를 확인하고 공식 이미지가 필요한 수정을 포함하면 새 digest로 재검사/인수 |
+| PostgreSQL 16.15 | `candidate-20261015-openssl`: 자체 zlib·OpenSSL 3.5.9-r0 | PostgreSQL·Alpine 공지 확인; 공식 패키지 수정과 collation/volume 호환성을 확인한 뒤 자체 패키지 제거 검토 |
 | Redis 7.4.11 | OpenSSL 3.3.7-r2 및 자체 zlib, 기존 archive/scan | Redis·Alpine·OpenSSL 공지 확인; 서버 버전과 OS 패치를 따로 추적. major/license 변경을 자동 적용하지 않음 |
-| Kafka 4.2.2 | Temurin 21 Noble, Jetty/Jackson/SLF4J2 정렬, strict lock·29 JAR inventory | Kafka·Temurin/Ubuntu·Jetty·Jackson·Log4j/SLF4J 공지와 실제 좌표 추적. 공식 배포본에 필요한 수정이 포함되고 동일 기능/기존 데이터 인수를 통과하면 override 제거 검토 |
-| 앱 | 검증 소스 SHA의 새 이미지와 검사 보고서 | 앱/JRE 의존성 변경은 별도 커밋·새 이미지·판정으로 기록. 인프라 수정과 앱 client major 변경을 묶지 않음 |
+| Kafka 4.2.2 | `candidate-20261019-lz4-a94221d0`: Temurin 21 Noble·Jetty/Jackson/SLF4J2·LZ4 1.11.4, strict lock·최종 resolved JAR 30개 | Kafka·Temurin/Ubuntu·Jetty·Jackson·Log4j/SLF4J/LZ4 공지와 실제 좌표 추적. 공식 배포본에 필요한 수정이 포함되고 동일 기능/기존 데이터 인수를 통과하면 override 제거 검토 |
+| 앱 | clean 소스 `c382011`의 Boot 4.0.8·Tomcat 11.0.27·Jackson 3.1.8·LZ4 1.11.4, Java 21 이미지 | 앱/JRE 의존성 변경은 별도 커밋·새 이미지·판정으로 기록. Boot BOM이 수정판을 포함하면 임시 override 재검토 |
+
+최종 이미지 5개는 2026-10-20 같은 검사 DB/정책에서 Critical/High 0/0이었다. 이후 EC2 native ID·linux/amd64·앱 revision을 대조하고 같은 후보의 격리 기능/재기동과 원본 최소 인수를 확인했다. 이는 새 시점의 scan이나 영구적인 무취약점 판정이 아니다. Desktop index·config digest·EC2 native ID는 서로 다른 식별 대상이며 [검사 기록](STAGE_14_IMAGE_SCAN.md)과 [진행 기록](PROGRESS.md)의 종류별 값을 따른다.
 
 ### 자체 zlib: scanner 외 수동 확인이 필요
 
@@ -29,13 +31,19 @@
 
 | 구성 | 확인한 조건/현재 근거 | 실제 전달 전 남은 확인 |
 | --- | --- | --- |
-| zlib | 출처를 오인시키지 않고 수정 사실·원문 고지를 보존해야 한다. APKBUILD는 README와 BACKPORT 파일을 설치한다. [공식 조건](https://www.zlib.net/zlib_license.html) | 최종 archive의 고지 포함 확인; patch/source 자료 보존 |
-| Kafka/Apache 계열 | 배포 시 LICENSE·변경 표시·해당 NOTICE를 보존한다. recipe는 원본 고지와 JAR별 추출 텍스트/inventory를 유지한다. [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) | 29개 resolved JAR 각각의 실제 라이선스/NOTICE와 OS/JRE를 확인; 모든 JAR가 Apache라고 단정하지 않음 |
+| zlib | 출처를 오인시키지 않고 수정 사실·원문 고지를 보존해야 한다. APKBUILD는 README와 BACKPORT 파일을 설치한다. [공식 조건](https://www.zlib.net/zlib_license.html) | 과거 선택 archive 확인과 현재 recipe 보존을 구분. 공개 전달 범위 확대 전 최종 archive·patch/source 확인 |
+| Kafka/Apache 계열 | 배포 시 LICENSE·변경 표시·해당 NOTICE를 보존한다. recipe는 원본 고지와 JAR별 추출 텍스트/inventory를 유지한다. [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) | 최종 30개 resolved JAR 각각의 실제 조건과 OS/JRE의 전체 법률 검토는 미수행. 모든 JAR가 Apache라고 단정하지 않음 |
 | Redis 7.4.11 | RSALv2 또는 SSPLv1의 선택 조건이다. Redis 8의 AGPL 추가 선택을 7.4에 소급하지 않는다. [해당 태그 LICENSE](https://raw.githubusercontent.com/redis/redis/7.4.11/LICENSE.txt), [공식 버전별 안내](https://redis.io/legal/licenses/) | 실제 사용/수신자/재배포 방식에 맞는 조건 확인과 고지 보존; 라이선스 선택을 사용자 대신 확정하지 않음 |
 | Nginx | 원문 저작권·조건·면책 고지 보존. [공식 LICENSE](https://nginx.org/LICENSE) | 서비스뿐 아니라 pcre2/OpenSSL/OS 등 구성별 고지 확인 |
 | PostgreSQL | 원문 저작권 및 허가/면책 고지 보존. [공식 license](https://www.postgresql.org/about/licence/) | 최종 배포본과 OS/library 고지 확인 |
 
 법적 적합성이나 상용 이용 판단이 필요한 범위로 확대할 때는 해당 원문 및 필요한 전문 검토를 먼저 진행한다. recipe/NOTICE 존재, checksum 일치, scanner 통과는 서로 다른 확인이며 서로를 대신하지 않는다.
+
+### 현재 recipe의 고지·출처 보존
+
+[Kafka resolver](../deploy/images/kafka4-dependencies.gradle)는 원본 배포본을 복사하고 최종 JAR를 그대로 보존하며, 사용 가능한 LICENSE/NOTICE/COPYING 텍스트를 `dependency-notices/`에 추출한다. `DEPENDENCY_OVERRIDES.json`과 `LICENSE-OVERRIDES.txt`도 생성한다. [Kafka Dockerfile](../deploy/images/kafka4.Dockerfile)은 이 전체 산출물과 공식 `/etc/kafka`를 복사한다. 최종 빌드 기록의 `RESOLVED_ARTIFACTS=30`은 아래 10월 5일 고지 파일 30개와 다른 수치다.
+
+[zlib APKBUILD](../deploy/images/zlib/APKBUILD)는 `/usr/share/licenses/fds-zlib/README`·`BACKPORT`를 설치하고 [OpenSSL 후속 recipe](../deploy/images/openssl.Dockerfile)는 자체 zlib 보존을 검사한다. 최종 전달 source receipt에는 `deploy/images` 소스도 포함했다. 이는 코드의 보존 절차와 출처 연결 근거이지 독립 서명이나 최종 이미지 5개 전체 고지의 새 법률 감사가 아니다. 이번 문서 작업에서 archive 전체를 다시 검사하지 않았다.
 
 ### 후속 선택 고지 파일 확인 — 2026-10-05
 
@@ -43,8 +51,8 @@ EC2에 전달한 것과 같은 개발 PC archive를 오프라인으로 읽고 la
 
 이는 선택한 고지 파일의 보존 확인이며 모든 OS/JRE/29 JAR 각각의 원문/수신자별 의무를 해석한 최종 법적 인수가 아니다. Redis 조건 선택·공개 이미지 재배포·상용 이용을 승인하지 않고 기존 관리 범위를 유지한다.
 
-## 백업 작업으로 넘어가는 조건
+## 완료한 범위와 다음 갱신 조건
 
-유지보수 기준은 위와 같이 문서화했다. 실제 이미지 고지 검토·최신 판정·native import·서비스/기존 데이터 인수는 미완료 상태로 유지하며 백업 준비 자체와 구분한다. 원격 서버가 중지 상태라면 현재 작업만을 위해 임의로 켜지 않는다. 실행 중이고 SSM 접속이 가능하면 [교체 준비의 읽기 전용 상태/volume 확인](DEPLOYMENT_REPLACEMENT.md)부터 시작한다.
+최종 후보의 native load·격리 서비스/선택 데이터 인수와 사용자 승인 뒤 원본 교체·최소 이체/멱등 인수는 완료했다. 교체 전에는 현재 원본 6개 volume·private 설정을 77M snapshot으로 보존했다. 기존 S3 데이터 백업과 별도 구버전 사본 복원 근거도 유지한다. 현재 원본 8거래와 백업 7거래를 구분하며 같은 서버 백업·과거 복원을 독립 재해 복구나 새 쓰기 보존 downgrade로 확대하지 않는다. Kafka metadata 승격/재format은 하지 않았다.
 
-앱/모든 쓰기·비동기 작업 종료와 저장소 정상 종료, 같은 중단 시점의 PostgreSQL·Redis·Kafka 전체 보존, 원본과 분리한 복원 검증이 뒤따라야 한다. 기존 S3 PostgreSQL dump만으로 세 저장소 백업 완료를 선언하지 않는다. 아직 stop/copy/S3 전송·복원·storage format·metadata 승격을 실행하지 않았다. 최종 서버 교체는 이 문서 작성이나 일반적인 진행 요청만으로 수행하지 않는다.
+앞으로 후보가 바뀌면 새 출처/검사와 해당 변경의 호환성 인수를 먼저 확보하고, 원본 변경 전 실제 쓰기 중단·현재 volume/설정 연결·새 복구 경계를 확인한다. 원격 기동·교체·삭제·비밀 외부 보관은 문서 작성만으로 실행하지 않는다. [운영·보관 기준](STAGE_14_OPERATIONS.md)과 [면접 복습](STAGE_14_REVIEW.md)에 현재 보장과 미검증 범위를 연결했다. 개인 비공개 데모 종료를 전체 OS/JRE/JAR의 법적 적합성·공개 재배포 승인으로 해석하지 않는다.

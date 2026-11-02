@@ -1,5 +1,31 @@
 # EC2 접근 제한 데모 배포 — 14단계
 
+## 현재 운영 기준 — 2026-10-21
+
+**합의한 개인 비공개 단일 EC2/SSM 데모의 14단계 구현·인수와 문서 마무리를 완료했다.** [수동 운영·보관 기준](STAGE_14_OPERATIONS.md)에 재개/중지·관측·장애 대응과 백업/비용 경계를, [단계 복습](STAGE_14_REVIEW.md)에 구현·검증 설명·예상 면접 질문·한계를 정리했다. 이번 마무리는 문서 작업이며 추가 EC2 실험·전체 테스트·scan·AWS 설정 변경·서버 중지를 실행한 결과가 아니다.
+
+**원본 `fds-demo`는 검증한 새 이미지 5개로 교체되어 실행 중이다. 운영 파일은 `/opt/fds-promote-kgeh6psb/compose.promotion.json`이다.** 기존 6개 volume과 원본 자격 증명을 이 설정에 명시적으로 연결했다. 앱은 `sha-c38201128b53e98454a3c52ab4f7f9fe0ffdb51b`, 인프라는 최종 OpenSSL/zlib/LZ4 보완 후보이며 정확한 식별값과 근거는 [교체 기록](DEPLOYMENT_REPLACEMENT.md), [최신 진행](PROGRESS.md)을 따른다. Nginx host bind는 `127.0.0.1:8080`이고 저장소 포트는 외부에 공개하지 않았다.
+
+최초 비활성 기동의 health·인증 readiness/info HTTP 200, 원본 계좌 2개/거래 7건/Alert 1건·잔액 984000/16000 및 Kafka finalized metadata `3.9-IV0`/kraft `0`·기존 TopicId·3개 partition을 확인했다. 이후 앱만 재생성해 Consumer·FDS 집계·자동 복구 3개를 true로 켰고 수동 FDS·알림·dispatch·수동 알림 4개는 false로 유지했다. 이 값은 위 JSON에 고정돼 있으므로 과거 `deploy/deployment.env`를 수정하는 것만으로 현재 실행 구성이 바뀌지 않는다.
+
+사용자 실행 `ORIGINAL_DUPLICATE_RESULTS_COLLECTED`(UTC 06:18:45 무렵): 동일 requestId `fd500014-0021-4000-8000-000000000001`의 1,000원 POST 두 번 모두 202였고 신규 거래는 id 8 한 건만 저장됐다. 거래 합계 8건·잔액 983000/17000·기존 Alert 1건을 확인했다. Kafka source end는 9→11, group committed/end=11/11·LAG=0, DLT=0이다. 원본 거래의 이체는 COMPLETED이고 FDS는 `FAILED/FDS_INSUFFICIENT_HISTORY`·시도 1회·다음 재시도 없음이다. 복구 스캔 COMPLETED·FDS PENDING 0·알림 PENDING 1/비활성도 관측했다. FDS 준비 후 완료·빈도·DLT·정상 재기동은 같은 최종 후보의 앞선 격리 인수 근거와 구분하며 원본에서 다시 반복하지 않는다.
+
+교체 전 `/var/backups/fds-preupgrade-uDX706BL`의 6개 volume/설정 등 11개 파일 checksum OK·표시 사용량 77M를 보존했다. 이는 교체 전 7거래 복구 경계로 현재 8거래까지의 쓰기나 무손실 downgrade를 포함하지 않는다. 기존 S3 백업도 과거 경계이며 이번 private 설정 백업을 S3에 올렸다는 뜻이 아니다. 운영·유지보수/고지 경계는 위 연결 문서에 정리했으며 독립 호스트 DR·공개 배포·법적 적합성 승인까지 완료한 것은 아니다. 보관 일수·삭제·비용 알림/lifecycle의 실제 설정은 별도 사용자 결정으로 남기고 임의 실행하지 않았다.
+
+**아래 base Compose `up`·env 변경·이미지 준비/백업 예시는 2026-10-04 최초 배포의 이력이다. 현재 재기동이나 rollback에 그대로 실행하지 않는다.** 재개할 때는 현재 JSON·고정 이미지·기존 volume과 실제 서버 상태를 먼저 확인한다. 과거 설정으로 태그만 되돌리는 것은 데이터 rollback이 아니다.
+
+현재 구성의 중지 안내만 아래에 둔다. **문서화한 명령이며 아직 실행한 결과는 아니다.** 컨테이너/volume을 삭제하지 않는다.
+
+```bash
+sudo env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin COMPOSE_DISABLE_ENV_FILE=1 \
+  docker compose --project-directory /opt/fds-promote-kgeh6psb \
+  -p fds-demo -f /opt/fds-promote-kgeh6psb/compose.promotion.json stop --timeout 60
+```
+
+SSM 터널/브라우저 종료나 위 컨테이너 중지는 EC2 인스턴스 중지가 아니다. 실습 종료 시 사용자가 AWS 콘솔에서 EC2 Stop을 별도로 수행하고 중지 상태를 확인한다. 현재 실행 상태를 중지 완료로 기록하지 않으며, 예산 알림·S3 lifecycle·보관 파일 삭제를 새로 설정하거나 실행한 것은 아니다.
+
+## 최초 배포와 이전 준비 기록 — 2026-10-04~05
+
 2026-10-05 후보 구성 준비: [별도 override·식별값 확인·교체/복귀 기준](DEPLOYMENT_REPLACEMENT.md)을 추가했다. 기존 Compose와 아래 과거 export는 보존했다. 새 후보/clean 앱 전달 묶음은 아직 없으며 EC2에서 override를 사용해 `up`하지 않는다. 실제 원본 데이터/metadata 변경 없이 로컬 구문/증거만 확인했다.
 
 2026-10-05 Kafka 추가 보완: 개발 PC에서 별도 4.2.2 후보 strict build/짧은 확인·high gate를 통과했다(Critical/High 0/0). 유지보수 인수·최종 이미지/커밋 연결·실제 교체/데이터 및 앱 호환성·rollback은 후속이다. EC2 Kafka 3.9.0/데이터는 변경하지 않았다. [최신 결과](STAGE_14_IMAGE_SCAN.md), [후보 범위](../deploy/images/kafka4.README.md)를 따른다.
@@ -10,9 +36,9 @@
 
 2026-10-04: 사용자 EC2/SSM에서 기동·역할 접근·Flyway V1~V6·Topic 준비·Consumer/FDS/자동 복구 활성화·실제 이체/중복·빈도 Alert·이력 준비 후 FDS 완료·정상 재기동 보존·DB 백업/별도 DB 복원을 확인했다. PC SSM 터널/익명 health와 비공개 S3 백업의 암호화·재다운로드 무결성/형식도 사용자 결과로 확인했다. 에이전트의 직접 AWS/EC2 인수 결과가 아니며 보관/정리 정책·이미지/운영 보완·단계 종료의 전체 검증/면접 복습은 남아 있다.
 
-## 범위와 현재 서버
+## 최초 배포 범위와 당시 서버 정보 — 2026-10-04
 
-사용자 확인: 무료 플랜, 크레딧 $128.25/플랜 잔여 약 65일, 도메인 없음. 서울 리전 Ubuntu 24.04 x86_64 / m7i-flex.large(2 vCPU, 8 GiB)를 생성하고 SSM 터미널에서 Compose v5.6.0 및 `hello-world` 실행을 확인했다. OS·사양·디스크·보안 그룹은 사용자가 설정한 내용이며 에이전트가 AWS API로 재조회한 결과는 아니다. 디스크 목표는 암호화한 gp3 30 GiB, 역할은 `fds-demo-ec2-role` + `AmazonSSMManagedInstanceCore`, 인바운드는 없다.
+아래 크레딧·요금·사양은 2026-10-04의 표시/확인 이력이며 현재 잔액·요금·플랜을 재조회한 값이 아니다. 사용자 확인: 무료 플랜, 크레딧 $128.25/플랜 잔여 약 65일, 도메인 없음. 서울 리전 Ubuntu 24.04 x86_64 / m7i-flex.large(2 vCPU, 8 GiB)를 생성하고 SSM 터미널에서 Compose v5.6.0 및 `hello-world` 실행을 확인했다. OS·사양·디스크·보안 그룹은 사용자가 설정한 내용이며 에이전트가 AWS API로 재조회한 결과는 아니다. 디스크 목표는 암호화한 gp3 30 GiB, 역할은 `fds-demo-ec2-role` + `AmazonSSMManagedInstanceCore`, 인바운드는 없다.
 
 표시 요금 기준 EC2 $0.11771/h + 공인 IPv4 $0.005/h, 디스크·스냅샷·전송 등은 별도다. 항상 켜 두지 않고 실습 종료 후 EC2 **중지**를 사용한다. 브라우저 종료는 서버 중지가 아니다. 중지 중에도 EBS 보관 비용은 발생한다. 크레딧 만료와 무료 플랜 종료를 구분하고 비용 화면의 실제 사용량을 확인한다. 예산 알림 설정은 아직 실행하지 않았다.
 
@@ -215,7 +241,7 @@ sudo docker compose --env-file deploy/deployment.env -p fds-demo -f compose.depl
 sudo docker compose --env-file deploy/deployment.env -p fds-demo -f compose.deploy.yml up -d --wait --wait-timeout 240
 ```
 
-`stop`은 컨테이너/volume을 보존하지만 **EC2 실행 요금을 멈추지 않는다**. 실습 종료에는 AWS 콘솔의 인스턴스 중지도 수행한다. `unless-stopped`는 수동 stop한 컨테이너를 자동으로 다시 시작하지 않으므로 EC2 재시작 후 위 `up`을 실행한다. `down -v`, volume 삭제, cluster 재format은 사용하지 않는다.
+위 stop/up은 최초 배포의 재기동 이력이며 **현재 원본 재개에는 사용하지 않는다.** `stop`은 컨테이너/volume을 보존하지만 EC2 인스턴스 중지가 아니므로 실습 종료에는 AWS 콘솔 Stop도 별도로 확인한다. `unless-stopped`는 수동 stop한 컨테이너를 자동으로 다시 시작하지 않는다. 현재 기준은 이 문서 상단의 promotion JSON이며 `down -v`, volume 삭제, cluster 재format은 사용하지 않는다.
 
 사용자 정상 stop/up 후 5개 서비스가 Healthy였으며 후속 DB 잔액/거래·Alert 수, Redis 집계/관측 시작, Kafka latest offset은 위 기준과 모두 같았다. 인증된 info/readiness HTTP 200, Consumer RUNNING/FDS·복구 true·스캔 COMPLETED/readiness UP을 확인했다. FDS PENDING=0, 알림 PENDING=1이며 알림 비활성화를 유지했다. 정상 종료 재기동 보존 확인이지 호스트 reboot/전원 유실/디스크 장애/백업 복원 검증은 아니다.
 

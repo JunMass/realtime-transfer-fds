@@ -53,9 +53,20 @@ public class DemoSecurityConfiguration {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
+                .headers(headers -> headers.addHeaderWriter((request, response) -> {
+                    if (request.getRequestURI().startsWith(request.getContextPath() + "/demo/")) {
+                        response.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
+                                + "style-src 'self'; connect-src 'self'; img-src 'self'; "
+                                + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+                        response.setHeader("Referrer-Policy", "no-referrer");
+                    }
+                }))
                 .authorizeHttpRequests(auth -> auth
                         // Preserve errors from already authorized requests, not direct REQUEST /error access.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        // Only the empty demo shell is public; API authorization remains unchanged.
+                        .requestMatchers(HttpMethod.GET, "/demo/index.html", "/demo/demo.css",
+                                "/demo/demo-core.js", "/demo/demo.js").permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/liveness").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/accounts/{accountId}",
                                 "/api/transfers/requests/{requestId}",

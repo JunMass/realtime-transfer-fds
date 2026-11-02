@@ -20,7 +20,7 @@
 - 계좌/이체 결과 GET은 READER 또는 OPERATOR, 계좌 생성/이체 POST는 OPERATOR에게만 허용한다.
 - 보호 경로의 미인증/잘못된 토큰은 `401 UNAUTHORIZED`, 역할 부족/미등록 경로·메서드는 `403 FORBIDDEN`이다. JSON은 각각 `{"code":"UNAUTHORIZED","message":"인증이 필요합니다."}`, `{"code":"FORBIDDEN","message":"접근 권한이 없습니다."}`다. 모두 no-store, 401에는 `WWW-Authenticate: Bearer`를 포함한다. CORS 거절은 프레임워크의 고정 문자열 403, firewall 거절은 400으로 구분한다.
 - 최소 health/liveness GET 이외 Actuator는 제한하며 FDS/알림 수동 처리는 기존 non-web CLI로 유지한다.
-- health/liveness는 정확한 GET만 익명 허용하며 readiness/info GET은 두 역할에 허용한다. 나머지는 기본 거절한다. 전체 표와 로컬 바인딩·원격 TLS 전제는 [DEMO_SECURITY](DEMO_SECURITY.md)를 따른다. 이 문서의 아래 요청 본문 예시에는 별도로 인증 헤더를 붙여야 한다.
+- health/liveness는 정확한 GET만 익명 허용하며 readiness/info GET은 두 역할에 허용한다. 15단계 UI의 `/demo/index.html`, `/demo/demo.css`, `/demo/demo-core.js`, `/demo/demo.js` GET도 빈 화면/코드 제공에 한해 익명 허용한다(JSON 업무 API가 아닌 정적 리소스). 나머지는 기본 거절한다. 전체 표와 로컬 바인딩·원격 TLS 전제는 [DEMO_SECURITY](DEMO_SECURITY.md), 화면 사용법은 [DEMO_UI](DEMO_UI.md)를 따른다. 이 문서의 아래 요청 본문 예시에는 별도로 인증 헤더를 붙여야 한다.
 
 ## 운영 상태 API
 

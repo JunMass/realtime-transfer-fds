@@ -1,5 +1,15 @@
 # 프로젝트 개요
 
+15단계 최신(2026-10-26): 로컬 [브라우저 데모 UI](DEMO_UI.md)와 [수동 테스트 가이드](LOCAL_DEMO_TEST_GUIDE.md)에 이어 README 요약·[아키텍처](ARCHITECTURE.md)·[대표 설계 사례](PORTFOLIO_CASES.md)·[면접 설명 초안](STAGE_15_REVIEW.md)을 작성했다. 사용자 웹 수동 결과와 단계 종료 검증은 대기 중이며 15단계 전체 완료는 아니다. 사용자가 가이드대로 수동 확인하는 동안 자료 정리를 진행할 수 있다. 이번 작업은 문서만 변경했고 UI의 EC2 배포·새 테스트 실행은 하지 않았다. 아래 날짜별 기록은 당시 이력이다.
+
+2026-10-21 현재: 검증한 새 앱/인프라 5개를 원본 `fds-demo`에 적용하고 기존 데이터·Kafka metadata/Topic과 HTTP 준비 상태를 확인했다. 6개 기존 volume과 자격 증명을 유지했고 교체 전 77M 백업을 보존했다. 동일 requestId의 1,000원 요청 두 번에 거래는 7→8건, 잔액은 984000/16000→983000/17000으로 한 번만 변경됐다. Kafka source end/committed=11/11·LAG=0·DLT=0이며 Consumer RUNNING·FDS 집계/자동 복구 활성·알림/수동 기능 비활성이다.
+
+이번 원본 거래의 이체는 COMPLETED, FDS는 초기 이력 부족(`FDS_INSUFFICIENT_HISTORY`, 시도 1회·다음 재시도 없음)이다. 최종 후보의 FDS 완료·빈도·DLT·정상 재기동 인수는 별도 격리 환경에서 이미 확인한 결과이며 원본 결과와 혼합하지 않는다. 현재 운영 파일은 `/opt/fds-promote-kgeh6psb/compose.promotion.json`, 프로젝트는 `fds-demo`다. [배포 안내](EC2_DEPLOYMENT.md)와 [진행 기록](PROGRESS.md)을 우선하며, 추가 전체 테스트나 원본의 10분 관측을 반복하지 않는다.
+
+**2026-10-21 합의한 개인 비공개 단일 EC2/SSM 데모 범위의 14단계 구현·인수·운영 기준·단계 복습을 마무리했다.** [수동 운영·보관 기준](STAGE_14_OPERATIONS.md)과 [면접 복습](STAGE_14_REVIEW.md)을 작성했다. 숫자 보관 기간·자동 lifecycle·자료 삭제·예산 알림은 미결정/미실행이며 자료 보존·변경 전 수동 검토만 기준으로 남긴다. 현재 원본은 8거래, 교체 전/기존 외부 백업은 7거래 경계이고 마지막 관측에서 서버는 실행 중이다.
+
+전체 법적 적합성·공개 이미지 재배포/공개 HTTPS 승인·실제 Slack 재발송·독립 서버 재해 복구·무손실 downgrade를 완료한 것은 아니다. 이들은 이번 제한된 데모 완료 범위 밖의 후속 선택이다. 15단계는 위의 작은 데모 UI부터 착수했으며 전체 전달 자료 완성은 남았다. 아래 날짜별 미완료 표현은 해당 시점 이력이며 최신 결과를 대체하지 않는다.
+
 2026-10-20 최신 정리: Boot 4.0.8 / Gradle 8.14.6 / Java 21, Tomcat 11.0.27·Jackson 3.1.8로 이관·보완했다. 10월 19일 로컬 테스트 833개(실패/오류/건너뜀 0)와 코드 커밋의 원격 build/test·이미지 CI, 새 clean 앱/인프라 4개의 갱신 DB Critical/High 0/0을 확인했다. 새 전달 묶음·출처 연결은 완료했지만 원격 격리 인수는 별도이며 아래 과거 기록을 새 이미지 배포 완료로 해석하지 않는다. [이관 기록](BOOT_4_MIGRATION.md), [현재 진행](PROGRESS.md)을 우선한다.
 
 14단계 최신 백업(2026-10-05): 중지된 PG/Redis/Kafka 데이터 archive 4개 생성·비공개 S3 외부 보관·재다운로드/내부 checksum 확인을 완료했다. 실제 저장소 격리 복원·새 이미지/기존 데이터 호환성·복귀 인수는 남는다. [정확한 경로/결과](PROGRESS.md)를 따른다. 파일을 검증용 폴더에 푼 것을 서비스 복원으로 취급하지 않는다.
@@ -97,7 +107,7 @@ FDS는 Redis에서 Sliding Window를 집계하고, 탐지된 규칙별로 FraudA
 
 `AFTER_COMMIT` listener는 기본적으로 발행 스레드에서 실행되어 후속 처리가 느리면 Kafka ACK와 다음 명령 처리가 지연된다. 현재 Spring의 `@TransactionalEventListener(AFTER_COMMIT)`는 `afterCompletion` 콜백 경로에서 실행되며, 그 경로의 예외는 프레임워크가 로그로 기록한다. Listener의 catch가 없으면 반드시 Consumer까지 예외가 전파되어 ACK가 실패한다고 설명하지 않는다. 호출 경로와 공식 소스는 [설계 결정](DECISIONS.md)의 이벤트 경계 절을 참고한다.
 
-Listener는 별도 Bean인 `TransferPostCommitService`로 commit된 거래와 이벤트를 REQUIRES_NEW 읽기 전용 트랜잭션에서 확인한다. 9-6부터 FDS가 활성화된 경우 `FdsProcessingService`도 호출한다. 짧은 새 트랜잭션으로 최초 처리권을 획득하고, Redis는 DB 트랜잭션 밖에서 호출하며, Alert와 최종 FDS 상태는 같은 별도 트랜잭션에서 저장한다. 서비스 밖 Listener는 런타임 예외를 업무 식별자와 함께 기록한다. 9단계 종료 통합 검증을 완료했으며 기본 비활성화는 유지한다. 상세 상태 정책과 한계는 PROGRESS·DECISIONS를 따른다.
+Listener는 별도 Bean인 `TransferPostCommitService`로 commit된 거래와 이벤트를 REQUIRES_NEW 읽기 전용 트랜잭션에서 확인한다. 9-6부터 FDS가 활성화된 경우 `FdsProcessingService`도 호출한다. 짧은 새 트랜잭션으로 최초 처리권을 획득하고, Redis는 DB 트랜잭션 밖에서 호출하며, Alert와 최종 FDS 상태는 같은 별도 트랜잭션에서 저장한다. 서비스 밖 Listener는 런타임 예외를 업무 식별자와 함께 기록한다. 저장소 기본값은 비활성이고 현재 원본 EC2에서는 FDS 집계/자동 복구를 명시적으로 활성화했다. 상세 상태 정책과 한계는 PROGRESS·DECISIONS를 따른다.
 
 Spring 인프로세스 이벤트는 내구성 있는 메시지가 아니다. DB commit 직후 JVM이 종료되면 FDS가 실행되지 않을 수 있으므로 AccountTransfer에 FDS 상태와 처리 시각을 저장하고 보정 스케줄러가 `PENDING`, `FAILED`뿐 아니라 처리 제한 시간을 넘긴 `PROCESSING` 거래도 다시 회수한다.
 
@@ -155,7 +165,7 @@ DB commit 후 offset commit 전에 장애가 발생하면 같은 메시지가 �
 
 재시도 가능한 일시 장애는 제한된 backoff로 재시도하고, 검증 실패·잔액 부족 같은 비즈니스 오류는 불필요하게 재시도하지 않는다. 최대 재시도 횟수를 넘긴 메시지는 DLT로 이동해 requestId와 오류 원인을 추적한다.
 
-재시도하지 않는 오류의 최종 처리, DLT 발행·감사 저장 실패 시 offset 정책과 중복 복구는 [설계 결정](DECISIONS.md)에 기록했다. 8-4에서 Consumer 재시도·완료 재확인·이관·ACK를 연결했다. Topic 프로비저닝과 8단계 전체 인수 검증 전이므로 기본 비활성화를 유지한다. 범위별 검증 결과는 PROGRESS를 따른다.
+재시도하지 않는 오류의 최종 처리, DLT 발행·감사 저장 실패 시 offset 정책과 중복 복구는 [설계 결정](DECISIONS.md)에 기록했다. Consumer 재시도·완료 재확인·이관·ACK와 Topic 준비/8단계 인수는 완료했다. 저장소 기본값은 비활성이고 현재 원본 EC2에서는 준비 상태 확인 후 Consumer를 명시적으로 활성화했다. 범위별 검증 결과는 PROGRESS를 따른다.
 
 ## 6. 데이터 정합성과 동시성
 
@@ -202,7 +212,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 ## 9. 기술 스택
 
 - Java 21
-- Spring Boot 4.0.8 (2026-10-19 최종 테스트 833개·이미지 high gate 통과, 새 후보 배포 인수는 별도)
+- Spring Boot 4.0.8 (2026-10-19 최종 XML 테스트 833개·20일 같은 DB 이미지 high gate·21일 원본 교체/최소 인수, 각 범위 구분)
 - Gradle 8.14.6
 - Spring Web, Validation, Data JPA, Kafka, Data Redis, Actuator
 - PostgreSQL, Flyway
@@ -233,10 +243,10 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 11 | 영속 상태 기반 Slack 알림과 실패 격리 | 완료: 자동화/프로세스 인수와 사용자 실제 채널 확인 |
 | 12 | 데모 보안·readiness/info·최소 지표/적체·성능/장애 인수 (MDC·외부 대시보드는 후속) | 합의 범위 완료: 전체 819개 + 보완 재검증 + 부하/장애 인수 |
 | 13 | Dockerfile, 이미지·의존성 검사와 GitHub Actions 이미지 파이프라인 | 완료: 로컬 819개 회귀·이미지 인수 + GitHub build/scan·SHA 산출물 확인 |
-| 14 | Nginx·EC2 배포, secret·rollback·backup/restore | 진행: 실제 기동·이체/FDS·재기동 보존·DB 복원/S3 백업 확인; 인프라 보안 보완·교체/rollback·종료 인수 대기 |
-| 15 | 상세 README, Mermaid, ADR·Runbook·성능 결과와 데모 자료 | 예정 |
+| 14 | Nginx·EC2 배포, secret·rollback·backup/restore | 합의한 개인 비공개 단일 EC2/SSM 데모 범위 완료: 후보 격리/원본 최소 인수·수동 운영/보관·고지 경계·복습 정리. 공개 배포·독립 재해 복구·무손실 downgrade 제외 |
+| 15 | 상세 README, Mermaid, ADR·Runbook·성능 결과와 데모 자료 | 다음 단계·미착수 |
 
-세부 진행 상태와 실제 검증 결과는 [PROGRESS.md](PROGRESS.md)에서 관리한다. 현재 14단계의 파일별 역할·완료 증거·남은 작업 순서와 완료 기준은 [상세 진행 정리](STAGE_14_STATUS.md)를 확인한다.
+세부 진행 상태와 실제 검증 결과는 [PROGRESS.md](PROGRESS.md)에서 관리한다. 14단계의 파일별 역할·완료 증거·합의 범위는 [상세 상태](STAGE_14_STATUS.md), 현재 실행/보관 경계는 [운영 기준](STAGE_14_OPERATIONS.md), 설계 이유와 질문은 [복습](STAGE_14_REVIEW.md)을 확인한다.
 
 ### 10.1 8단계: 오류 정책과 이체 실패 기록
 
@@ -291,15 +301,17 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 
 ### 10.6 13~14단계: 빌드 이미지와 배포
 
-13단계에서는 커밋과 연결된 이미지 생성·검사·실행 방법을 남긴다. 14단계에서는 12단계에서 정한 접근 정책을 배포에 적용하고, 재현 가능한 기동·health 확인·secret 주입·rollback·backup/restore 절차와 실행 결과를 기록한다. 단일 EC2와 단일 DB·broker의 가용성 한계도 데모 설명에 포함한다.
+13단계에서는 커밋과 연결된 이미지 생성·검사·실행 방법을 남겼다. 14단계는 12단계 접근 정책을 개인 비공개 단일 EC2/SSM 데모에 적용하고 기동·인증/상태 확인·secret 주입·선택 복원·교체/복귀 경계와 실제 결과를 기록해 2026-10-21 합의 범위를 마무리했다. [현재 배포 안내](EC2_DEPLOYMENT.md), [수동 운영·보관 기준](STAGE_14_OPERATIONS.md), [면접 복습](STAGE_14_REVIEW.md)을 따른다. 단일 EC2와 단일 DB/broker의 가용성 한계를 유지한다.
 
-14단계는 도메인 없이 SSM 터널로 접속하는 단일 EC2 데모로 착수했다. [EC2 배포 안내](EC2_DEPLOYMENT.md)에 Compose/Nginx·파일 비밀 주입·영속 저장과 미완료 인수를 기록한다. 2026-10-04 사용자 EC2/SSM에서 health/readiness·역할 접근·migration·Topic/처리 활성화·실제 이체/중복·빈도 Alert·FDS 완료·정상 재기동 보존과 DB 백업/같은 서버의 별도 DB 복원 기준값 일치를 확인했다. PC SSM 포워딩/익명 health와 비공개 S3 백업 암호화·재다운로드 무결성/형식도 확인했다. 알림은 비활성화 상태다. 독립 서버 복구·보관/정리 정책·이미지/운영 보완 인수는 남아 있으며 공개 HTTPS 배포 완료를 뜻하지 않는다.
+원본에는 검증한 새 이미지 5개와 기존 6개 volume을 연결해 처리 비활성 기동/선택 기준값을 먼저 확인하고 Consumer/FDS 집계/자동 복구만 켰다. 동일 1000원 두 요청은 신규 거래 8 한 건·잔액 983000/17000·Kafka group 11/11/lag 0·DLT 0으로 끝났다. 원본 FDS는 초기 이력 부족 FAILED이며, 최종 후보의 빈도/FDS 완료·DLT·정상 재기동은 앞선 격리 인수다. 교체 전 77M/기존 외부 백업의 7거래와 현재 8거래를 구분한다. 숫자 보관 기간·자동 lifecycle/삭제·예산 알림은 미결정/미실행이고 자료 보존·변경 전 수동 검토를 기준으로 둔다. 전체 법률/공개 재배포 승인·공개 HTTPS·독립 재해 복구·무손실 downgrade는 완료하지 않았다.
 
-14단계 초기 배포 앱 archive/인프라 digest 검사에서 앱은 high gate를 통과했지만 인프라 4개와 후속 공식 후보 7개는 실패했다. 이후 pcre2/OpenSSL·zlib backport와 Kafka 4.2.2 OS/JRE·Java 의존성 보완을 구현해 현재 로컬 후보 4개 모두 Critical/High 0/0으로 통과했다. 후보 Compose/manifest/preflight·빠른 단위 확인과 교체/복귀 계획도 작성했다. [배포 이미지 검사](STAGE_14_IMAGE_SCAN.md)에 실패/보완 과정·hash·판정 한계를 보존한다. 다음은 유지보수/라이선스 인수와 clean 앱/최종 전달 묶음이며, 백업/격리 사본·실제 호환성/rollback·EC2 교체와 단계 종료 검증은 미완료다. ignore/gate를 임의 완화하지 않으며 새 후보가 실제 EC2에 적용됐다고 표시하지 않는다.
+초기 배포/검사 이력(2026-10-04~05): 사용자 EC2에서 대표 이체/FDS·정상 재기동 보존·DB 별도 복원·PC SSM 익명 health와 비공개 S3 무결성을 확인했다. 당시 인프라 4개와 공식 패치 후보의 high gate 실패는 이후 보완했다. Boot 4 이관/같은 계열 패치 후 최종 XML 833개·정확한 코드 커밋 CI와 10월 20일 같은 DB의 후보 5개 Critical/High 0/0을 확인했다. [배포 이미지 검사](STAGE_14_IMAGE_SCAN.md)에 최초 실패·낮은 경고·자체 패키지 인식 한계를 남기며 scanner 통과를 영구 보안/법적 승인으로 해석하지 않는다. 새 원본 적용은 위 10월 21일 결과이고 과거 미완료 표현은 당시 이력이다.
 
-2026-10-04 [13단계 이미지 구성](CONTAINER_IMAGE.md)·[격리 실행](CONTAINER_RUN.md)·[CI build/scan 설정](IMAGE_CI.md)을 작성하고 로컬·원격 CI 인수를 완료했다. 최초 보안 검사 실패 후 라이브러리 패치를 적용하고 OS 판정을 대조했다. 전체 회귀 819개·이미지 실행·갱신된 DB의 Linux gate(Critical/High 0)를 통과했으며 [인수 기록](STAGE_13_ACCEPTANCE.md)과 [면접 복습](STAGE_13_REVIEW.md)에 근거·한계를 남겼다. 코드 커밋 5851f2b의 원격 CI/SHA 산출물 확인도 완료했다. Medium 이하 경고는 남아 있고 registry 게시·배포는 실행하지 않았다. 14단계의 TLS/방화벽/백업·복구는 별도 결정·검증한다.
+13단계 완료 이력(2026-10-04): [이미지 구성](CONTAINER_IMAGE.md)·[격리 실행](CONTAINER_RUN.md)·[CI build/scan](IMAGE_CI.md)과 로컬/원격 CI 인수를 완료했다. 당시 전체 회귀 819개·이미지 실행·Linux gate와 커밋 5851f2b의 결과는 [인수 기록](STAGE_13_ACCEPTANCE.md)·[복습](STAGE_13_REVIEW.md)에 보존한다. 당시 registry 게시/배포 미실행과 이번 14단계의 제한된 원본 적용을 구분한다.
 
 ### 10.7 15단계: 취업 포트폴리오 전달 자료
+
+- 2026-10-21 사용자 요청으로 기존 서버에 작은 정적 데모 UI를 추가했다. 별도 프런트엔드 서비스·새 업무 API는 만들지 않고 [DEMO_UI](DEMO_UI.md)의 범위로 제한한다. 로컬 빠른 검증과 실제 배포/전체 인수를 구분한다.
 
 - README 첫 화면에서 목적·현재 기능·대표 검증 결과·실행 방법을 확인할 수 있도록 요약하고 상세 작업 이력은 `PROGRESS.md`로 연결한다.
 - 중복 이체 방어, 부분 실패 rollback, 후속 처리·복구 중 대표 사례를 골라 문제 → 대안 → 선택 이유 → 검증 결과 → 남은 한계로 설명한다.
@@ -312,7 +324,9 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 
 ## 11. 현재 구현 상태
 
-2026-09-28 현재 10단계를 완료하고 전체 clean build에서 58개 클래스·563개 테스트, 별도 실제 프로세스 인수 4개 묶음을 통과했다. 복구·조회·제한된 수동 실행과 면접 복습을 포함한다. 기본 Consumer/FDS는 비활성화이며 검증 한계는 위 10.3절을 따른다. 아래는 이전 단계의 구현 이력이며 최신 완료 근거는 PROGRESS를 따른다.
+2026-10-21 현재 1~14단계의 합의 범위를 마무리했으며 API·Settlement·Kafka 오류 복구·FDS 집계/복구·Slack 알림·역할 보안·관측과 컨테이너/단일 EC2 배포를 구현했다. 원본 실행의 Consumer/FDS 집계/자동 복구는 활성이고 알림/수동 기능은 비활성이다. 최신 완료 근거와 한계는 PROGRESS를 따른다.
+
+아래 목록은 7단계 무렵까지의 구조와 후속 구현 이력을 보존한 것으로 현재 전체 기능 목록이 아니다. 2026-09-28의 10단계 clean build 58개 클래스·563개 및 프로세스 인수 4개 묶음은 당시 결과이며 Boot 4 최종 XML 833개에 합산하지 않는다. 저장소의 기본 비활성 설정과 명시적으로 활성화한 원본 EC2 운영값도 구분한다.
 
 2026-09-17에는 아래 7단계 처리 흐름 위에 오류 분류기·메시지별 재시도 판단 코드를 작성하고 관련 단위 테스트 73개를 통과했다. 2026-09-21에는 8-3 AuditLog 멱등 저장/조회와 관련 단위·PostgreSQL 테스트 45개를 통과했다. 당시에는 Consumer에 연결하지 않았다.
 
@@ -363,7 +377,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 - 후속 처리 런타임 예외를 Listener 경계에서 기록하고 이미 완료된 Settlement로 전파하지 않는 예외 격리
 - 후속 처리 mock 예외에도 완료 거래·FDS `PENDING`·잔액·offset commit과 후속 서비스 1회 호출을 확인하도록 강화한 Kafka Consumer 통합 테스트 시나리오
 
-Testcontainers 환경에서는 실제 Kafka에서 Settlement와 PostgreSQL까지의 정상 경로, 동시 이체 정합성과 후속 처리 실패 시의 Settlement·offset 격리를 검증했다. 실패 재시도와 DLT를 아직 구성하지 않았으므로 로컬·운영 애플리케이션 Consumer는 기본 비활성화되어 있으며, `AFTER_COMMIT` 후속 처리는 현재 commit된 거래와 이벤트의 일치 여부까지만 확인한다. 실제 FDS와 Slack은 아직 구현하지 않았다.
+7단계 당시 Testcontainers에서는 실제 Kafka→Settlement/PostgreSQL·동시 정합성과 후속 처리 실패 격리까지 검증했다. 당시 미구현이던 Retry/DLT·FDS·Slack은 이후 8~11단계에서 구현/검증했으며, 이 역사적 목록을 현재 미구현 상태로 해석하지 않는다.
 
 ## 12. 현재 구조의 한계
 
@@ -371,9 +385,9 @@ Testcontainers 환경에서는 실제 Kafka에서 Settlement와 PostgreSQL까지
 - Spring 인프로세스 이벤트는 내구성이 없다.
 - FDS 보정 스케줄러는 단일 애플리케이션 인스턴스를 전제로 한다.
 - API의 Kafka 발행 성공과 클라이언트 응답 수신 사이에는 요청 유실로 보일 수 있는 구간이 있다.
-- 현재 이체 요청은 `202 Accepted` 이후 처리 결과를 조회하는 API를 제공하지 않는다.
+- 이체 결과 조회 API를 제공하지만 접수 직후 404는 실패 확정이 아니다. 메시지 실패와 이체/FDS 결과를 구분하며 202만으로 완료를 보장하지 않는다.
 - Redis와 PostgreSQL 사이에 분산 트랜잭션이 없다.
-- Slack 알림은 아직 미구현이다. 최종 목표는 영속 상태 기반 제한 재시도이며 외부 전송 성공과 DB 상태 기록을 원자적으로 묶을 수 없어 중복 가능성이 남는다. 구체적인 전달·복구 정책은 11단계에서 확정한다.
+- Slack 알림은 영속 상태 기반 제한 재시도로 구현했다. 외부 전송 성공과 DB 상태 기록을 원자적으로 묶지 못해 중복 가능성이 남고 현재 EC2에서는 비활성이다. 이번 원본 인수에서 실제 Slack을 재발송하지 않았다.
 - 단일 EC2 구성은 고가용성을 제공하지 않는다.
 
 ## 13. 향후 확장 방향
