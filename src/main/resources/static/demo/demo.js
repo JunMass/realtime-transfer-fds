@@ -3,6 +3,7 @@
   const core = window.FdsDemo;
   const $ = id => document.getElementById(id);
   const accounts = new Map();
+  const accountRequests = new Map();
   const controllers = new Set();
   let token = '', connected = false, writing = false, epoch = 0;
   let lastCommand = null, pollVersion = 0, pollTimer = null, polling = false;
@@ -53,7 +54,7 @@
     controllers.forEach(controller => controller.abort());
     controllers.clear(); token = ''; connected = false; connectionBusy = false;
     writing = false; lastCommand = null; stopPoll('조회 대기');
-    $('token').value = ''; accounts.clear(); renderAccounts(); clearResult();
+    $('token').value = ''; accounts.clear(); accountRequests.clear(); renderAccounts(); clearResult();
     $('request-id').value = '';
     ['readiness', 'consumer', 'fds-enabled'].forEach(id => { $(id).textContent = '미확인'; $(id).className = ''; });
     $('backlog').textContent = '—'; $('connection-status').textContent = '토큰을 입력해 시작하세요.';
@@ -123,12 +124,24 @@
   async function loadAccount(id) {
     const key = core.id(id);
     const currentEpoch = epoch;
+    // Lookup, refresh and post-transfer refresh share one latest request per account.
+    const request = {};
+    accountRequests.set(key, request);
+    const isCurrent = () => currentEpoch === epoch && accountRequests.get(key) === request;
     try {
       const response = await api('/api/accounts/' + key);
+      if (!isCurrent()) return;
       if (core.id(response.data.id) !== key) throw new Error('조회한 ID와 계좌 응답이 일치하지 않습니다.');
       rememberAccount(response.data); return response.data;
     }
-    catch (error) { if (currentEpoch === epoch && accounts.has(key)) { accounts.get(key).stale = true; renderAccounts(); } throw error; }
+    catch (error) {
+      // Superseded failures must not mark a newer balance stale or report an error.
+      if (!isCurrent()) return;
+      if (accounts.has(key)) { accounts.get(key).stale = true; renderAccounts(); }
+      throw error;
+    } finally {
+      if (isCurrent()) accountRequests.delete(key);
+    }
   }
   async function balances() {
     const currentEpoch = epoch;
@@ -248,7 +261,7 @@
   $('disconnect-button').addEventListener('click', () => { clearSession(); notice('연결을 해제하고 토큰과 조회 기록을 지웠습니다. 이미 전송한 요청은 취소되지 않습니다.'); });
   $('lookup-form').addEventListener('submit', async event => {
     event.preventDefault(); if (!connected) return; const currentEpoch = epoch;
-    try { const account = await loadAccount($('account-id').value); if (currentEpoch === epoch) notice(`계좌 ${account.id}의 잔액을 조회했습니다.`, 'success'); }
+    try { const account = await loadAccount($('account-id').value); if (currentEpoch === epoch && account) notice(`계좌 ${account.id}의 잔액을 조회했습니다.`, 'success'); }
     catch (error) { if (currentEpoch === epoch) report(error); }
   });
   $('create-form').addEventListener('submit', async event => {

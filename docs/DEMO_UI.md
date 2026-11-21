@@ -45,6 +45,7 @@ Consumer/FDS가 비활성이면 화면에 표시한다. 이 화면은 운영 설
 
 ## 응답 해석과 안전 경계
 
+- 같은 계좌의 조회·전체 새로고침·이체 후 잔액 갱신이 겹치면 마지막으로 시작한 조회만 반영한다. 이전 요청의 늦은 성공/실패는 잔액·갱신 실패 표시·알림을 바꾸지 않는다. 최신 조회가 실패하면 기존 잔액을 이전 값으로 표시하며, 오래된 성공 응답으로 실패를 숨기지 않는다. 다른 계좌의 조회는 서로 취소하지 않는다. 이 규칙은 화면 요청 순서에 관한 것으로 DB의 절대 최신 잔액을 보장하지 않는다.
 - 202는 접수이며 이체 완료가 아니다. 결과는 2초 간격으로 순차 조회하고 약 60초 후 중단한다(진행 중인 개별 요청 제한 12초). POST는 자동 재시도하지 않는다.
 - POST 503/응답 유실은 실패 확정이 아니다. 동일 UUID로 GET만 진행한다. GET 404는 결과 미확인, 503은 조회 일시 불가이며 잔액 0이나 이체 실패로 표시하지 않는다.
 - 이체 COMPLETED와 FDS 상태를 분리한다. `FDS_INSUFFICIENT_HISTORY`는 관측 이력 부족이며 이미 완료한 이체의 rollback이나 해당 거래의 자동 재평가를 뜻하지 않는다. FDS COMPLETED도 안전한 거래 판정과 다르다.
@@ -55,12 +56,14 @@ Consumer/FDS가 비활성이면 화면에 표시한다. 이 화면은 운영 설
 
 ## 확인한 범위
 
+- 2026-11-02: Node 24에서 아래 CI와 같은 명령으로 순수 로직 8개·UI 응답 순서 회귀 6개, 총 14개 통과. UI 회귀는 실제 `demo.js`의 이벤트 처리기를 합성 DOM/fetch로 검증하며 실제 브라우저/서버 인수와 구분한다. CI build job에도 두 파일을 연결했으나 원격 CI 성공은 아직 확인하지 않았다. 아래 10월 21일 결과는 당시 기록이다.
 - Node 순수 로직 테스트 8개: Long/금액 정밀도, 입력 검증, JSON escaping, 이체/FDS 독립 해석.
 - 빠른 Spring MVC/보안 테스트 31개: 공개 정적 파일, CSP, 나머지 경로/메서드 거절, 기존 API 역할 계약. Docker/Testcontainers는 실행하지 않았다.
 - 설치된 Chromium + 로컬 **합성 HTTP 응답** 브라우저 검사: 계좌 생성/조회, 고정 중복 본문, 503→404→완료 조회(자동 POST 없음), 조회 중단, 미확인 상태, READER 쓰기 거절, 토큰 비저장, 390px 모바일 가로 넘침 없음. 1440px/390px 스크린샷도 확인했다. 실제 DB/Kafka/Slack end-to-end 증거는 아니다.
 
 ```powershell
-node --test scripts/demo-core.test.cjs
+node --check src/main/resources/static/demo/demo.js
+node --test scripts/demo-core.test.cjs scripts/demo-ui.test.cjs
 .\scripts\Invoke-LocalGradle.ps1 test --tests 'com.example.realtime.security.DemoSecurityMvcTest' --tests 'com.example.realtime.security.MvcSecuritySurfaceTest' --tests 'com.example.realtime.security.DemoSecurityConfigurationTest' --console=plain
 ```
 

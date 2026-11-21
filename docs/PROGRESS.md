@@ -1,5 +1,44 @@
 # 진행 상태
 
+## 현재 C 드라이브 PC 로컬 데모 기동 — 2026-11-03
+
+사용자 요청으로 11월 2일의 환경 준비를 이어서 실제 수동 테스트가 가능한 로컬 서버를 기동했다. 저장소는 `C:\Users\jws02\project\realtime-transfer-fds`, 실행기 기본 캐시는 옆 `realtime-transfer-fds-cache`다. 기존 D 드라이브 PC의 경로·데이터 관측 기록과 구분한다.
+
+- 11월 2일 WSL 설치와 Docker 준비 후 `.env.example`에서 미추적 `.env`를 만들고 `Start-LocalDemo.ps1 -CreateCredentials -PrepareOnly`로 역할별 토큰을 저장소 밖 `C:\Users\jws02\project\realtime-transfer-fds-cache\local-demo-credentials`에 준비했다. 원문 토큰은 출력하지 않았다. `docker compose up -d --wait --wait-timeout 180 postgres redis kafka`와 Topic 초기화가 성공했다.
+- 11월 3일 재개 시 Docker 엔진과 웹 서버가 꺼져 있었다. 직접 시작한 Docker가 `sailor-ingest.sock` 접근 오류로 종료되어 `docker desktop stop --force --timeout 15` 후 Windows 탐색기 경로로 다시 실행했다. 이후 Engine 29.7.2 정상 연결을 확인했다. 이 관측만으로 영구 해결을 보장하지 않는다. 소켓/volume 삭제·공장 초기화·설정 초기화는 하지 않았다.
+- `docker compose up -d --wait --wait-timeout 90 postgres redis kafka`: 세 서비스 healthy. `Initialize-KafkaTopics.ps1 -CheckOnly`: 원본/DLT 각각 3 partitions, 보존 설정 일치. 활성화 전 두 Topic의 모든 latest offset=0, 소비자 그룹 없음, Redis DBSIZE=0을 확인했다.
+- PostgreSQL 읽기 전용 조회에서 account/account_transfer/audit_log/fraud_alert/transfer_message_state/fds_manual_recovery 모두 0건, Flyway V1~V6 성공을 확인했다. 기존 데이터 삭제·초기화는 하지 않았다.
+- Java는 기존 `.gradle/verification-jdk/jdk-21.0.12.1+1`을 현재 실행 프로세스의 JAVA_HOME으로만 사용했다. `Invoke-LocalGradle.ps1 --version`은 Gradle 8.14.6/Java 21 확인, `Invoke-LocalGradle.ps1 compileJava --console=plain`은 BUILD SUCCESSFUL(24초, compileJava UP-TO-DATE)이다. 사용자·시스템 환경변수는 바꾸지 않았다.
+- 수동 가이드 1-4의 경로를 이 PC에 맞춰 토큰 해시를 프로세스 환경에 주입하고 `Invoke-LocalGradle.ps1 bootRun` 실행. Consumer/FDS 집계/자동 복구만 true, 알림/dispatch/수동 기능은 false다. `Start-LocalDemo.ps1`의 기본 비활성 실행 동작은 변경하지 않았다.
+- 실제 GET 확인: `/demo/index.html` HTTP 200, 제공되는 `demo.js`에 최근 계좌 요청 순서 보완 포함. READER/OPERATOR 각각 인증 readiness UP, Consumer RUNNING, FDS 집계/자동 복구 true, 알림/dispatch false. 최초 관측의 recoveryState는 NEVER_RUN으로, 복구 스캔 성공 증거로 해석하지 않는다. 127.0.0.1:8080에서 서버를 실행 중으로 남겼다(관측 PID 1588; 재기동 시 달라짐).
+
+다음은 사용자의 [수동 가이드](LOCAL_DEMO_TEST_GUIDE.md) 시나리오 실행이다. 현재 서버가 살아 있으면 서버 준비를 반복하지 않고 2절부터 시작한다. 이 PC의 토큰 복사는 다음 명령을 사용한다.
+
+```powershell
+Get-Content -Raw 'C:\Users\jws02\project\realtime-transfer-fds-cache\local-demo-credentials\operator.token' | Set-Clipboard
+```
+
+이번 확인은 환경 준비·서버 기동·읽기 전용 연결 점검이다. 실제 계좌/이체 POST·사용자 웹 시나리오·FDS 탐지·Slack 발송·Testcontainers/전체 clean build·EC2 변경·커밋/푸시는 하지 않았다. 이전 UI/CI 보완 변경은 보존했고 15단계 완료로 표시하지 않는다. 문서 기록에는 `git diff --check`와 상대 링크 검사를 적용한다.
+
+## 15단계 UI 응답 순서·JavaScript CI 보완 — 2026-11-02
+
+사용자 요청으로 아래 10월 27일 점검의 P2 두 건을 수정했다. 같은 계좌의 조회·전체 잔액 새로고침·이체 후 갱신이 공유하는 요청 식별자를 두고, 마지막으로 시작한 요청만 잔액·갱신 실패 표시·알림에 반영한다. 오래된 성공과 실패는 모두 무시하고, 계좌별 요청은 독립적으로 처리한다. 연결 해제 시 요청 식별자도 비우며 기존 인증 epoch 검사도 유지한다. 이는 화면 요청 순서 보호이며 DB 시점의 최신 잔액 보장이나 이체 동시성 정책 변경은 아니다.
+
+실제 `demo.js`를 Node VM에서 합성 DOM/fetch와 실행하는 `scripts/demo-ui.test.cjs`를 추가했다. 기존 코드에서 6개 중 4개 실패로 재현한 뒤 수정 후 6개 모두 통과했다. 오래된 성공/실패, 최신 실패 뒤 오래된 성공, 다른 계좌의 동시 조회, 전체 새로고침과 개별 조회의 경합, 재연결 후 이전 응답을 검증한다. 실제 브라우저·네트워크·DB 호출은 없다.
+
+CI build job에 Node 24 준비와 JS 구문/테스트 단계를 Gradle 실행 전에 연결했다. 기존 순수 로직 8개와 신규 UI 6개를 모두 실행하며 실패 시 build job과 이에 의존하는 image job의 성공을 막는다. 별도 npm 의존성·브라우저 설치는 필요 없다. 설정은 [setup-node 공식 사용법](https://github.com/actions/setup-node)에 따라 `actions/setup-node@v7`, `package-manager-cache: false`를 사용한다. 원격 CI 실행 결과는 아직 확인하지 않았다.
+
+검증 명령 및 결과:
+
+- `node --version`: v24.22.1.
+- 수정 전 `node --test scripts/demo-ui.test.cjs`: 6개 중 성공 2·실패 4. 응답 역전과 오래된 실패 표시를 재현했다.
+- 수정 후 `node --check src/main/resources/static/demo/demo.js`: 성공.
+- `node --test scripts/demo-core.test.cjs scripts/demo-ui.test.cjs`: 14개 성공, 실패·취소·건너뜀 0.
+- `git diff --check` 및 변경 문서 상대 파일 링크 확인: 성공.
+- Java 코드·API 계약 변경이 없어 Gradle 컴파일/테스트는 실행하지 않았다. Docker/Testcontainers·전체 clean build·실제 웹 수동 검사·EC2 변경·커밋/푸시도 수행하지 않았다. 소단계 JS 보완이며 15단계 전체 완료는 아니다.
+
+다음 작업은 이 PC의 로컬 환경을 확인한 뒤 사용자 웹 수동 결과를 수집·반영하고, 단계 종료 시 최종 검증을 수행하는 것이다. 아래 두 P2의 미수정 표현은 보완 전 점검/게시 이력으로 보존한다.
+
 ## 현재 작업 Git 게시 준비 — 2026-11-02
 
 사용자 요청으로 14단계 운영/인수 기록, 로컬 데모 UI와 선택 검사, 수동 가이드, 15단계 설명 자료/PDF 초안을 함께 커밋·푸시할 대상으로 확인했다. 원격 fetch 후 HEAD와 origin/main은 같은 a64d48e로 앞섬/뒤처짐 0이다. 변경 파일 32개 및 PDF 텍스트의 제한된 비밀값 패턴 검사에서 일치가 없었고 `git diff --check`를 확인했다. 비밀 토큰/.env/덤프/캐시 파일은 게시 대상에 없다.
