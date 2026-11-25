@@ -55,12 +55,14 @@ Consumer/FDS가 비활성이면 화면에 표시한다. 이 화면은 운영 설
 
 ## 확인한 범위
 
-- Node 순수 로직 테스트 8개: Long/금액 정밀도, 입력 검증, JSON escaping, 이체/FDS 독립 해석.
+- Node 순수 로직 테스트 8개: Long/금액 정밀도, 입력 검증, JSON escaping, 이체/FDS 독립 해석. 2026-11-30에 계좌별 요청 순번 테스트 1개를 추가해 9개다.
+- 2026-11-30 화면 로직 테스트 3개(`scripts/demo-ui.test.cjs`): 실제 `demo.js`를 Node VM의 합성 DOM/응답 순서 제어 fetch로 실행해, 같은 계좌의 이전 조회 응답이나 늦은 실패가 최신 잔액을 덮어쓰거나 갱신 실패로 바꾸지 않는지 확인한다. 브라우저·서버·네트워크를 쓰지 않는다.
+- 두 Node 테스트 파일은 GitHub Actions `demo-js` job에서도 실행되며 이미지 검사는 이 job과 Java build가 모두 성공해야 시작한다.
 - 빠른 Spring MVC/보안 테스트 31개: 공개 정적 파일, CSP, 나머지 경로/메서드 거절, 기존 API 역할 계약. Docker/Testcontainers는 실행하지 않았다.
 - 설치된 Chromium + 로컬 **합성 HTTP 응답** 브라우저 검사: 계좌 생성/조회, 고정 중복 본문, 503→404→완료 조회(자동 POST 없음), 조회 중단, 미확인 상태, READER 쓰기 거절, 토큰 비저장, 390px 모바일 가로 넘침 없음. 1440px/390px 스크린샷도 확인했다. 실제 DB/Kafka/Slack end-to-end 증거는 아니다.
 
 ```powershell
-node --test scripts/demo-core.test.cjs
+node --test scripts/demo-core.test.cjs scripts/demo-ui.test.cjs
 .\scripts\Invoke-LocalGradle.ps1 test --tests 'com.example.realtime.security.DemoSecurityMvcTest' --tests 'com.example.realtime.security.MvcSecuritySurfaceTest' --tests 'com.example.realtime.security.DemoSecurityConfigurationTest' --console=plain
 ```
 

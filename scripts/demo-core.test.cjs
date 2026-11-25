@@ -56,6 +56,18 @@ test('settlement success is not confused with FDS history failure or an alert', 
   assert.match(view.explanation, /관측 이력이 부족/);
   assert.equal(core.result({ requestId: uuid, transferStatus: 'COMPLETED', fds: { status: 'PENDING' } }, uuid).done, false);
 });
+test('per-key request order lets only the most recently started request update the screen', () => {
+  const order = core.latestTracker();
+  const older = order.begin('1'), newer = order.begin('1'), other = order.begin('2');
+  assert.equal(order.isLatest('1', older), false);
+  assert.equal(order.isLatest('1', newer), true);
+  assert.equal(order.isLatest('2', other), true);
+  order.clear();
+  assert.equal(order.isLatest('1', newer), false);
+  const fresh = order.begin('1');
+  assert.ok(fresh > newer, 'tickets must not repeat after a reset');
+  assert.equal(order.isLatest('1', newer), false);
+});
 test('message failure stays request-unknown and mismatched responses are rejected', () => {
   const view = core.result({ requestId: uuid, transferStatus: 'UNKNOWN',
     messageFailure: { scope: 'MESSAGE', code: 'INSUFFICIENT_BALANCE' } }, uuid);

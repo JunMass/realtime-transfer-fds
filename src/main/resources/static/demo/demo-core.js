@@ -75,5 +75,16 @@
     return { transfer: '결과 미확인', fds: '미확인', fdsState: 'UNKNOWN', done: false,
       explanation: '아직 처리 결과를 확정할 수 없습니다. 같은 requestId로 다시 조회하세요.' };
   }
-  return { id, money, requestId, transfer, account, parseJson, formatMoney, result };
+  // Responses can arrive in any order. Per key, only the most recently started request may change the
+  // screen. Tickets keep increasing across clear() so a request from before a reset never matches again.
+  function latestTracker() {
+    const latest = new Map();
+    let next = 0;
+    return Object.freeze({
+      begin(key) { next += 1; latest.set(key, next); return next; },
+      isLatest(key, ticket) { return latest.get(key) === ticket; },
+      clear() { latest.clear(); }
+    });
+  }
+  return { id, money, requestId, transfer, account, parseJson, formatMoney, result, latestTracker };
 }));

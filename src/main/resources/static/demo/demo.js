@@ -3,6 +3,7 @@
   const core = window.FdsDemo;
   const $ = id => document.getElementById(id);
   const accounts = new Map();
+  const accountOrder = core.latestTracker();
   const controllers = new Set();
   let token = '', connected = false, writing = false, epoch = 0;
   let lastCommand = null, pollVersion = 0, pollTimer = null, polling = false;
@@ -53,7 +54,7 @@
     controllers.forEach(controller => controller.abort());
     controllers.clear(); token = ''; connected = false; connectionBusy = false;
     writing = false; lastCommand = null; stopPoll('조회 대기');
-    $('token').value = ''; accounts.clear(); renderAccounts(); clearResult();
+    $('token').value = ''; accounts.clear(); accountOrder.clear(); renderAccounts(); clearResult();
     $('request-id').value = '';
     ['readiness', 'consumer', 'fds-enabled'].forEach(id => { $(id).textContent = '미확인'; $(id).className = ''; });
     $('backlog').textContent = '—'; $('connection-status').textContent = '토큰을 입력해 시작하세요.';
@@ -122,13 +123,18 @@
   }
   async function loadAccount(id) {
     const key = core.id(id);
-    const currentEpoch = epoch;
+    const currentEpoch = epoch, ticket = accountOrder.begin(key);
     try {
       const response = await api('/api/accounts/' + key);
       if (core.id(response.data.id) !== key) throw new Error('조회한 ID와 계좌 응답이 일치하지 않습니다.');
-      rememberAccount(response.data); return response.data;
+      // A slower answer to an older lookup must not replace a newer balance on screen.
+      if (accountOrder.isLatest(key, ticket)) rememberAccount(response.data);
+      return response.data;
     }
-    catch (error) { if (currentEpoch === epoch && accounts.has(key)) { accounts.get(key).stale = true; renderAccounts(); } throw error; }
+    catch (error) {
+      if (currentEpoch === epoch && accountOrder.isLatest(key, ticket) && accounts.has(key)) { accounts.get(key).stale = true; renderAccounts(); }
+      throw error;
+    }
   }
   async function balances() {
     const currentEpoch = epoch;
@@ -259,6 +265,8 @@
       const response = await api('/api/accounts', { method: 'POST', body });
       if (currentEpoch !== epoch) return;
       if (response.status !== 201) throw new Error('계좌 생성 응답을 확인할 수 없습니다. 자동 재전송하지 않았습니다.');
+      // The creation response is the newest observation; an earlier lookup of the same ID must not override it.
+      accountOrder.begin(core.id(response.data.id));
       rememberAccount(response.data);
       if (!$('source-id').value) $('source-id').value = response.data.id;
       else if (!$('target-id').value && $('source-id').value !== response.data.id) $('target-id').value = response.data.id;

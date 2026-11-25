@@ -7,9 +7,10 @@
 [기존 CI](../.github/workflows/ci.yml)의 main push/PR 조건을 유지한다.
 
 1. `build`: 기존 Java 21 `./gradlew clean build --no-daemon` 테스트를 그대로 수행한다.
-2. `image`: `needs: build`로 앞 작업 성공 시에만 Linux amd64 앱 이미지를 빌드한다. Dockerfile 안에서는 테스트를 중복 실행하지 않는다.
-3. runner 로컬의 `realtime-transfer-fds:sha-<GITHUB_SHA>`를 Grype로 검사한다. `docker:` source로 지정하여 같은 이름의 원격 이미지를 대신 검사하지 않는다.
-4. 성공/실패와 관계없이 생성된 검사 증거를 artifact로 14일 보관한다. 취약점/검사 오류로 실패한 job을 업로드 성공으로 통과시키지 않는다.
+2. `demo-js`(2026-11-30 추가): Node 22로 데모 UI의 `scripts/demo-core.test.cjs`·`scripts/demo-ui.test.cjs`를 실행한다. Gradle 밖의 JS 회귀를 잡기 위한 job이며 브라우저 검사는 포함하지 않는다.
+3. `image`: `needs: [build, demo-js]`로 두 작업이 모두 성공해야 Linux amd64 앱 이미지를 빌드한다. Dockerfile 안에서는 테스트를 중복 실행하지 않는다.
+4. runner 로컬의 `realtime-transfer-fds:sha-<GITHUB_SHA>`를 Grype로 검사한다. `docker:` source로 지정하여 같은 이름의 원격 이미지를 대신 검사하지 않는다.
+5. 성공/실패와 관계없이 생성된 검사 증거를 artifact로 14일 보관한다. 취약점/검사 오류로 실패한 job을 업로드 성공으로 통과시키지 않는다.
 
 PR의 `GITHUB_SHA`는 기본 checkout이 사용하는 합성 merge commit일 수 있다. PR head SHA로 표시하지 않는다. 두 job은 같은 workflow revision을 사용하지만 컨테이너 안에서 JAR를 다시 빌드하므로 테스트 job의 JAR와 바이트 단위 동일성을 보증하지 않는다.
 

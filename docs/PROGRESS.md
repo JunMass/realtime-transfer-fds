@@ -37,6 +37,27 @@ PR #3(아래 최소 패치)의 CI 결과: build 통과(9분 28초), 이미지 �
 - 실행하지 않음: 로컬 통합 테스트·전체 clean build, Docker build·scan, EC2 변경.
 
 남은 것: PR CI 결과 확인. Ubuntu 패키지가 남으면 대응을 별도로 정한다. 통과하면 main에 fast-forward 병합한 뒤 PR #2를 rebase·재검사·병합한다. EC2에서 실행 중인 기존 이미지(c382011)도 같은 취약점을 가질 수 있지만 이번 범위에서 재배포하지 않는다.
+## 15단계 P2 두 건 보완 — 2026-11-30
+
+작업 당시 PC 시계 오류(실제보다 약 5일 늦음)로 2026-11-25로 적었던 날짜를 2026-11-30으로 정정했다. PR #2 CI 실행 기록이 2026-11-30이다. 위 보안 패치보다 먼저 한 작업이며, 보안 패치 브랜치 위로 rebase했다.
+
+사용자 요청으로 2026-10-27 점검의 미수정 P2 두 건을 보완했다. 15단계 데모 UI 범위의 소단계이며 새 API·Entity·서버 코드는 바꾸지 않았다.
+
+1. **계좌 조회 응답 역전**: `demo-core.js`에 계좌 ID별 요청 순번 `latestTracker()`를 추가했다. `demo.js`는 같은 계좌에서 가장 최근에 시작한 조회의 응답만 잔액을 바꾸거나 "갱신 실패"로 표시한다. 계좌 생성 응답도 최신 관측으로 순번을 올리고, 연결 해제 때 초기화한다. 순번은 초기화 뒤에도 재사용하지 않는다. 기준은 응답 도착 순서가 아니라 요청 시작 순서다. 먼저 보낸 요청을 서버가 더 늦게 처리했다면 그 값은 버려지고, 다음 갱신 때 반영된다.
+2. **JS 테스트 CI 미연결**: `.github/workflows/ci.yml`에 Node 22 `demo-js` job을 추가하고 `image` job이 `build`와 `demo-js` 모두를 통과한 뒤에만 실행되게 했다. Gradle에는 Node 의존성을 추가하지 않았다. 브라우저 검사 `demo-browser.test.cjs`는 기존 결정대로 선택 실행으로 남긴다.
+
+회귀 테스트: 새 `scripts/demo-ui.test.cjs`가 실제 `demo.js`를 Node VM의 합성 DOM과 응답 순서를 제어하는 fetch에 올려 확인한다(브라우저·서버·네트워크 없음). 수정 전 코드에서 늦게 도착한 이전 응답이 900원을 1,000원으로 덮어쓴 것과 늦은 이전 실패가 최신 값을 stale로 바꾼 것, 두 건이 실패하는 것을 먼저 확인했다. `demo-core.test.cjs`에 순번 단위 테스트 1개를 추가했다.
+
+검증:
+
+- `node --test scripts/demo-core.test.cjs scripts/demo-ui.test.cjs`: 12개 성공(core 9, 화면 3), Node v22.12.0.
+- `node --check`로 demo.js/demo-core.js/두 테스트 스크립트 구문 확인.
+- PyYAML로 workflow를 해석해 job 3개와 `image.needs=[build, demo-js]`를 확인했다. actionlint는 설치돼 있지 않아 실행하지 않았다.
+- `git diff --check` 통과.
+
+실행하지 않은 것: Java 코드 변경이 없어 Gradle 컴파일·테스트는 생략했다. 통합 테스트·전체 clean build·브라우저 검사·이미지 scan·EC2 배포·원격 CI 실행은 하지 않았다. 새 `demo-js` job의 실제 GitHub 실행은 푸시 후에 확인해야 한다. 커밋·푸시하지 않았다.
+
+다음 작업: 사용자 웹 수동 결과 반영과 15단계 종료 검증. 15단계 전체 완료로 처리하지 않는다.
 
 ## 현재 작업 Git 게시 준비 — 2026-11-02
 
