@@ -1,5 +1,30 @@
 # 진행 상태
 
+## 앱 이미지 보안 gate 최소 패치 — 2026-11-30
+
+데모 UI P2 보완 PR #2의 CI에서 build·Demo JavaScript tests는 통과했지만 `Build and scan image`가 HIGH 이상 취약점으로 실패했다. 사용자 요청으로 원인을 확인하고 별도 브랜치 `fix/image-scan-2026-11`에서 최소 패치를 적용했다. 15단계 기능 작업이 아니라 보안 유지보수다.
+
+원인: Grype v0.118.0, 취약점 DB v6.1.10(2026-11-29T06:20:13Z 생성) 기준으로 Critical 2·High 17이 보고됐다(Medium 249·Low 52 등은 gate 대상 아님). PR #2의 변경(정적 JS·CI)과 무관한 기존 의존성·기반 이미지 항목이며 모두 수정본이 있다.
+
+| 대상 | 현재 → 조치 | 건수 |
+|---|---|---|
+| Tomcat embed core·websocket | 11.0.27 → `tomcat.version` 11.0.29 | Critical 2, High 7 |
+| snappy-java (kafka-clients 전이) | 1.1.10.7 → 관리 버전 1.1.10.9 | High 2 |
+| runtime JDK | 21.0.12.1 → 기반 이미지 갱신(21.0.13.1+2) | High 6 |
+| Ubuntu apt·libapt-pkg 2.8.3, libbrotli1 1.1.0-2build2 | 새 기반 이미지(ubuntu:noble 2026-11-10)에 수정본 포함 여부를 CI scan으로 확인 | High 4 |
+
+증거는 D 드라이브 `realtime-transfer-fds-evidence/image-scan-20261130-pr2`에 보존했다. `grype.json`과 revision(PR merge commit `9d36f2c`), image ID를 포함한다. 같은 계열 패치만 올렸고 Boot·Kafka·Java major는 바꾸지 않았다. builder 이미지는 최종 이미지에 들어가지 않아 그대로 두었다. 기반 이미지 고정 값은 [CONTAINER_IMAGE](CONTAINER_IMAGE.md)에 갱신했다.
+
+검증:
+
+- Maven Central에서 Tomcat core·el·websocket 11.0.29와 snappy-java 1.1.10.9 POM 존재를 확인했다(HTTP 200).
+- Docker Hub registry 메타데이터로 새 runtime index의 `JAVA_VERSION=jdk-21.0.13.1+2`, 생성 시각, 기반 layer를 확인했다. pull·실행하지 않았다.
+- **로컬 Gradle 의존성 해석·컴파일은 실패했다.** PC 시계가 실제보다 약 5일 늦어(로컬 2026-11-25, GitHub 서버 2026-11-30) JVM이 Maven Central 인증서(유효 시작 2026-11-27)를 "PKIX validity check failed"로 거부했다. 시스템 로그에서 `SecTimeSync.exe`가 11-30으로, 약 1분 뒤 W32Time이 다시 11-25로 시계를 바꾼 기록을 확인했다. 원인은 확정하지 못했다.
+- 사용자 결정으로 로컬 컴파일·단위 테스트 없이 PR CI(전체 clean build·테스트·이미지 scan)로 검증한다. 소단계 규칙의 로컬 빠른 검증은 이번에 실행하지 못했다.
+- 실행하지 않음: 로컬 컴파일·테스트, 통합 테스트, Docker build·scan, EC2 변경.
+
+남은 것: PR CI 결과 확인. Ubuntu 패키지가 남으면 대응을 별도로 정한다. 통과하면 main에 fast-forward 병합한 뒤 PR #2를 rebase·재검사·병합한다. EC2에서 실행 중인 기존 이미지(c382011)도 같은 취약점을 가질 수 있지만 이번 범위에서 재배포하지 않는다.
+
 ## 현재 작업 Git 게시 준비 — 2026-11-02
 
 사용자 요청으로 14단계 운영/인수 기록, 로컬 데모 UI와 선택 검사, 수동 가이드, 15단계 설명 자료/PDF 초안을 함께 커밋·푸시할 대상으로 확인했다. 원격 fetch 후 HEAD와 origin/main은 같은 a64d48e로 앞섬/뒤처짐 0이다. 변경 파일 32개 및 PDF 텍스트의 제한된 비밀값 패턴 검사에서 일치가 없었고 `git diff --check`를 확인했다. 비밀 토큰/.env/덤프/캐시 파일은 게시 대상에 없다.

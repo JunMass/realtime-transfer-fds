@@ -11,7 +11,8 @@ version = '0.0.1-SNAPSHOT'
 // into incompatible Tomcat/Netty/Jackson generations. See docs/BOOT_4_MIGRATION.md.
 // Fresh image scanning found fixes newer than Boot 4.0.8's managed patches.
 // Stay on the same families; remove these when Boot's BOM includes these fixes.
-ext['tomcat.version'] = '11.0.27'
+// 2026-11-30: 11.0.29 fixes the Grype DB 2026-11-29 Tomcat CRITICAL/HIGH findings.
+ext['tomcat.version'] = '11.0.29'
 ext['jackson-bom.version'] = '3.1.8'
 // Hibernate 7.2's built-in JSONB mapper still uses Jackson 2. Keep that runtime
 // bridge patched; HTTP/Kafka/application JSON use Boot's Jackson 3 JsonMapper.
@@ -30,9 +31,12 @@ repositories {
 
 // Kafka's transitive LZ4 dependency needs the shared-temp extraction fix.
 // Manage the existing coordinate; do not add the legacy org.lz4 artifact.
+// Kafka's transitive Snappy dependency: 1.1.10.9 fixes two HIGH findings (2026-11-30).
+// Same patch family; remove when kafka-clients brings it in by default.
 dependencyManagement {
     dependencies {
         dependency 'at.yawk.lz4:lz4-java:1.11.4'
+        dependency 'org.xerial.snappy:snappy-java:1.1.10.9'
     }
 }
 

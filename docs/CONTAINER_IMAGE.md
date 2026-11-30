@@ -69,7 +69,9 @@ Consumer/FDS/알림/운영 CLI의 기본 비활성화를 그대로 둔다. 인�
 | Docker Hub 참조 | 고정 index digest |
 | --- | --- |
 | `eclipse-temurin:21-jdk-noble` | `sha256:70898f0f893a6b772a0f29834d8b022e3ac20b6a0c33a922973cf66342ef56be` |
-| `eclipse-temurin:21-jre-noble` | `sha256:22138efd69393501fccd8176ae16b01791ed71ff801b28f0359415389b17c766` |
+| `eclipse-temurin:21-jre-noble` | `sha256:54999a956a8bf8be9af0052790a6a832bf91a62fad3199fd194c3cc28057fc62` (2026-11-30 갱신, 이전 `sha256:22138efd69393501fccd8176ae16b01791ed71ff801b28f0359415389b17c766`) |
+
+2026-11-30 runtime만 갱신했다. 새 index의 amd64 config는 `JAVA_VERSION=jdk-21.0.13.1+2`, 생성 2026-11-20, 첫 layer가 당시 `ubuntu:noble`(2026-11-10)과 같다. 최신 취약점 DB에서 JDK 21.0.12.1의 HIGH 6건이 보고되어 수정판으로 올렸다. builder는 최종 이미지에 들어가지 않아 그대로 두었다. 이번에도 registry 메타데이터만 읽었고 pull·실행·로컬 scan은 하지 않았다.
 
 PowerShell 정적 검사로 Wrapper LF, COPY 입력 존재, Gradle 프로젝트 이름/버전과 JAR 경로 일치, USER/ENTRYPOINT, 신규 파일 끝 공백을 확인했다. `git diff --check` 통과, 변경 문서 5개의 상대 링크 128개/누락 0개를 확인했다. Docker의 실제 ignore 처리·이미지 파일 내용·권한·기동·취약점 검사는 13-5에 남는다. Java 코드를 바꾸지 않아 컴파일/단위 테스트는 실행하지 않았다.
 

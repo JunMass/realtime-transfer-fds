@@ -10,7 +10,8 @@ COPY src/main/ ./src/main/
 # Tests remain a separate CI gate; no Docker socket or test containers here.
 RUN ./gradlew bootJar --no-daemon
 
-FROM eclipse-temurin:21-jre-noble@sha256:22138efd69393501fccd8176ae16b01791ed71ff801b28f0359415389b17c766 AS runtime
+# Runtime index refreshed 2026-11-30 (JAVA_VERSION=jdk-21.0.13.1+2, ubuntu:noble 2026-11-10 base).
+FROM eclipse-temurin:21-jre-noble@sha256:54999a956a8bf8be9af0052790a6a832bf91a62fad3199fd194c3cc28057fc62 AS runtime
 
 ARG VCS_REF=local-dirty
 LABEL org.opencontainers.image.title="realtime-transfer-fds" \
