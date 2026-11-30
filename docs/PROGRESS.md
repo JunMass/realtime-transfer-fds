@@ -19,9 +19,10 @@
 
 - Maven Central에서 Tomcat core·el·websocket 11.0.29와 snappy-java 1.1.10.9 POM 존재를 확인했다(HTTP 200).
 - Docker Hub registry 메타데이터로 새 runtime index의 `JAVA_VERSION=jdk-21.0.13.1+2`, 생성 시각, 기반 layer를 확인했다. pull·실행하지 않았다.
-- **로컬 Gradle 의존성 해석·컴파일은 실패했다.** PC 시계가 실제보다 약 5일 늦어(로컬 2026-11-25, GitHub 서버 2026-11-30) JVM이 Maven Central 인증서(유효 시작 2026-11-27)를 "PKIX validity check failed"로 거부했다. 시스템 로그에서 `SecTimeSync.exe`가 11-30으로, 약 1분 뒤 W32Time이 다시 11-25로 시계를 바꾼 기록을 확인했다. 원인은 확정하지 못했다.
-- 사용자 결정으로 로컬 컴파일·단위 테스트 없이 PR CI(전체 clean build·테스트·이미지 scan)로 검증한다. 소단계 규칙의 로컬 빠른 검증은 이번에 실행하지 못했다.
-- 실행하지 않음: 로컬 컴파일·테스트, 통합 테스트, Docker build·scan, EC2 변경.
+- 처음 로컬 Gradle 의존성 해석·컴파일은 실패했다. PC 시계가 실제보다 약 5일 늦어(로컬 2026-11-25, GitHub 서버 2026-11-30) JVM이 Maven Central 인증서(유효 시작 2026-11-27)를 "PKIX validity check failed"로 거부했다. 시스템 로그에서 `SecTimeSync.exe`가 11-30으로, 약 1분 뒤 W32Time이 다시 11-25로 시계를 바꾼 기록을 확인했다. 원인은 확정하지 못했다.
+- 시계가 정상(2026-11-30)으로 돌아온 뒤 D 캐시 실행기로 다시 실행했다. runtimeClasspath에서 tomcat-embed-core·el·websocket 11.0.29, snappy-java 1.1.10.9 선택을 확인했다. `compileJava compileTestJava` BUILD SUCCESSFUL(56초). DemoSecurityMvcTest·MvcSecuritySurfaceTest·DemoSecurityConfigurationTest·Lz4CompatibilityTest 4클래스 33개 성공(실패·오류·건너뜀 0), BUILD SUCCESSFUL 38초. 모두 컨테이너를 쓰지 않는 빠른 테스트다.
+- 전체 clean build·통합 테스트·이미지 scan은 PR CI에서 확인한다.
+- 실행하지 않음: 로컬 통합 테스트·전체 clean build, Docker build·scan, EC2 변경.
 
 남은 것: PR CI 결과 확인. Ubuntu 패키지가 남으면 대응을 별도로 정한다. 통과하면 main에 fast-forward 병합한 뒤 PR #2를 rebase·재검사·병합한다. EC2에서 실행 중인 기존 이미지(c382011)도 같은 취약점을 가질 수 있지만 이번 범위에서 재배포하지 않는다.
 
