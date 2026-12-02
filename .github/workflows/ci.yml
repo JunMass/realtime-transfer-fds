@@ -46,6 +46,25 @@ jobs:
         with:
           persist-credentials: false
 
+      # A Grype exception is temporary: once its review date passes, the gate fails until it is revisited.
+      - name: Enforce Grype exception review dates
+        shell: bash
+        run: |
+          set -euo pipefail
+          entries=$(grep -cE '^[[:space:]]*- vulnerability:' .github/grype.yaml || true)
+          dated=$(grep -cE 'review-by: [0-9]{4}-[0-9]{2}-[0-9]{2}' .github/grype.yaml || true)
+          if [ "$entries" -ne "$dated" ]; then
+            echo "::error file=.github/grype.yaml::Each ignore entry needs one review-by date ($entries entries, $dated dates)"
+            exit 1
+          fi
+          today=$(date -u +%F)
+          overdue=$(grep -oE 'review-by: [0-9]{4}-[0-9]{2}-[0-9]{2}' .github/grype.yaml \
+            | awk -v today="$today" '$2 < today { print $2 }' || true)
+          if [ -n "$overdue" ]; then
+            echo "::error file=.github/grype.yaml::Grype exception review date passed: $overdue"
+            exit 1
+          fi
+
       - name: Build local image and record identity
         shell: bash
         run: |

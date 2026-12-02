@@ -1,5 +1,17 @@
 # 진행 상태
 
+## 남은 Tomcat Critical의 기한부 예외 — 2026-12-02
+
+PR #3(아래 최소 패치)의 CI 결과: build 통과(9분 28초), 이미지 검사 실패. 처음의 Critical 2·High 17은 모두 사라졌고 Critical 1건만 남았다. CVE-2026-133325(`tomcat-embed-core` 11.0.29, 영향 11.0.28~11.0.29, 수정 11.0.30)이다. 같은 DB(2026-11-29 생성)의 11.0.27 검사에는 없던 항목이다. 증거는 D 드라이브 `realtime-transfer-fds-evidence/image-scan-20261202-pr3`에 보존했다.
+
+확인: Maven Central에 Tomcat 11.0.30 POM이 없다(core·el·websocket 모두 404). Gradle 캐시의 `tomcat-embed-core-11.0.29.jar`에는 `org/apache/catalina/tribes`·`catalina/ha` 클래스가 0개이고 `Cluster` 인터페이스만 있다.
+
+사용자 결정으로 `.github/grype.yaml`에 이 CVE만 버전 고정 예외로 추가했다. 재검토일은 2026-12-16이다. CI 이미지 job 첫 단계에 예외 기한 검사를 추가했다. 근거와 해제 조건은 [DECISIONS](DECISIONS.md)에 기록했다.
+
+검증: PyYAML로 두 YAML을 해석했다. 워크플로에서 추출한 기한 검사 스크립트를 네 경우로 실행했다. 오늘(2026-12-02) 통과, 2026-12-17로 가정하면 실패, `review-by` 누락 시 실패, 빈 ignore 목록은 통과. `git diff --check` 통과. 로컬 Grype·Docker 검사는 실행하지 않았고 PR CI에서 확인한다.
+
+다음: PR #3 CI가 통과하면 main에 fast-forward 병합하고 PR #2를 rebase·재검사·병합한다. 11.0.30 배포 후 버전을 올리고 예외를 삭제한다.
+
 ## 앱 이미지 보안 gate 최소 패치 — 2026-11-30
 
 데모 UI P2 보완 PR #2의 CI에서 build·Demo JavaScript tests는 통과했지만 `Build and scan image`가 HIGH 이상 취약점으로 실패했다. 사용자 요청으로 원인을 확인하고 별도 브랜치 `fix/image-scan-2026-11`에서 최소 패치를 적용했다. 15단계 기능 작업이 아니라 보안 유지보수다.
