@@ -1,5 +1,34 @@
 # 진행 상태
 
+## Tomcat 11.0.30 적용과 기한부 예외 해제 — 2026-12-16
+
+CVE-2026-133325 예외의 재검토일(2026-12-16)에 해제 조건을 확인했다. 예외를 그대로 두면 2026-12-17부터 CI `image` job의 기한 검사 단계가 모든 PR에서 실패한다. 15단계 기능 작업이 아니라 보안 유지보수다.
+
+확인:
+
+- Maven Central: `tomcat-embed-core`·`tomcat-embed-websocket`·`tomcat-embed-el` 11.0.30 POM은 200, 11.0.31 POM은 404다. `maven-metadata.xml`의 latest/release는 11.0.30이고 갱신 시각은 2026-12-09다.
+- [Tomcat 11 보안 페이지](https://tomcat.apache.org/security-11.html): "Fixed in Apache Tomcat 11.0.30"(2026-12-08)에 CVE-2026-133325(Critical, 영향 11.0.28~11.0.29)가 있다. 같은 절의 다른 17건(Important 9·Moderate 2·Low 6)도 모두 11.0.29에 영향을 주며 2026-12-15에 공개됐다.
+- 최신 Boot 4.0.x인 4.0.10의 BOM은 `tomcat.version` 11.0.27을 관리한다(4.0.8은 11.0.24). override는 계속 필요하다.
+
+변경:
+
+- `build.gradle`: `tomcat.version` 11.0.29 → 11.0.30.
+- `.github/grype.yaml`: CVE-2026-133325 예외를 삭제하고 `ignore: []`로 되돌렸다. 예외 정책 주석은 남겼다.
+- [DECISIONS](DECISIONS.md)의 첫 기한부 예외 항목에 해제 기록을 추가했고, [IMAGE_CI](IMAGE_CI.md)의 예외 설명을 갱신했다. CI 기한 검사 단계는 바꾸지 않았다.
+
+검증:
+
+- D 캐시 실행기 `dependencyInsight --dependency org.apache.tomcat.embed --configuration runtimeClasspath`: core·websocket·el 모두 11.0.30 선택(selected by rule, Boot 기본 요청 11.0.24). BUILD SUCCESSFUL 43초.
+- 같은 실행기 `compileJava compileTestJava --rerun-tasks`: BUILD SUCCESSFUL 22초. 기존 테스트 코드의 deprecation 경고 1건은 이번 변경과 무관하다.
+- 같은 실행기 `test --tests`로 DemoSecurityMvcTest·MvcSecuritySurfaceTest·DemoSecurityConfigurationTest·Lz4CompatibilityTest 실행: 4클래스 33개 성공(실패·오류·건너뜀 0), BUILD SUCCESSFUL 30초. 2026-11-30 Tomcat 11.0.29 적용 때와 같은 범위이며 컨테이너를 쓰지 않는다. MockMvc 테스트라 내장 Tomcat 서버 기동까지는 확인하지 않는다.
+- 워크플로의 기한 검사 스크립트를 PyYAML로 추출해 날짜만 바꿔 실행했다. 새 설정은 2026-12-16·2026-12-17·2027-06-01 모두 통과(exit 0). 이전 설정은 2026-12-16 통과, 2026-12-17·2027-06-01은 "review date passed: 2026-12-16"으로 실패(exit 1). PyYAML로 `grype.yaml`을 해석해 `ignore: []`를 확인했다.
+- `git diff --check` 통과.
+- 처음에는 compile/test 호출을 PowerShell `*>&1`로 감쌌다. 그러자 javac 경고(stderr)가 실행기의 `ErrorActionPreference=Stop`에서 종료 오류가 됐다. 빌드 실패가 아니라 호출 방식 문제였고, 리다이렉트 없이 다시 실행한 결과가 위 기록이다.
+
+실행하지 않음: 통합 테스트(Testcontainers)·전체 clean build, 로컬 Docker build·Grype 검사, EC2 변경. 11.0.30 이미지의 HIGH 이상 0건 여부는 PR CI 이미지 검사로 확인한다.
+
+다음: PR CI 결과를 확인하고, 이미지 검사가 통과하면 main에 병합한다. 새 항목이 나오면 대응을 따로 정한다. EC2의 기존 이미지는 이번 범위에서 재배포하지 않는다.
+
 ## 남은 Tomcat Critical의 기한부 예외 — 2026-12-02
 
 PR #3(아래 최소 패치)의 CI 결과: build 통과(9분 28초), 이미지 검사 실패. 처음의 Critical 2·High 17은 모두 사라졌고 Critical 1건만 남았다. CVE-2026-133325(`tomcat-embed-core` 11.0.29, 영향 11.0.28~11.0.29, 수정 11.0.30)이다. 같은 DB(2026-11-29 생성)의 11.0.27 검사에는 없던 항목이다. 증거는 D 드라이브 `realtime-transfer-fds-evidence/image-scan-20261202-pr3`에 보존했다.

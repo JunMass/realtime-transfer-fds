@@ -1,16 +1,7 @@
 # Explicit configuration prevents implicit local ignore/VEX policies.
 # Every ignore entry must be version-scoped, documented in docs/DECISIONS.md and
 # carry a "review-by: YYYY-MM-DD" comment; CI fails the image job after that date.
-ignore:
-  # CVE-2026-133325: Tomcat cluster (Tribes) TLS key exchange, affects 11.0.28-11.0.29.
-  # tomcat-embed-core 11.0.29 ships no org/apache/catalina/tribes or catalina/ha code and the
-  # app configures no cluster. Fix 11.0.30 was not on Maven Central on 2026-12-02.
-  # Remove this entry when moving to tomcat.version 11.0.30. review-by: 2026-12-16
-  - vulnerability: CVE-2026-133325
-    package:
-      name: tomcat-embed-core
-      version: 11.0.29
-      type: java-archive
+ignore: []
 only-fixed: false
 check-for-app-update: false
 db:
