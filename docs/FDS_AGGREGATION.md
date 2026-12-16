@@ -14,9 +14,9 @@
 
 - 거래 시간 기준 **20분**을 보관한다. Redis 현재 시각에서 retention만큼 지난 거래는 세 자료 구조에서 함께 제거한다.
 - 4개 키는 매 성공 호출 시 동일한 절대 만료 시각으로 갱신한다. 기본 idle TTL은 **1시간**이다. 창 크기는 5분/10분/10분이며 retention ≥ 최대 창 + 허용 지연, TTL > retention을 검증한다.
-- 최초 계좌 관측 또는 전체 키 만료/유실 후에는 metadata.started를 Redis 현재 시각으로 만든다. 평가 창이 이 시각 이전까지 필요하면 **WARMING_UP**을 반환한다. 적은 집계를 정상 판정으로 간주하면 안 된다. 규칙 판정과 Alert 저장은 아래 계약을 따른다.
+- 최초 계좌 관측 또는 전체 키 만료/유실 후에는 metadata.started를 Redis 현재 시각으로 만든다. 평가 창이 이 시각 이전까지 필요하면 **WARMING_UP**을 반환한다. 적은 집계를 정상 판정으로 간주하면 안 된다. 규칙 판정과 Alert 저장은 아래 계약을 따른다. 처리 경로는 WARMING_UP을 그대로 쓰기 전에 PostgreSQL과 한 번 대조한다([짧은 이력의 DB 대조 확인](#짧은-이력의-db-대조-확인)).
 - AVAILABLE은 최대 창 길이만큼 관측 기반이 유지됐다는 뜻일 뿐, 모든 DB 완료 거래가 전달됐다는 보장이 아니다. 부분 키 유실·잘못된 타입·자료 개수/구성 불일치는 오류로 중단한다. 동일 개수의 값 변조·백업 시점 회귀·미전달 이벤트를 모두 탐지하지는 못한다.
-- 키 임의 삭제·수정은 지원하지 않는다. 자동 DB 재구성은 이번 범위가 아니다.
+- 키 임의 삭제·수정은 지원하지 않는다. 자동 DB 재구성은 이번 범위가 아니다. DB 대조 확인은 집계를 다시 계산하지 않고 이력 상태만 확인한다.
 
 ## 저장 구조와 정밀도
 
@@ -40,7 +40,7 @@ Lua 실행 중 다른 명령이 끼어들지 않는다는 것과 오류 발생 �
 - FdsRuleEvaluator는 스냅샷만 평가하는 순수 객체다. Redis/DB/현재 시각에 접근하지 않는다.
 - app.fds.rules의 frequency-threshold=5, amount-threshold=5000000.00, recipient-threshold=4를 사용한다. 양수 설정만 허용하고 금액 임계값은 최대 소수 둘째 자리다. 임계값과 같아도 MATCHED이며 복수 규칙을 모두 반환한다.
 - 규칙별 RuleResult는 코드·관측값·임계값·스냅샷의 실제 window·Decision을 포함한다. 전체 결과는 시각과 이력 정보를 가진 원본 스냅샷도 보존한다. 평가기 자체는 DB에 접근하지 않으며 9-5 저장 서비스가 MATCHED 결과를 evidence로 저장한다.
-- MATCHED는 관측값이 기준 이상임을 뜻한다. AVAILABLE에서 미달은 NOT_MATCHED, WARMING_UP에서 미달은 INSUFFICIENT_HISTORY다. 이력 부족이어도 양수 금액/건수의 관측값만으로 이미 기준을 넘었으면 MATCHED를 반환한다. 반환 목록이 비었다고 정상 처리하거나 FDS COMPLETED로 변경해서는 안 된다.
+- MATCHED는 관측값이 기준 이상임을 뜻한다. AVAILABLE·DATABASE_VERIFIED에서 미달은 NOT_MATCHED, WARMING_UP에서 미달은 INSUFFICIENT_HISTORY다. AVAILABLE은 Redis 관측 기간이 최대 창 이상일 때만 허용하고, DATABASE_VERIFIED는 그보다 짧을 때만 허용한다. 이력 부족이어도 양수 금액/건수의 관측값만으로 이미 기준을 넘었으면 MATCHED를 반환한다. 반환 목록이 비었다고 정상 처리하거나 FDS COMPLETED로 변경해서는 안 된다.
 - AVAILABLE도 모든 DB 거래를 관측했다는 보장은 아니며 NOT_MATCHED는 규칙 미충족이지 실제 안전성 판정이 아니다. 전체 이력이 아직 부족하면 보수적으로 모든 미달 규칙을 INSUFFICIENT_HISTORY로 남긴다(짧은 규칙 창만 먼저 정상화하지 않음).
 - 음수/0 등 불가능한 현재 거래 포함 집계, null 필드, 잘못된 시간 순서, 창 길이에 맞지 않는 이력 상태는 평가를 거부한다. FDS 상태 전이는 다음 연결 범위다.
 
@@ -54,9 +54,23 @@ WARMING_UP에서도 MATCHED 저장은 가능하지만 FDS 완료 처리를 하�
 
 ## 9-6 연결 및 상태
 
-Listener의 완료 검증 뒤 FdsProcessingService가 실행된다. FdsStateService.begin은 짧은 DB 행 잠금으로 PENDING → PROCESSING/시도 횟수 증가를 commit하고 DB 값으로 만든 완료 이벤트를 반환한다. Redis 집계는 DB 트랜잭션 밖에서 수행한다. finish는 현재 PROCESSING/시도 번호를 확인한 뒤 Alert 저장(MANDATORY)과 최종 상태를 같은 새 트랜잭션에 묶는다. AVAILABLE 성공은 COMPLETED, WARMING_UP은 Alert를 보존하면서 FAILED/FDS_INSUFFICIENT_HISTORY다.
+Listener의 완료 검증 뒤 FdsProcessingService가 실행된다. FdsStateService.begin은 짧은 DB 행 잠금으로 PENDING → PROCESSING/시도 횟수 증가를 commit하고 DB 값으로 만든 완료 이벤트를 반환한다. Redis 집계는 DB 트랜잭션 밖에서 수행한다. finish는 현재 PROCESSING/시도 번호를 확인한 뒤 Alert 저장(MANDATORY)과 최종 상태를 같은 새 트랜잭션에 묶는다. AVAILABLE·DATABASE_VERIFIED 성공은 COMPLETED, DB 대조 뒤에도 WARMING_UP이면 Alert를 보존하면서 FAILED/FDS_INSUFFICIENT_HISTORY다.
 
 예외는 별도 트랜잭션에서 현재 소유 시도에만 FAILED/FDS_PROCESSING_FAILED를 기록한다. 이체 상태/잔액은 바꾸지 않는다. 실패 기록 자체가 실패하면 Listener 로그에 원인들을 남기며 고착 상태가 남을 수 있다. 자동 재시도·PROCESSING 회수·과거 창 재구성은 10단계 범위다. DB 선점은 Redis와 PostgreSQL 사이의 원자성을 제공하지 않는다.
+
+## 짧은 이력의 DB 대조 확인
+
+2026-12-16 추가. 이전에는 Redis 관측 이력이 최대 창보다 짧으면 항상 WARMING_UP이었다. 그래서 이전 거래가 없는 계좌의 첫 거래나, idle TTL(1시간)로 키가 만료된 뒤의 거래도 FAILED/FDS_INSUFFICIENT_HISTORY가 됐다. "이전 거래가 없다"와 "Redis가 이전 거래를 놓쳤다"를 구분할 수 없었기 때문이다.
+
+FdsProcessingService는 Redis 기록 직후, finish 전에 `FdsHistoryVerifier`를 호출한다. AVAILABLE 스냅샷은 조회하지 않고 그대로 돌려준다.
+
+- **조회:** 같은 출금 계좌의 `status='COMPLETED'` 거래 중 완료 시각이 Redis 최대 창 (t − 10분, t]에 드는 거래 ID를 읽는다. Redis score는 완료 시각을 밀리초로 내린 값이다. 그래서 SQL은 `completed_at >= t − 10분 + 1ms AND completed_at < t + 1ms`로 같은 범위를 쓴다. 최대 보관 건수 + 1건까지만 읽는다.
+- **판정:** 다음을 모두 만족하면 **DATABASE_VERIFIED**다. ① 현재 거래가 결과에 있다. ② 결과의 모든 ID가 스냅샷의 최대 창 관측 ID(`windowTransferIds`)에 있다. ③ 보관 한도를 넘지 않는다. 하나라도 어긋나면 WARMING_UP을 유지한다. 예를 들어 아직 FDS 전인 완료 거래나 Redis가 잃은 거래가 있으면 WARMING_UP이다.
+- **결과:** 집계값은 Redis 값을 그대로 쓰고 이력 상태만 바꾼다. 평가기는 미달 규칙을 NOT_MATCHED로 판정하고 FDS는 COMPLETED가 된다. evidence와 Slack 문구에 `DATABASE_VERIFIED`가 남고, 처리 지표는 FINISH_RETURNED다.
+- **트랜잭션:** 독립 읽기 전용(REQUIRES_NEW, READ_COMMITTED, 5초)이다. 조회 예외는 다른 FDS 처리 예외처럼 분류해 기록한다.
+- **보장하지 않는 것:** 조회 시점에 아직 commit되지 않은 거래는 보지 못한다. AVAILABLE과 마찬가지로 모든 DB 거래를 관측했다는 증명이 아니다. 과거 창을 DB로 재구성하거나 집계를 DB에서 다시 계산하지 않는다.
+
+선택 이유와 대안은 [설계 결정](DECISIONS.md)을 따른다.
 
 ## 연결 및 검증 범위
 

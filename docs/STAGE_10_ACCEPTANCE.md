@@ -38,6 +38,8 @@ FdsRecoveryIntegrationTest는 기존 9단계 8개 테스트를 상속해 함께 
 python scripts/verify_stage10_smoke.py --docker '<Docker CLI의 전체 경로>'
 ```
 
+2026-12-16 변경: FDS의 [DB 대조 확인](FDS_AGGREGATION.md#짧은-이력의-db-대조-확인) 이후 거래 1(계좌의 유일한 완료 거래)의 기대값을 `FAILED|4|true|FDS_INSUFFICIENT_HISTORY`에서 `COMPLETED|4|true|`로 바꿨다. 위 표는 2026-09-28 당시 결과이며, 바뀐 스크립트는 아직 다시 실행하지 않았다.
+
 이 스크립트는 기존 이미지를 사용하는 임시 컨테이너와 loopback 임의 포트만 사용한다. 비밀값은 매번 메모리에서 생성하며 출력/저장하지 않는다. 테스트 대상 ID도 임시 DB에만 생성한다. 소유 label과 정확한 ID를 확인해 이번 컨테이너/임시 volume만 정리했다. 로컬 Compose 데이터와 기존 Kafka는 보존했다.
 
 **10단계 구현·자동화 검증·위 인수·면접 복습을 완료했다. 다음은 11단계 Slack 알림 정책 설계다.** 운영 배포 승인이나 모든 장애 조합에 대한 보장은 아니다. 특히 TCP 시험은 수동 선점 commit 경계 한 곳의 응답 유실이며 Alert 최종 commit·DB 서버 crash·네트워크 분할 전체를 망라하지 않는다. CLI는 가상 콘솔로 실제 JVM을 구동한 결과이며 모든 터미널 제품의 호환성 시험은 아니다. 빠른 재현을 위해 격리 실행에서만 lease=5초/scan=500ms/pending-grace=1초를 사용했고 기본 설정은 변경하지 않았다.

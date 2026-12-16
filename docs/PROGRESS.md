@@ -1,5 +1,36 @@
 # 진행 상태
 
+## FDS 짧은 Redis 이력의 DB 대조 확인 — 2026-12-16
+
+사용자 요청으로 브랜치 `fix/fds-history-db-verification`에서 FDS 이력 판정을 보완했다. 운영 코드는 2026-12-02에 작성했다가 C 드라이브 공간 부족으로 중단했고, 오늘 테스트와 문서를 마쳤다. 15단계 기능이 아니라 FDS 동작 보완이다. 설계와 대안은 [DECISIONS](DECISIONS.md), 계약은 [FDS 집계](FDS_AGGREGATION.md#짧은-이력의-db-대조-확인)에 기록했다.
+
+동작 변화: Redis 이력이 최대 창보다 짧아도, PostgreSQL에서 같은 계좌의 창 안 완료 거래를 Redis가 모두 관측했음이 확인되면 FDS가 COMPLETED가 된다(historyStatus `DATABASE_VERIFIED`). 다른 완료 거래가 없는 계좌의 첫 거래가 대표적인 예다. Redis가 못 본 완료 거래가 창 안에 있으면 기존대로 FAILED/FDS_INSUFFICIENT_HISTORY다.
+
+코드:
+
+- 신규 `FdsHistoryVerifier`: WARMING_UP일 때만 독립 읽기 트랜잭션으로 조회한다.
+- `FdsWindowSnapshot`: 최대 창 관측 ID(`windowTransferIds`), `DATABASE_VERIFIED`, `complete()`, `databaseVerified()`를 추가했다. `FdsWindowCalculator`는 관측 ID를 모은다.
+- `FdsRuleEvaluator`·`FdsStateService`·`FdsProcessingService`: 판정·최종 상태·지표를 `complete()` 기준으로 바꿨다.
+- `SlackMessageFormatter`: 새 상태를 `DATABASE_VERIFIED (DB 대조 확인)`로 표시한다. 오늘 확인 중 이 처리가 빠져 UNKNOWN으로 표시되는 것을 발견해 추가했다.
+
+테스트:
+
+- 단위: `FdsHistoryVerifierTest` 7개를 새로 만들었다(완전/미관측/현재 거래 없음/한도 초과/AVAILABLE 미조회/트랜잭션 속성/설정 검증). 처리 순서·DB 대조 결과 사용·조회 실패 기록(FdsProcessingServiceTest), DATABASE_VERIFIED 평가와 긴 이력 거절(FdsRuleEvaluatorTest), 관측 ID 경계와 상태 승격 규칙(FdsWindowCalculatorTest), 최종 상태(FdsStateServiceTest), Slack 문구 테스트를 추가했다.
+- 통합: `FdsIntegrationTest`의 첫 거래 기대값을 FAILED/WARMING_UP에서 COMPLETED/DATABASE_VERIFIED로 바꿨다. "Redis가 못 본 완료 거래가 있으면 이력 부족 유지"와 "실제 PostgreSQL에서 (t − 10분, t] 경계 조회" 시나리오를 추가했다. `FdsRecoveryIntegrationTest`는 상속으로 같이 실행되며, 기존 기대값이 유지되는 이유를 주석으로 남겼다.
+- `scripts/verify_stage10_smoke.py`: 계좌의 유일한 완료 거래인 거래 1의 기대값을 `COMPLETED|4|true|`로 바꿨다([10단계 인수](STAGE_10_ACCEPTANCE.md)에 변경 표시).
+
+문서: FDS_AGGREGATION, DECISIONS, ARCHITECTURE, FDS_RECOVERY, PROCESSING_METRICS, FDS_MANUAL_RECOVERY, SLACK_NOTIFICATION, LOCAL_DEMO_TEST_GUIDE, STAGE_10_ACCEPTANCE를 현재 동작에 맞췄다. 과거 운영·인수 기록(EC2 원본의 "초기 이력 부족 FAILED" 등)은 당시 사실이므로 고치지 않았다.
+
+검증:
+
+- `.\scripts\Invoke-LocalGradle.ps1 compileJava compileTestJava test --tests <아래 7클래스> --console=plain`. 첫 실행은 PowerShell의 `2>&1` 리디렉션 때문에 javac 경고 한 줄에서 실행기가 종료 코드 1을 보고했다. 리디렉션 없이 다시 실행하니 모든 task가 UP-TO-DATE였고 BUILD SUCCESSFUL(28초)이었다. 즉 Gradle은 첫 실행에서 이미 성공했다. JUnit XML(2026-12-16T01:16Z)에서 89개, 실패·오류·건너뜀 0을 확인했다: FdsWindowCalculatorTest 9, SlackMessageFormatterTest 12, FdsRuleEvaluatorTest 18, FdsHistoryVerifierTest 7, FdsProcessingServiceTest 13, FdsStateServiceTest 19, FraudAlertServiceTest 11. 모두 컨테이너를 쓰지 않는다.
+- 사용자의 명시적 동의를 받아 FDS 통합 테스트 두 클래스만 실행했다. 실행 전 Docker Desktop이 꺼져 있어 켰고(엔진 29.6.2), 이미지는 기존 `postgres:16.4-alpine`·`redis:7.4.2-alpine`을 썼다. `.\scripts\Invoke-LocalGradle.ps1 test --tests 'com.example.realtime.fraud.service.FdsIntegrationTest' --tests 'com.example.realtime.fraud.service.FdsRecoveryIntegrationTest' --console=plain` → BUILD SUCCESSFUL(3분 30초). JUnit XML(2026-12-16T01:26Z) 기준 FdsIntegrationTest 10개, FdsRecoveryIntegrationTest 23개(상속 10개 포함)이며 실패·오류·건너뜀은 0이다. 새 시나리오 3개(첫 거래 DB 확인, 미관측 거래 시 이력 부족 유지, 실제 PostgreSQL 경계 조회)는 두 클래스에서 모두 통과했다. 수정 전 코드에 대해 새 테스트가 실패하는지는 따로 실행하지 않았다.
+- 실행하지 않음: 다른 통합 테스트(Kafka 등), 전체 clean build, stage10 smoke 스크립트, Docker build·scan, EC2 배포, 커밋·푸시.
+
+알려진 제약: 조회 시점에 commit되지 않은 거래는 보지 못한다. 통합 테스트는 FDS 두 클래스만 실행했으며 전체 회귀를 대신하지 않는다.
+
+다음: 커밋 여부 결정. 전체 clean build와 나머지 통합 테스트는 대단계 종료 검증에서 실행한다. 별도로, 2026-12-02 Grype 예외의 재검토일이 2026-12-16이다. 이번 작업에서는 다루지 않았다.
+
 ## 남은 Tomcat Critical의 기한부 예외 — 2026-12-02
 
 PR #3(아래 최소 패치)의 CI 결과: build 통과(9분 28초), 이미지 검사 실패. 처음의 Critical 2·High 17은 모두 사라졌고 Critical 1건만 남았다. CVE-2026-133325(`tomcat-embed-core` 11.0.29, 영향 11.0.28~11.0.29, 수정 11.0.30)이다. 같은 DB(2026-11-29 생성)의 11.0.27 검사에는 없던 항목이다. 증거는 D 드라이브 `realtime-transfer-fds-evidence/image-scan-20261202-pr3`에 보존했다.

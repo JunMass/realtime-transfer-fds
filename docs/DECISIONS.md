@@ -1,5 +1,21 @@
 # 설계 결정
 
+## FDS 짧은 Redis 이력의 DB 대조 확인 — 2026-12-16
+
+Redis 관측 이력이 최대 창(10분)보다 짧으면 WARMING_UP이 되어 FDS가 FAILED/FDS_INSUFFICIENT_HISTORY로 끝났다. 이전 거래가 없는 계좌의 첫 거래와 idle TTL로 키가 만료된 뒤의 거래도 같았다. 원인은 "이전 거래가 없다"와 "Redis가 이전 거래를 놓쳤다"를 구분할 근거가 Redis 안에 없다는 점이다.
+
+**선택:** 완료 거래의 정본인 PostgreSQL에서 같은 출금 계좌의 창 안 완료 거래 ID를 읽는다. 그 ID가 모두 Redis 스냅샷에 있을 때만 새 이력 상태 `DATABASE_VERIFIED`로 평가를 완료한다. 집계는 Redis 값을 그대로 쓴다. 조회는 WARMING_UP일 때만 한 번 한다. 계약은 [FDS 집계](FDS_AGGREGATION.md#짧은-이력의-db-대조-확인)를 따른다.
+
+검토한 대안:
+
+- **DB로 집계 재계산(재구성):** 정확하지만 집계 경로가 Redis와 DB 두 개가 된다. 10단계에서 범위 밖으로 둔 "과거 창 DB 재구성"과도 충돌한다. 이번에는 확인만 한다.
+- **Redis `metadata.started`를 DB 최초 거래 시각으로 앞당기기:** Redis 상태를 DB에 맞춰 고치는 우회다. 키 유실을 AVAILABLE로 숨길 수 있다.
+- **현행 유지:** 안전하지만 정상적인 첫 거래도 평가 실패로 보인다.
+
+AVAILABLE로 합치지 않고 별도 상태로 둔 이유: 근거가 다르다(Redis 관측 기간 vs DB 대조). evidence에서 둘을 구분할 수 있어야 한다. 평가기의 "AVAILABLE = 긴 Redis 이력" 일관성 검사도 그대로 유지된다.
+
+한계: 조회 시점에 commit되지 않은 거래는 보지 못한다. WARMING_UP 경로에 DB 읽기가 한 번 추가된다(AVAILABLE 경로에는 없음). 실제 PostgreSQL에서의 경계 조회는 FdsIntegrationTest로 확인했다(2026-12-16, [진행 상태](PROGRESS.md)).
+
 ## 앱 이미지 gate의 첫 기한부 예외 — 2026-12-02
 
 Tomcat 11.0.29로 올린 뒤 Grype가 CVE-2026-133325(Critical) 1건을 보고했다. 영향 범위는 11.0.28~11.0.29이고 수정본 11.0.30은 2026-12-02 기준 Maven Central에 없었다(POM 404). 이 시점에는 어떤 Tomcat 버전도 gate를 통과할 수 없었다. 11.0.27은 11.0.29에서 고친 Critical 2·High 7을 다시 가져온다.

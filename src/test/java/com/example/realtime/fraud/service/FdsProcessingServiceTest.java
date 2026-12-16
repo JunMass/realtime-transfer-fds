@@ -4,6 +4,7 @@ import com.example.realtime.fraud.aggregation.RedisFdsWindowStore;
 import com.example.realtime.fraud.aggregation.FdsWindowSnapshot;
 import com.example.realtime.transfer.event.TransferCompletedEvent;
 import com.example.realtime.transfer.domain.FdsFailure;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.annotation.*;
 import java.math.BigDecimal;
@@ -16,16 +17,28 @@ import static org.mockito.Mockito.*;
 class FdsProcessingServiceTest {
     final FdsStateService states = mock(FdsStateService.class);
     final RedisFdsWindowStore windows = mock(RedisFdsWindowStore.class);
+    final FdsHistoryVerifier history = mock(FdsHistoryVerifier.class);
     final io.micrometer.core.instrument.simple.SimpleMeterRegistry registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
-    final FdsProcessingService service = new FdsProcessingService(states, windows,
+    final FdsProcessingService service = new FdsProcessingService(states, windows, history,
             new com.example.realtime.operations.ProcessingMetrics(registry));
     final TransferCompletedEvent event = new TransferCompletedEvent(UUID.randomUUID(), 1, 1,
             UUID.randomUUID(), 2, 3, BigDecimal.TEN, Instant.parse("2026-09-26T00:00:00Z"));
     final FdsStateService.Attempt attempt = new FdsStateService.Attempt(event, 1);
 
+    @BeforeEach void databaseCheckKeepsSnapshotUnlessStubbed() {
+        when(history.verify(any())).thenAnswer(call -> call.getArgument(0));
+    }
+
     private long count(String source, String outcome) {
         var timer = registry.find("fds.processing").tags("source", source, "outcome", outcome).timer();
         return timer == null ? 0 : timer.count();
+    }
+
+    /** Create before stubbing another call with it: nested stubbing is rejected by Mockito. */
+    private FdsWindowSnapshot snapshot(FdsWindowSnapshot.HistoryStatus status) {
+        var snapshot = mock(FdsWindowSnapshot.class);
+        when(snapshot.historyStatus()).thenReturn(status);
+        return snapshot;
     }
 
     @Test void metricsDistinguishSkippedWarmupAndFinishReturned() {
@@ -59,21 +72,46 @@ class FdsProcessingServiceTest {
     }
 
     @Test void processesClaimedCanonicalEventInOrder() {
-        var snapshot = mock(FdsWindowSnapshot.class);
+        var snapshot = snapshot(FdsWindowSnapshot.HistoryStatus.AVAILABLE);
         when(states.begin(event)).thenReturn(Optional.of(attempt));
         when(windows.recordAndSnapshot(event)).thenReturn(snapshot);
         service.process(event);
-        var order = inOrder(states, windows);
+        var order = inOrder(states, windows, history);
         order.verify(states).begin(event);
         order.verify(windows).recordAndSnapshot(event);
+        order.verify(history).verify(snapshot);
         order.verify(states).finish(attempt, snapshot);
         verify(states, never()).fail(any(), any());
+    }
+
+    @Test void databaseVerifiedShortHistoryFinishesWithTheVerifiedSnapshot() {
+        var warming = snapshot(FdsWindowSnapshot.HistoryStatus.WARMING_UP);
+        var verified = snapshot(FdsWindowSnapshot.HistoryStatus.DATABASE_VERIFIED);
+        when(states.begin(event)).thenReturn(Optional.of(attempt));
+        when(windows.recordAndSnapshot(event)).thenReturn(warming);
+        when(history.verify(warming)).thenReturn(verified);
+        service.process(event);
+        verify(states).finish(attempt, verified);
+        verify(states, never()).finish(attempt, warming);
+        assertThat(count("EVENT", "FINISH_RETURNED")).isEqualTo(1);
+        assertThat(count("EVENT", "INSUFFICIENT_HISTORY")).isZero();
+    }
+
+    @Test void databaseCheckFailureIsRecordedLikeOtherFdsFailures() {
+        var warming = snapshot(FdsWindowSnapshot.HistoryStatus.WARMING_UP);
+        when(states.begin(event)).thenReturn(Optional.of(attempt));
+        when(windows.recordAndSnapshot(event)).thenReturn(warming);
+        var failure = new IllegalStateException("history check");
+        when(history.verify(warming)).thenThrow(failure);
+        assertThatThrownBy(() -> service.process(event)).isSameAs(failure);
+        verify(states).fail(attempt, FdsFailure.FDS_PROCESSING_FAILED);
+        verify(states, never()).finish(any(), any());
     }
 
     @Test void skippedClaimDoesNotTouchRedis() {
         when(states.begin(event)).thenReturn(Optional.empty());
         service.process(event);
-        verifyNoInteractions(windows);
+        verifyNoInteractions(windows, history);
         verify(states, never()).finish(any(), any());
     }
 
@@ -84,6 +122,7 @@ class FdsProcessingServiceTest {
         assertThatThrownBy(() -> service.process(event)).isSameAs(failure);
         verify(states).fail(attempt, FdsFailure.FDS_PROCESSING_FAILED);
         verify(states, never()).finish(any(), any());
+        verifyNoInteractions(history);
     }
 
     @Test void saveFailureRecordsFailureAndPreservesRecordingError() {
@@ -128,7 +167,7 @@ class FdsProcessingServiceTest {
         assertThat(count("MANUAL", "SKIPPED")).isEqualTo(1);
         verifyNoInteractions(windows);
         when(states.beginManual(request)).thenReturn(Optional.of(attempt));
-        var snapshot = mock(FdsWindowSnapshot.class);
+        var snapshot = snapshot(FdsWindowSnapshot.HistoryStatus.AVAILABLE);
         when(windows.recordAndSnapshot(event)).thenReturn(snapshot);
         assertThat(service.recoverManually(request)).isTrue();
         assertThat(count("MANUAL", "FINISH_RETURNED")).isEqualTo(1);

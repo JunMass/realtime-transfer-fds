@@ -160,6 +160,7 @@ class FraudAlertServiceTest {
     private FdsWindowSnapshot snapshot(int count, String amount, int recipients, boolean warmup) {
         return new FdsWindowSnapshot(1, 2, time, time.plusSeconds(1), warmup ? time.minusSeconds(30) : time.minusSeconds(600),
                 warmup ? FdsWindowSnapshot.HistoryStatus.WARMING_UP : FdsWindowSnapshot.HistoryStatus.AVAILABLE,
-                count, new BigDecimal(amount), recipients, Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(10));
+                count, new BigDecimal(amount), recipients, Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(10),
+                java.util.Set.of(1L));
     }
 }

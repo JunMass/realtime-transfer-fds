@@ -7,6 +7,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Set;
 import static com.example.realtime.fraud.rule.FdsRuleEvaluation.*;
 import static org.assertj.core.api.Assertions.*;
 
@@ -52,6 +53,13 @@ class FdsRuleEvaluatorTest {
         assertThat(result.snapshot().historyStatus()).isEqualTo(FdsWindowSnapshot.HistoryStatus.WARMING_UP);
     }
 
+    @Test void databaseVerifiedShortHistoryReportsUnmatchedRulesAsNotMatched() {
+        var result = evaluator.evaluate(snapshot(5, "10", 1, true).databaseVerified());
+        assertThat(result.rules()).extracting(RuleResult::decision)
+                .containsExactly(Decision.MATCHED, Decision.NOT_MATCHED, Decision.NOT_MATCHED);
+        assertThat(result.snapshot().historyStatus()).isEqualTo(FdsWindowSnapshot.HistoryStatus.DATABASE_VERIFIED);
+    }
+
     @Test void emptyMatchesDuringWarmupAreNotANormalVerdict() {
         var result = evaluator.evaluate(snapshot(1, "10", 1, true));
         assertThat(result.matches()).isEmpty();
@@ -73,15 +81,21 @@ class FdsRuleEvaluatorTest {
         var s = snapshot(1, "10", 1, true);
         var invalid = new FdsWindowSnapshot(s.transferId(), s.sourceAccountId(), s.evaluatedAt(), s.observedAt(),
                 s.historyStartedAt(), FdsWindowSnapshot.HistoryStatus.AVAILABLE, s.frequencyCount(), s.amountSum(),
-                s.distinctRecipients(), s.frequencyWindow(), s.amountWindow(), s.recipientWindow());
+                s.distinctRecipients(), s.frequencyWindow(), s.amountWindow(), s.recipientWindow(), s.windowTransferIds());
         assertThatThrownBy(() -> evaluator.evaluate(invalid)).isInstanceOf(IllegalArgumentException.class);
+        // DATABASE_VERIFIED is only for a short Redis history; a long one must stay AVAILABLE.
+        var l = snapshot(1, "10", 1, false);
+        var verifiedLong = new FdsWindowSnapshot(l.transferId(), l.sourceAccountId(), l.evaluatedAt(), l.observedAt(),
+                l.historyStartedAt(), FdsWindowSnapshot.HistoryStatus.DATABASE_VERIFIED, l.frequencyCount(), l.amountSum(),
+                l.distinctRecipients(), l.frequencyWindow(), l.amountWindow(), l.recipientWindow(), l.windowTransferIds());
+        assertThatThrownBy(() -> evaluator.evaluate(verifiedLong)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test void evidenceUsesWindowsFromSnapshotNotSeparateEvaluatorDefaults() {
         var s = snapshot(1, "10", 1, false);
         var custom = new FdsWindowSnapshot(s.transferId(), s.sourceAccountId(), s.evaluatedAt(), s.observedAt(),
                 s.historyStartedAt(), s.historyStatus(), s.frequencyCount(), s.amountSum(), s.distinctRecipients(),
-                Duration.ofMinutes(2), Duration.ofMinutes(3), Duration.ofMinutes(4));
+                Duration.ofMinutes(2), Duration.ofMinutes(3), Duration.ofMinutes(4), s.windowTransferIds());
         assertThat(evaluator.evaluate(custom).rules()).extracting(RuleResult::window)
                 .containsExactly(Duration.ofMinutes(2), Duration.ofMinutes(3), Duration.ofMinutes(4));
     }
@@ -97,6 +111,6 @@ class FdsRuleEvaluatorTest {
         return new FdsWindowSnapshot(1, 100, Instant.ofEpochSecond(1200), Instant.ofEpochSecond(1201),
                 Instant.ofEpochSecond(warming ? 1199 : 0), warming ? FdsWindowSnapshot.HistoryStatus.WARMING_UP
                 : FdsWindowSnapshot.HistoryStatus.AVAILABLE, count, new BigDecimal(amount), recipients,
-                Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(10));
+                Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(10), Set.of(1L));
     }
 }

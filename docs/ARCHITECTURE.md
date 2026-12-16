@@ -53,7 +53,7 @@ flowchart TD
 
 ## 4. FDS가 별도 상태인 이유
 
-이체는 `COMPLETED`인데 FDS는 `FAILED/FDS_INSUFFICIENT_HISTORY`일 수 있다. 이는 돈이 이동하지 않았다는 뜻이 아니라 충분한 관측 이력이 없어 전체 평가를 완료할 수 없다는 뜻이다. WARMING_UP 중에도 이미 관측한 빈도 등이 임계값을 넘으면 경고가 생길 수 있다.
+이체는 `COMPLETED`인데 FDS는 `FAILED/FDS_INSUFFICIENT_HISTORY`일 수 있다. 이는 돈이 이동하지 않았다는 뜻이 아니라 충분한 관측 이력이 없어 전체 평가를 완료할 수 없다는 뜻이다. Redis 이력이 짧아도 PostgreSQL 대조로 창 안의 완료 거래를 Redis가 모두 관측했음이 확인되면 `DATABASE_VERIFIED`로 평가를 완료한다([DB 대조 확인](FDS_AGGREGATION.md#짧은-이력의-db-대조-확인)). WARMING_UP 중에도 이미 관측한 빈도 등이 임계값을 넘으면 경고가 생길 수 있다.
 
 - Redis는 시간 구간별 빈도·금액 합계·서로 다른 수취인을 집계한다.
 - 경고는 `UNIQUE (transfer_id, rule_code)`로 같은 거래/규칙 중복을 막는다. 서로 다른 거래의 같은 규칙 경고는 정상적으로 여러 개 생길 수 있다.

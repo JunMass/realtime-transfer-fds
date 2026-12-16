@@ -28,12 +28,14 @@ public final class FdsWindowCalculator {
         BigDecimal sum = new BigDecimal("0.00");
         var recipients = new HashSet<Long>();
         var seen = new HashSet<Long>();
+        var windowIds = new HashSet<Long>();
         boolean currentPresent = false;
         for (Entry entry : entries) {
             if (!seen.add(entry.transferId())) throw new IllegalStateException("Duplicate snapshot member");
             if (entry.transferId() == transferId && entry.completedAtMillis() == time) currentPresent = true;
             long age = time - entry.completedAtMillis();
             if (age < 0) continue;
+            if (age < policy.largestWindowMillis()) windowIds.add(entry.transferId());
             if (age < policy.frequencyWindow().toMillis()) count++;
             if (age < policy.amountWindow().toMillis()) sum = sum.add(entry.amount());
             if (age < policy.recipientWindow().toMillis()) recipients.add(entry.recipientId());
@@ -43,6 +45,6 @@ public final class FdsWindowCalculator {
                 ? FdsWindowSnapshot.HistoryStatus.AVAILABLE : FdsWindowSnapshot.HistoryStatus.WARMING_UP;
         return new FdsWindowSnapshot(transferId, sourceId, Instant.ofEpochMilli(time), Instant.ofEpochMilli(now),
                 Instant.ofEpochMilli(historyStart), status, count, sum, recipients.size(),
-                policy.frequencyWindow(), policy.amountWindow(), policy.recipientWindow());
+                policy.frequencyWindow(), policy.amountWindow(), policy.recipientWindow(), windowIds);
     }
 }

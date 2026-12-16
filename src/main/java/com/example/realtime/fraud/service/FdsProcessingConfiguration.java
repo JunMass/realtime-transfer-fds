@@ -18,8 +18,13 @@ public class FdsProcessingConfiguration {
     }
 
     @Bean
+    FdsHistoryVerifier fdsHistoryVerifier(JdbcTemplate jdbc, FdsAggregationProperties aggregation) {
+        return new FdsHistoryVerifier(jdbc, aggregation.maxEntries());
+    }
+
+    @Bean
     FdsProcessingService fdsProcessingService(FdsStateService states, RedisFdsWindowStore windows,
-            com.example.realtime.operations.ProcessingMetrics metrics) {
-        return new FdsProcessingService(states, windows, metrics);
+            FdsHistoryVerifier history, com.example.realtime.operations.ProcessingMetrics metrics) {
+        return new FdsProcessingService(states, windows, history, metrics);
     }
 }

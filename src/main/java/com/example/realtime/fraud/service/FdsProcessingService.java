@@ -5,6 +5,7 @@ import com.example.realtime.transfer.event.TransferCompletedEvent;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import com.example.realtime.operations.ProcessingMetrics;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 import static com.example.realtime.operations.ProcessingMetrics.FdsOutcome.*;
@@ -12,16 +13,15 @@ import static com.example.realtime.operations.ProcessingMetrics.FdsOutcome.*;
 public class FdsProcessingService {
     private final FdsStateService states;
     private final RedisFdsWindowStore windows;
+    private final FdsHistoryVerifier history;
     private final ProcessingMetrics metrics;
     private final FdsFailureClassifier failures = new FdsFailureClassifier();
 
-    public FdsProcessingService(FdsStateService states, RedisFdsWindowStore windows) {
-        this(states, windows, ProcessingMetrics.noop());
-    }
-
-    public FdsProcessingService(FdsStateService states, RedisFdsWindowStore windows, ProcessingMetrics metrics) {
+    public FdsProcessingService(FdsStateService states, RedisFdsWindowStore windows, FdsHistoryVerifier history,
+                                ProcessingMetrics metrics) {
         this.states = states;
         this.windows = windows;
+        this.history = Objects.requireNonNull(history);
         this.metrics = metrics;
     }
 
@@ -58,10 +58,10 @@ public class FdsProcessingService {
 
     private ProcessingMetrics.FdsOutcome execute(FdsStateService.Attempt attempt) {
         try {
-            var snapshot = windows.recordAndSnapshot(attempt.event());
+            // Redis first (records this transfer), then PostgreSQL only when the Redis history is short.
+            var snapshot = history.verify(windows.recordAndSnapshot(attempt.event()));
             states.finish(attempt, snapshot);
-            return snapshot.historyStatus() == com.example.realtime.fraud.aggregation.FdsWindowSnapshot.HistoryStatus.WARMING_UP
-                    ? INSUFFICIENT_HISTORY : FINISH_RETURNED;
+            return snapshot.historyStatus().complete() ? FINISH_RETURNED : INSUFFICIENT_HISTORY;
         } catch (RuntimeException failure) {
             try {
                 states.fail(attempt, failures.classify(failure));

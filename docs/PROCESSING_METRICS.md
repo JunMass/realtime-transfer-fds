@@ -32,7 +32,7 @@ Timer는 COUNT와 TOTAL_TIME 등을 제공하므로 호출 건수를 별도 Coun
 - source는 이벤트 처리/자동 복구/수동 복구 진입 경로다. 권한 검사·스케줄러 스캔 등 FdsProcessingService 밖의 시간은 포함하지 않는다.
 - SKIPPED는 선점을 얻지 못한 호출이다. 중복뿐 아니라 처리 중/기한 초과/정책 제한 등 다양한 이유가 있으므로 중복 건수라고 부르지 않는다.
 - FINISH_RETURNED는 상태 마무리 메서드가 정상 반환한 관측이다. 이력 충분/불충분 구분은 반환된 snapshot을 사용하며 성공 거래 수 또는 Alert 생성 건수가 아니다.
-- INSUFFICIENT_HISTORY는 WARMING_UP snapshot으로 finish가 정상 반환한 경우다. 예외가 없어도 탐지 성공으로 집계하지 않는다.
+- INSUFFICIENT_HISTORY는 DB 대조 뒤에도 WARMING_UP인 snapshot으로 finish가 정상 반환한 경우다. DATABASE_VERIFIED는 FINISH_RETURNED로 센다. 예외가 없어도 탐지 성공으로 집계하지 않는다.
 - ERROR에는 선점/Redis/finish/실패 기록 관련 예외가 포함되며 DB 최종 상태를 추정하지 않는다. 수동 메서드의 boolean 반환(실행 여부), 원본 예외와 suppressed 예외, 실패 기록 순서는 유지한다.
 
 ## 기록 실패와 데이터 보호

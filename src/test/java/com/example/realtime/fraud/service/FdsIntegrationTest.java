@@ -51,6 +51,7 @@ class FdsIntegrationTest {
     @Autowired FraudAlertService alertService;
     @MockitoSpyBean FdsStateService states;
     @Autowired FdsProcessingService processing;
+    @Autowired FdsHistoryVerifier history;
     @Autowired SettlementService settlement;
     @Autowired StringRedisTemplate redis;
     @Autowired JdbcTemplate jdbc;
@@ -67,20 +68,53 @@ class FdsIntegrationTest {
         target = accounts.saveAndFlush(Account.create(UUID.randomUUID().toString(), BigDecimal.ZERO));
     }
 
-    @Test void settlementAfterCommitReachesRedisAndPersistsWarmupAlert() {
+    @Test void settlementAfterCommitDatabaseVerifiesFirstTransferOfAccount() {
         var request = UUID.randomUUID();
         settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));
         var transfer = transfers.findByRequestId(request).orElseThrow();
         assertThat(transfer.getStatus()).isEqualTo(TransferStatus.COMPLETED);
-        assertThat(transfer.getFdsStatus()).isEqualTo(FdsStatus.FAILED);
-        assertThat(transfer.getFdsFailureReason()).isEqualTo("FDS_INSUFFICIENT_HISTORY");
+        // The Redis history is new, but PostgreSQL has no other completed transfer of the account in the window.
+        assertThat(transfer.getFdsStatus()).isEqualTo(FdsStatus.COMPLETED);
+        assertThat(transfer.getFdsFailureReason()).isNull();
         assertThat(transfer.getFdsAttemptCount()).isEqualTo(1);
         var alert = alerts.findByTransfer_IdAndRuleCode(transfer.getId(), "HIGH_AMOUNT_SUM").orElseThrow();
-        assertThat(alert.getEvidence()).containsEntry("observedValue", "10.00").containsEntry("historyStatus", "WARMING_UP");
+        assertThat(alert.getEvidence()).containsEntry("observedValue", "10.00")
+                .containsEntry("historyStatus", "DATABASE_VERIFIED");
         assertThat(accounts.findById(source.getId()).orElseThrow().getBalance()).isEqualByComparingTo("90");
         processing.process(event(transfer));
         assertThat(alerts.count()).isEqualTo(1);
         assertThat(redis.opsForZSet().zCard("fds:{" + source.getId() + "}:transfers")).isEqualTo(1);
+    }
+
+    @Test void unobservedCompletedTransferInWindowKeepsWarmupAlertAndInsufficientHistory() {
+        var unobserved = completed(); // COMPLETED in PostgreSQL, but its FDS never reached Redis.
+        var request = UUID.randomUUID();
+        settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));
+        var transfer = transfers.findByRequestId(request).orElseThrow();
+        assertThat(transfer.getCompletedAt()).isAfter(unobserved.getCompletedAt());
+        assertThat(transfer.getFdsStatus()).isEqualTo(FdsStatus.FAILED);
+        assertThat(transfer.getFdsFailureReason()).isEqualTo("FDS_INSUFFICIENT_HISTORY");
+        var alert = alerts.findByTransfer_IdAndRuleCode(transfer.getId(), "HIGH_AMOUNT_SUM").orElseThrow();
+        assertThat(alert.getEvidence()).containsEntry("observedValue", "10.00").containsEntry("historyStatus", "WARMING_UP");
+        assertThat(alerts.countByTransfer_Id(transfer.getId())).isEqualTo(1);
+    }
+
+    @Test void databaseCheckUsesTheSameHalfOpenWindowAsRedis() {
+        var current = completed();
+        var other = completed();
+        jdbc.update("""
+                UPDATE account_transfer SET completed_at = date_trunc('milliseconds', clock_timestamp())
+                    - interval '1 minute' + interval '999 microseconds' WHERE id=?
+                """, current.getId());
+        // Redis scores are the completed time floored to milliseconds.
+        Instant time = Instant.ofEpochMilli(transfers.findById(current.getId()).orElseThrow().getCompletedAt().toEpochMilli());
+        var currentOnly = warming(current.getId(), time, java.util.Set.of(current.getId()));
+        moveCompletedAt(other, time.minus(Duration.ofMinutes(10)).plusNanos(999_000)); // floors to t - 10m: outside (t - 10m, t]
+        assertThat(history.verify(currentOnly).historyStatus()).isEqualTo(FdsWindowSnapshot.HistoryStatus.DATABASE_VERIFIED);
+        moveCompletedAt(other, time.minus(Duration.ofMinutes(10)).plusMillis(1)); // inside, but Redis never observed it
+        assertThat(history.verify(currentOnly).historyStatus()).isEqualTo(FdsWindowSnapshot.HistoryStatus.WARMING_UP);
+        var both = warming(current.getId(), time, java.util.Set.of(current.getId(), other.getId()));
+        assertThat(history.verify(both).historyStatus()).isEqualTo(FdsWindowSnapshot.HistoryStatus.DATABASE_VERIFIED);
     }
 
     @Test void availableEvaluationCommitsAlertsAndFinalStateTogether() {
@@ -195,6 +229,14 @@ class FdsIntegrationTest {
         Instant time = Instant.ofEpochMilli(transfer.getCompletedAt().toEpochMilli());
         return new FdsWindowSnapshot(transfer.getId(), source.getId(), time, time, time.minusSeconds(600),
                 FdsWindowSnapshot.HistoryStatus.AVAILABLE, count, BigDecimal.TEN, 2,
-                Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(10));
+                Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(10), java.util.Set.of(transfer.getId()));
+    }
+    FdsWindowSnapshot warming(long transferId, Instant time, java.util.Set<Long> observed) {
+        return new FdsWindowSnapshot(transferId, source.getId(), time, time, time, FdsWindowSnapshot.HistoryStatus.WARMING_UP,
+                observed.size(), BigDecimal.TEN, 1, Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(10), observed);
+    }
+    void moveCompletedAt(AccountTransfer transfer, Instant completedAt) {
+        jdbc.update("UPDATE account_transfer SET completed_at=? WHERE id=?",
+                java.time.OffsetDateTime.ofInstant(completedAt, java.time.ZoneOffset.UTC), transfer.getId());
     }
 }

@@ -15,18 +15,19 @@ public final class FdsRuleEvaluator {
 
     public FdsRuleEvaluation evaluate(FdsWindowSnapshot snapshot) {
         validate(snapshot);
-        boolean available = snapshot.historyStatus() == FdsWindowSnapshot.HistoryStatus.AVAILABLE;
+        // AVAILABLE (long Redis history) and DATABASE_VERIFIED (short history confirmed by PostgreSQL) are both complete.
+        boolean complete = snapshot.historyStatus().complete();
         return new FdsRuleEvaluation(snapshot, List.of(
                 result(RuleCode.HIGH_FREQUENCY, BigDecimal.valueOf(snapshot.frequencyCount()),
-                        BigDecimal.valueOf(policy.frequencyThreshold()), snapshot.frequencyWindow(), available),
-                result(RuleCode.HIGH_AMOUNT_SUM, snapshot.amountSum(), policy.amountThreshold(), snapshot.amountWindow(), available),
+                        BigDecimal.valueOf(policy.frequencyThreshold()), snapshot.frequencyWindow(), complete),
+                result(RuleCode.HIGH_AMOUNT_SUM, snapshot.amountSum(), policy.amountThreshold(), snapshot.amountWindow(), complete),
                 result(RuleCode.MANY_DISTINCT_RECIPIENTS, BigDecimal.valueOf(snapshot.distinctRecipients()),
-                        BigDecimal.valueOf(policy.recipientThreshold()), snapshot.recipientWindow(), available)));
+                        BigDecimal.valueOf(policy.recipientThreshold()), snapshot.recipientWindow(), complete)));
     }
 
-    private RuleResult result(RuleCode code, BigDecimal value, BigDecimal threshold, Duration window, boolean available) {
+    private RuleResult result(RuleCode code, BigDecimal value, BigDecimal threshold, Duration window, boolean complete) {
         Decision decision = value.compareTo(threshold) >= 0 ? Decision.MATCHED
-                : available ? Decision.NOT_MATCHED : Decision.INSUFFICIENT_HISTORY;
+                : complete ? Decision.NOT_MATCHED : Decision.INSUFFICIENT_HISTORY;
         return new RuleResult(code, value, threshold, window, decision);
     }
 
@@ -47,6 +48,7 @@ public final class FdsRuleEvaluator {
             }
             if (window.compareTo(largest) > 0) largest = window;
         }
+        // AVAILABLE must match the Redis history length; WARMING_UP and DATABASE_VERIFIED both mean a short history.
         boolean available = !snapshot.evaluatedAt().minus(largest).isBefore(snapshot.historyStartedAt());
         if (snapshot.evaluatedAt().isAfter(snapshot.observedAt())
                 || snapshot.historyStartedAt().isAfter(snapshot.observedAt())
