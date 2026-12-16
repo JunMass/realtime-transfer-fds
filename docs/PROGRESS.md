@@ -25,11 +25,66 @@
 
 - `.\scripts\Invoke-LocalGradle.ps1 compileJava compileTestJava test --tests <아래 7클래스> --console=plain`. 첫 실행은 PowerShell의 `2>&1` 리디렉션 때문에 javac 경고 한 줄에서 실행기가 종료 코드 1을 보고했다. 리디렉션 없이 다시 실행하니 모든 task가 UP-TO-DATE였고 BUILD SUCCESSFUL(28초)이었다. 즉 Gradle은 첫 실행에서 이미 성공했다. JUnit XML(2026-12-16T01:16Z)에서 89개, 실패·오류·건너뜀 0을 확인했다: FdsWindowCalculatorTest 9, SlackMessageFormatterTest 12, FdsRuleEvaluatorTest 18, FdsHistoryVerifierTest 7, FdsProcessingServiceTest 13, FdsStateServiceTest 19, FraudAlertServiceTest 11. 모두 컨테이너를 쓰지 않는다.
 - 사용자의 명시적 동의를 받아 FDS 통합 테스트 두 클래스만 실행했다. 실행 전 Docker Desktop이 꺼져 있어 켰고(엔진 29.6.2), 이미지는 기존 `postgres:16.4-alpine`·`redis:7.4.2-alpine`을 썼다. `.\scripts\Invoke-LocalGradle.ps1 test --tests 'com.example.realtime.fraud.service.FdsIntegrationTest' --tests 'com.example.realtime.fraud.service.FdsRecoveryIntegrationTest' --console=plain` → BUILD SUCCESSFUL(3분 30초). JUnit XML(2026-12-16T01:26Z) 기준 FdsIntegrationTest 10개, FdsRecoveryIntegrationTest 23개(상속 10개 포함)이며 실패·오류·건너뜀은 0이다. 새 시나리오 3개(첫 거래 DB 확인, 미관측 거래 시 이력 부족 유지, 실제 PostgreSQL 경계 조회)는 두 클래스에서 모두 통과했다. 수정 전 코드에 대해 새 테스트가 실패하는지는 따로 실행하지 않았다.
-- 실행하지 않음: 다른 통합 테스트(Kafka 등), 전체 clean build, stage10 smoke 스크립트, Docker build·scan, EC2 배포, 커밋·푸시.
+- 로컬에서 실행하지 않음: 다른 통합 테스트(Kafka 등), 전체 clean build, stage10 smoke 스크립트, Docker build·scan, EC2 배포.
+- PR #4 CI(run 49720248454, head 826d73c): `build` job(`./gradlew clean build`, 9분 10초)과 Demo JavaScript tests는 통과했다. 이미지 검사는 실행 기반 이미지의 glibc CVE-2026-136270(High)으로 실패했다. FDS 변경과 무관한 실패이며, 사용자 결정으로 수정을 PR #5에 넣었다(아래 glibc 항목).
 
-알려진 제약: 조회 시점에 commit되지 않은 거래는 보지 못한다. 통합 테스트는 FDS 두 클래스만 실행했으며 전체 회귀를 대신하지 않는다.
+알려진 제약: 조회 시점에 commit되지 않은 거래는 보지 못한다. 로컬 통합 테스트는 FDS 두 클래스만 실행했고, 전체 테스트는 PR CI의 `clean build`에서 통과했다.
 
-다음: 커밋 여부 결정. 전체 clean build와 나머지 통합 테스트는 대단계 종료 검증에서 실행한다. 별도로, 2026-12-02 Grype 예외의 재검토일이 2026-12-16이다. 이번 작업에서는 다루지 않았다.
+다음: PR #5 병합 뒤 main을 이 브랜치에 병합했다. `DECISIONS`·`PROGRESS`의 충돌은 양쪽 새 항목을 모두 남겨 해결했다. 병합 커밋으로 PR #4 CI를 다시 실행하고, 이미지 검사까지 통과하면 병합한다. Grype 예외 재검토는 PR #5에서 처리했다.
+
+## PR #5에 glibc 버전 고정 업그레이드 추가 — 2026-12-16
+
+PR #4의 이미지 검사가 CVE-2026-136270(High)으로 실패했다. PR #5도 같은 기반 이미지를 쓰므로 같은 이유로 실패할 것으로 보고, 사용자가 이 수정을 PR #5에 넣기로 결정했다. 보안 유지보수다.
+
+확인:
+
+- PR #4 CI(run 49720248454, job "Build and scan image")의 `grype.json`: Grype 0.118.0, DB v6.1.10(2026-12-15T06:25:18Z 빌드). HIGH 이상은 `libc6`·`libc-bin`·`locales` 2.39-0ubuntu8.12의 CVE-2026-136270 3건뿐이고 수정 버전은 2.39-0ubuntu8.13이다. Tomcat 항목은 없다.
+- Docker Hub 메타데이터: `21-jre-noble` 태그는 index `d8c4be3c…`이고 amd64 config는 2026-12-02 생성, `JAVA_VERSION=jdk-21.0.13.1+2`다. 이 이미지와 현재 runtime digest가 8.12를 포함한다는 것, 그 안의 `apt-cache policy` 후보가 8.13이라는 것은 PR #4를 검토한 세션의 확인 결과다. 이 세션에서는 이미지를 pull하지 않았다.
+- Ubuntu archive·security pool에 세 패키지의 2.39-0ubuntu8.13 `.deb`가 있다(HEAD 200).
+
+변경:
+
+- `Dockerfile` runtime 단계: `ARG VCS_REF` 앞에 세 패키지만 `--only-upgrade`로 8.13에 고정해 올리는 RUN을 추가했다. 기반 digest는 그대로다.
+- [DECISIONS](DECISIONS.md)에 새 항목을 추가했고 [IMAGE_CI](IMAGE_CI.md)·[CONTAINER_IMAGE](CONTAINER_IMAGE.md)를 갱신했다.
+
+검증:
+
+- `git diff --check` 통과.
+- 로컬 Docker build와 결과 이미지의 `dpkg-query` 확인은 기반 이미지 두 개와 Gradle·Ubuntu 패키지 내려받기가 필요해 사용자 확인을 기다린다. 아직 실행하지 않았다.
+- 로컬 Grype 검사는 실행하지 않았다.
+
+최종 근거는 PR #5 CI의 이미지 검사다. Ubuntu가 다음 glibc 수정을 내면 고정 버전 때문에 이미지 빌드가 실패할 수 있다([DECISIONS](DECISIONS.md) 참고).
+
+결과: PR #5 CI(run 49724370510, head f0c7a0f)에서 build·Demo JavaScript tests·이미지 검사가 모두 통과했고, 2026-12-16 사용자 요청으로 main에 rebase 병합했다. 로컬 Docker build는 실행하지 않았다.
+
+## Tomcat 11.0.30 적용과 기한부 예외 해제 — 2026-12-16
+
+CVE-2026-133325 예외의 재검토일(2026-12-16)에 해제 조건을 확인했다. 예외를 그대로 두면 2026-12-17부터 CI `image` job의 기한 검사 단계가 모든 PR에서 실패한다. 15단계 기능 작업이 아니라 보안 유지보수다.
+
+확인:
+
+- Maven Central: `tomcat-embed-core`·`tomcat-embed-websocket`·`tomcat-embed-el` 11.0.30 POM은 200, 11.0.31 POM은 404다. `maven-metadata.xml`의 latest/release는 11.0.30이고 갱신 시각은 2026-12-09다.
+- [Tomcat 11 보안 페이지](https://tomcat.apache.org/security-11.html): "Fixed in Apache Tomcat 11.0.30"(2026-12-08)에 CVE-2026-133325(Critical, 영향 11.0.28~11.0.29)가 있다. 같은 절의 다른 17건(Important 9·Moderate 2·Low 6)도 모두 11.0.29에 영향을 주며 2026-12-15에 공개됐다.
+- 최신 Boot 4.0.x인 4.0.10의 BOM은 `tomcat.version` 11.0.27을 관리한다(4.0.8은 11.0.24). override는 계속 필요하다.
+
+변경:
+
+- `build.gradle`: `tomcat.version` 11.0.29 → 11.0.30.
+- `.github/grype.yaml`: CVE-2026-133325 예외를 삭제하고 `ignore: []`로 되돌렸다. 예외 정책 주석은 남겼다.
+- [DECISIONS](DECISIONS.md)의 첫 기한부 예외 항목에 해제 기록을 추가했고, [IMAGE_CI](IMAGE_CI.md)의 예외 설명을 갱신했다. CI 기한 검사 단계는 바꾸지 않았다.
+
+검증:
+
+- D 캐시 실행기 `dependencyInsight --dependency org.apache.tomcat.embed --configuration runtimeClasspath`: core·websocket·el 모두 11.0.30 선택(selected by rule, Boot 기본 요청 11.0.24). BUILD SUCCESSFUL 43초.
+- 같은 실행기 `compileJava compileTestJava --rerun-tasks`: BUILD SUCCESSFUL 22초. 기존 테스트 코드의 deprecation 경고 1건은 이번 변경과 무관하다.
+- 같은 실행기 `test --tests`로 DemoSecurityMvcTest·MvcSecuritySurfaceTest·DemoSecurityConfigurationTest·Lz4CompatibilityTest 실행: 4클래스 33개 성공(실패·오류·건너뜀 0), BUILD SUCCESSFUL 30초. 2026-11-30 Tomcat 11.0.29 적용 때와 같은 범위이며 컨테이너를 쓰지 않는다. MockMvc 테스트라 내장 Tomcat 서버 기동까지는 확인하지 않는다.
+- 워크플로의 기한 검사 스크립트를 PyYAML로 추출해 날짜만 바꿔 실행했다. 새 설정은 2026-12-16·2026-12-17·2027-06-01 모두 통과(exit 0). 이전 설정은 2026-12-16 통과, 2026-12-17·2027-06-01은 "review date passed: 2026-12-16"으로 실패(exit 1). PyYAML로 `grype.yaml`을 해석해 `ignore: []`를 확인했다.
+- `git diff --check` 통과.
+- 처음에는 compile/test 호출을 PowerShell `*>&1`로 감쌌다. 그러자 javac 경고(stderr)가 실행기의 `ErrorActionPreference=Stop`에서 종료 오류가 됐다. 빌드 실패가 아니라 호출 방식 문제였고, 리다이렉트 없이 다시 실행한 결과가 위 기록이다.
+
+실행하지 않음: 통합 테스트(Testcontainers)·전체 clean build, 로컬 Docker build·Grype 검사, EC2 변경. 11.0.30 이미지의 HIGH 이상 0건 여부는 PR CI 이미지 검사로 확인한다.
+
+결과: 위 glibc 수정과 함께 PR #5 CI를 통과해 2026-12-16 병합했다. EC2의 기존 이미지는 이번 범위에서 재배포하지 않는다.
 
 ## 남은 Tomcat Critical의 기한부 예외 — 2026-12-02
 
