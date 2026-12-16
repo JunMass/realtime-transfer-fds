@@ -20,6 +20,7 @@ PR의 `GITHUB_SHA`는 기본 checkout이 사용하는 합성 merge commit일 수
 - HIGH 또는 CRITICAL이면 실패한다. `only-fixed: false`여서 수정본이 없는 항목도 자동 제외하지 않는다. LOW/MEDIUM은 보고서에서 확인하며 gate 통과가 취약점 0건이라는 뜻은 아니다.
 - [명시적 Grype 설정](../.github/grype.yaml)은 원칙적으로 ignore 목록을 비워 두고 DB 자동 갱신·나이 검증·갱신 확인 필수를 사용한다. 2026-12-02~2026-12-16에는 CVE-2026-133325(`tomcat-embed-core` 11.0.29) 1건을 기한부 예외로 두었다. Tomcat 11.0.30을 적용하면서 해제했고 현재 ignore 목록은 비어 있다. 근거와 해제 기록은 [설계 결정](DECISIONS.md)에 있다. 예외마다 `review-by` 날짜가 필요하며, 이미지 job의 첫 단계가 날짜 누락이나 기한 경과를 발견하면 실패한다. 설치/DB 조회/검사 오류는 실패다. 자동 ignore 생성이나 `continue-on-error`는 사용하지 않는다. [Grype 설정 근거](https://oss.anchore.com/docs/reference/grype/configuration/).
 - 취약점 발견 시 패키지/현재 버전/수정 버전/실제 사용 경로를 확인한다. 기본 이미지 또는 의존성 갱신 후 다시 검사하며 수정본 없는 항목도 영향·근거·기한이 있는 별도 검토 없이 무시하지 않는다.
+- OS 패키지 수정본이 배포판에는 있지만 기반 이미지에 아직 없으면, 해당 패키지만 버전을 고정해 올린다. 전체 `apt-get upgrade`는 쓰지 않는다. 2026-12-16부터 glibc 3개 패키지(CVE-2026-136270)를 이렇게 올린다. 근거와 해제 조건은 [설계 결정](DECISIONS.md)에 있다.
 - scanner release 설치물과 최신 취약점 DB 다운로드에는 네트워크가 필요하다. Action SHA 고정이 모든 전이 의존성/취약점 DB의 불변성이나 공급망 안전을 보증하지는 않는다.
 
 ## 증거 확인
