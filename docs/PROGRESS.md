@@ -1,5 +1,28 @@
 # 진행 상태
 
+## PR #5에 glibc 버전 고정 업그레이드 추가 — 2026-12-16
+
+PR #4의 이미지 검사가 CVE-2026-136270(High)으로 실패했다. PR #5도 같은 기반 이미지를 쓰므로 같은 이유로 실패할 것으로 보고, 사용자가 이 수정을 PR #5에 넣기로 결정했다. 보안 유지보수다.
+
+확인:
+
+- PR #4 CI(run 49720248454, job "Build and scan image")의 `grype.json`: Grype 0.118.0, DB v6.1.10(2026-12-15T06:25:18Z 빌드). HIGH 이상은 `libc6`·`libc-bin`·`locales` 2.39-0ubuntu8.12의 CVE-2026-136270 3건뿐이고 수정 버전은 2.39-0ubuntu8.13이다. Tomcat 항목은 없다.
+- Docker Hub 메타데이터: `21-jre-noble` 태그는 index `d8c4be3c…`이고 amd64 config는 2026-12-02 생성, `JAVA_VERSION=jdk-21.0.13.1+2`다. 이 이미지와 현재 runtime digest가 8.12를 포함한다는 것, 그 안의 `apt-cache policy` 후보가 8.13이라는 것은 PR #4를 검토한 세션의 확인 결과다. 이 세션에서는 이미지를 pull하지 않았다.
+- Ubuntu archive·security pool에 세 패키지의 2.39-0ubuntu8.13 `.deb`가 있다(HEAD 200).
+
+변경:
+
+- `Dockerfile` runtime 단계: `ARG VCS_REF` 앞에 세 패키지만 `--only-upgrade`로 8.13에 고정해 올리는 RUN을 추가했다. 기반 digest는 그대로다.
+- [DECISIONS](DECISIONS.md)에 새 항목을 추가했고 [IMAGE_CI](IMAGE_CI.md)·[CONTAINER_IMAGE](CONTAINER_IMAGE.md)를 갱신했다.
+
+검증:
+
+- `git diff --check` 통과.
+- 로컬 Docker build와 결과 이미지의 `dpkg-query` 확인은 기반 이미지 두 개와 Gradle·Ubuntu 패키지 내려받기가 필요해 사용자 확인을 기다린다. 아직 실행하지 않았다.
+- 로컬 Grype 검사는 실행하지 않았다.
+
+최종 근거는 PR #5 CI의 이미지 검사다. Ubuntu가 다음 glibc 수정을 내면 고정 버전 때문에 이미지 빌드가 실패할 수 있다([DECISIONS](DECISIONS.md) 참고).
+
 ## Tomcat 11.0.30 적용과 기한부 예외 해제 — 2026-12-16
 
 CVE-2026-133325 예외의 재검토일(2026-12-16)에 해제 조건을 확인했다. 예외를 그대로 두면 2026-12-17부터 CI `image` job의 기한 검사 단계가 모든 PR에서 실패한다. 15단계 기능 작업이 아니라 보안 유지보수다.

@@ -73,6 +73,8 @@ Consumer/FDS/알림/운영 CLI의 기본 비활성화를 그대로 둔다. 인�
 
 2026-11-30 runtime만 갱신했다. 새 index의 amd64 config는 `JAVA_VERSION=jdk-21.0.13.1+2`, 생성 2026-11-20, 첫 layer가 당시 `ubuntu:noble`(2026-11-10)과 같다. 최신 취약점 DB에서 JDK 21.0.12.1의 HIGH 6건이 보고되어 수정판으로 올렸다. builder는 최종 이미지에 들어가지 않아 그대로 두었다. 이번에도 registry 메타데이터만 읽었고 pull·실행·로컬 scan은 하지 않았다.
 
+2026-12-16: runtime digest는 그대로 두고, runtime 단계에 `libc6`·`libc-bin`·`locales`를 `2.39-0ubuntu8.13`으로 고정해 올리는 RUN을 추가했다(CVE-2026-136270). Docker Hub의 최신 `21-jre-noble` index(`d8c4be3c…`, 2026-12-02 생성, `JAVA_VERSION=jdk-21.0.13.1+2`)도 8.12를 포함해 digest 갱신으로는 해결되지 않는다. 근거와 해제 조건은 [설계 결정](DECISIONS.md)에 있다.
+
 PowerShell 정적 검사로 Wrapper LF, COPY 입력 존재, Gradle 프로젝트 이름/버전과 JAR 경로 일치, USER/ENTRYPOINT, 신규 파일 끝 공백을 확인했다. `git diff --check` 통과, 변경 문서 5개의 상대 링크 128개/누락 0개를 확인했다. Docker의 실제 ignore 처리·이미지 파일 내용·권한·기동·취약점 검사는 13-5에 남는다. Java 코드를 바꾸지 않아 컴파일/단위 테스트는 실행하지 않았다.
 
 ## 13-1 확인 이력
