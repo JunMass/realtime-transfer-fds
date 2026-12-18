@@ -1,5 +1,27 @@
 # 진행 상태
 
+## 기반 이미지 갱신과 shadow 버전 고정 — 2026-12-18
+
+PR #6(15단계 문서)의 CI에서 build·Demo JavaScript tests는 통과했지만 이미지 검사가 CVE-2026-150246(High)으로 실패했다. 문서 변경과 무관한 실패라 사용자 결정으로 별도 브랜치 `build/refresh-jre-base-shadow`에서 고친다. 보안 유지보수이며 15단계 기능 작업이 아니다.
+
+확인:
+
+- PR #6 CI(run 50285010026, head 47b0090)의 `grype.json`: Grype 0.118.0, DB v6.1.11(2026-12-18T06:20:06Z 빌드). HIGH 이상은 `login`·`passwd` 1:4.13+dfsg1-4ubuntu3.2의 CVE-2026-150246 2건뿐이고 수정 버전은 1:4.13+dfsg1-4ubuntu3.4다.
+- Docker Hub의 최신 `21-jre-noble` index는 `db4cf613…`다(amd64 config 2026-12-16 생성, `JAVA_VERSION=jdk-21.0.13.1+2`). 이 이미지를 pull해 실행하니 glibc 3개 패키지는 2.39-0ubuntu8.13, `login`·`passwd`는 3.2였다. 이미지 안 `apt-cache policy`의 후보는 3.4였다.
+
+변경:
+
+- `Dockerfile` runtime 단계: digest를 `db4cf613…`로 바꾸고 glibc 고정 RUN을 지웠다. 같은 자리에 `login`·`passwd`만 3.4로 고정해 올리는 RUN을 넣었다. builder digest는 그대로다.
+- [DECISIONS](DECISIONS.md)에 새 항목과 glibc 항목의 해제 기록을 추가했고, [IMAGE_CI](IMAGE_CI.md)·[CONTAINER_IMAGE](CONTAINER_IMAGE.md)를 맞췄다.
+
+검증:
+
+- `Dockerfile`의 runtime `FROM` 줄과 새 RUN 블록을 그대로 옮긴 시험용 Dockerfile을 `docker build --platform linux/amd64`로 만들었다. 실행 결과 `login`·`passwd` 1:4.13+dfsg1-4ubuntu3.4, glibc 3개 2.39-0ubuntu8.13이었다. 시험 이미지는 확인 후 지웠다.
+- `git diff --check` 통과.
+- 실행하지 않음: builder 단계를 포함한 전체 이미지 빌드(JDK 이미지와 Gradle 의존성을 새로 받아야 함), 로컬 Grype 검사, Java 컴파일·테스트(Java 변경 없음). 전체 이미지 빌드와 HIGH 이상 0건 여부는 이 PR의 CI 이미지 검사로 확인한다.
+
+다음: 이 PR의 CI가 통과하면 병합하고, PR #6에 main을 병합해 이미지 검사를 다시 돌린다. Ubuntu가 다음 shadow 수정을 내면 고정 버전 때문에 이미지 빌드가 실패할 수 있다([DECISIONS](DECISIONS.md) 참고).
+
 ## FDS 짧은 Redis 이력의 DB 대조 확인 — 2026-12-16
 
 사용자 요청으로 브랜치 `fix/fds-history-db-verification`에서 FDS 이력 판정을 보완했다. 운영 코드는 2026-12-02에 작성했다가 C 드라이브 공간 부족으로 중단했고, 오늘 테스트와 문서를 마쳤다. 15단계 기능이 아니라 FDS 동작 보완이다. 설계와 대안은 [DECISIONS](DECISIONS.md), 계약은 [FDS 집계](FDS_AGGREGATION.md#짧은-이력의-db-대조-확인)에 기록했다.
