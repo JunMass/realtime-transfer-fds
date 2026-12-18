@@ -56,7 +56,7 @@ def footer(n, sources):
     text('근거  '+sources, 48, 744, 499, 7.6, GRAY, leading=11)
     c.setFont('KR', 8)
     c.setFillColor(GRAY)
-    c.drawString(48, 30, '2026.12.18 | 포트폴리오 초안 · 웹 수동 결과 반영 전')
+    c.drawString(48, 30, '2026.12.18 | 포트폴리오 초안 · 로컬 웹 수동 테스트 반영')
     c.drawRightString(W-48, 30, f'{n} / 6')
     c.showPage()
 
@@ -176,7 +176,7 @@ box(48, 292, 499, 102, '833개 | Boot 4 이관 테스트 기록',
     '최종 로컬 전체 명령의 완전한 로그·exit/시간은 미보존이며, 이후 UI 변경 전체를 포함하지 않는다.')
 box(48, 409, 499, 102, 'JS 8개 + MVC/보안 31개 | UI 선택 검사',
     '2026-10-21: 선택 검사와 합성 응답 기반 브라우저 확인. '
-    '실제 웹 → Kafka → DB 사용자 수동 결과는 아직 반영 전이다. 서로 다른 검사 수를 전체 회귀 결과로 합산하지 않는다.')
+    '실제 웹 → Kafka → DB 흐름은 2026-12-18 로컬 수동 테스트로 따로 확인했다. 서로 다른 검사 수를 전체 회귀 결과로 합산하지 않는다.')
 section('기존 데이터를 보존하는 배포', '이미지 식별 → 백업/checksum → 격리 사본 인수 → 구버전+백업 복귀 시험 '
     '→ 원본 교체 전 백업 → 비활성 기동/조회 → 처리 활성화/최소 인수 순서로 검증했다.', 540, 101)
 text('실제 해결 사례', 48, 649, 499, 11, TEAL, True)
@@ -185,24 +185,24 @@ text('Kafka 복원 디렉터리 root/700으로 UID 1000이 meta.properties를 �
 footer(5, 'docs/STAGE_12_ACCEPTANCE.md · docs/BOOT_4_MIGRATION.md · docs/DEMO_UI.md · docs/STAGE_14_STATUS.md')
 
 # 6. Honest handoff, not invented screenshot/test evidence.
-page(6, 'DEMO & NEXT', '직접 확인할 수 있는 포트폴리오', '핵심 구현과 설명 자료는 준비 완료 · 실제 웹 수동 결과와 최종 검증은 남아 있음')
+page(6, 'DEMO & NEXT', '직접 확인할 수 있는 포트폴리오', '핵심 구현·설명 자료·로컬 웹 수동 테스트 완료 · 단계 종료 검증은 남아 있음')
 section('작은 웹 데모', '기존 API 위에 토큰 연결, 계좌 생성/조회, 새 이체, 같은 요청 재전송, '
     '결과/FDS 상태와 잔액 확인을 제공한다. 토큰은 메모리에만 보관하고 POST를 자동 재시도하지 않는다. '
     '고객별 계좌 소유권 인증이나 인터넷 뱅킹 화면은 아니다.', 176, 115)
 box(48, 298, 499, 110, '로컬 시연 순서',
     '준비·처리 활성화 → 계좌 생성 → 정상 이체 → 같은 UUID 재전송<br/>'
     '→ 잔액 부족 → FDS 빈도·관측 시간 확인 → 역할별 권한 확인<br/>'
-    'PC Docker와 로컬 서버로 실행하며 EC2는 필요 없다. 결과표와 캡처는 사용자 확인 후 추가한다.')
+    'PC Docker와 로컬 서버로 실행하며 EC2는 필요 없다. 2026-12-18 전 항목 통과.')
 section('현재 보장하지 않는 범위', '단일 EC2/SSM 데모이며 공개 HTTPS·고가용성·PITR·독립 새 호스트 전체 복구를 '
     '완료한 것은 아니다. DB/Kafka/Redis 전체 exactly-once와 중복 없는 Slack 전달도 보장하지 않는다. '
     '로컬 UI와 2026-12 FDS·보안 패치 변경은 기존 EC2 앱 이미지에 포함되지 않았다.', 439, 113)
-section('최종 제출 전 남은 작업', '실제 웹 테스트 결과와 비밀값을 제거한 화면 캡처, 코드 버전·환경을 기록한다. '
-    '발견한 문제를 보완하고 변경 범위에 맞는 단계 종료 검증을 수행한 뒤 완료 문서를 확정한다. '
-    '이번 PDF 제작에서는 테스트나 서버·DB·AWS 변경을 실행하지 않았다.', 565, 105)
+section('최종 제출 전 남은 작업', '비밀값을 제거한 화면 캡처를 추가한다. 변경 범위에 맞는 단계 종료 검증(전체 clean build·통합 테스트)을 '
+    '수행한 뒤 완료 문서를 확정한다. 웹 수동 테스트 결과·코드 버전·환경은 기록했다. '
+    '이번 PDF 갱신에서는 테스트나 서버·DB·AWS 변경을 실행하지 않았다.', 565, 105)
 text('<link href="https://github.com/JunMass/realtime-transfer-fds" color="#087E83">'
      'GitHub  github.com/JunMass/realtime-transfer-fds</link>', 48, 684, 499, 10, TEAL, True)
 text('세부 근거는 저장소 docs/ 문서. 날짜·코드 버전이 다른 결과는 각 문서의 기록을 따른다.', 48, 707, 499, 8.5, GRAY)
-footer(6, 'docs/LOCAL_DEMO_TEST_GUIDE.md · docs/STAGE_15_REVIEW.md · docs/STAGE_14_OPERATIONS.md')
+footer(6, 'docs/LOCAL_DEMO_TEST_GUIDE.md · docs/STAGE_15_MANUAL_TEST.md · docs/STAGE_15_REVIEW.md · docs/STAGE_14_OPERATIONS.md')
 c.save()
 reader = PdfReader(str(OUT))
 assert len(reader.pages) == 6
