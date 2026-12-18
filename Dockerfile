@@ -10,17 +10,19 @@ COPY src/main/ ./src/main/
 # Tests remain a separate CI gate; no Docker socket or test containers here.
 RUN ./gradlew bootJar --no-daemon
 
-# Runtime index refreshed 2026-11-30 (JAVA_VERSION=jdk-21.0.13.1+2, ubuntu:noble 2026-11-10 base).
-FROM eclipse-temurin:21-jre-noble@sha256:54999a956a8bf8be9af0052790a6a832bf91a62fad3199fd194c3cc28057fc62 AS runtime
+# Runtime index refreshed 2026-12-18 (JAVA_VERSION=jdk-21.0.13.1+2, amd64 config created
+# 2026-12-16). This base already ships glibc 2.39-0ubuntu8.13, so the glibc pin is gone.
+FROM eclipse-temurin:21-jre-noble@sha256:db4cf61361c5cea7f09b6bbfecfc909f5be488e00f8fb03a17c4426df1e05a25 AS runtime
 
-# CVE-2026-136270 (High): this base ships glibc 2.39-0ubuntu8.12. Ubuntu fixed it in 8.13,
-# but no Temurin 21-jre-noble index includes it yet (latest checked 2026-12-16 is 2026-12-02).
-# Upgrade only these three packages to a pinned version, not a full apt-get upgrade.
-# Delete this RUN once the Temurin base image includes 2.39-0ubuntu8.13 or later.
+# CVE-2026-150246 (High): this base ships shadow (login, passwd) 1:4.13+dfsg1-4ubuntu3.2.
+# Ubuntu fixed it in 1:4.13+dfsg1-4ubuntu3.4, but no Temurin 21-jre-noble index includes it
+# yet (the index above is the latest as of 2026-12-18).
+# Upgrade only these two packages to a pinned version, not a full apt-get upgrade.
+# Delete this RUN once the Temurin base image includes 1:4.13+dfsg1-4ubuntu3.4 or later.
 # Kept above ARG VCS_REF so a new revision does not invalidate this layer's cache.
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
-      libc6=2.39-0ubuntu8.13 libc-bin=2.39-0ubuntu8.13 locales=2.39-0ubuntu8.13 \
+      login=1:4.13+dfsg1-4ubuntu3.4 passwd=1:4.13+dfsg1-4ubuntu3.4 \
  && rm -rf /var/lib/apt/lists/*
 
 ARG VCS_REF=local-dirty

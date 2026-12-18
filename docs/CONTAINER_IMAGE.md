@@ -69,11 +69,13 @@ Consumer/FDS/알림/운영 CLI의 기본 비활성화를 그대로 둔다. 인�
 | Docker Hub 참조 | 고정 index digest |
 | --- | --- |
 | `eclipse-temurin:21-jdk-noble` | `sha256:70898f0f893a6b772a0f29834d8b022e3ac20b6a0c33a922973cf66342ef56be` |
-| `eclipse-temurin:21-jre-noble` | `sha256:54999a956a8bf8be9af0052790a6a832bf91a62fad3199fd194c3cc28057fc62` (2026-11-30 갱신, 이전 `sha256:22138efd69393501fccd8176ae16b01791ed71ff801b28f0359415389b17c766`) |
+| `eclipse-temurin:21-jre-noble` | `sha256:db4cf61361c5cea7f09b6bbfecfc909f5be488e00f8fb03a17c4426df1e05a25` (2026-12-18 갱신, 이전 `sha256:54999a956a8bf8be9af0052790a6a832bf91a62fad3199fd194c3cc28057fc62`, 그 전 `sha256:22138efd69393501fccd8176ae16b01791ed71ff801b28f0359415389b17c766`) |
 
 2026-11-30 runtime만 갱신했다. 새 index의 amd64 config는 `JAVA_VERSION=jdk-21.0.13.1+2`, 생성 2026-11-20, 첫 layer가 당시 `ubuntu:noble`(2026-11-10)과 같다. 최신 취약점 DB에서 JDK 21.0.12.1의 HIGH 6건이 보고되어 수정판으로 올렸다. builder는 최종 이미지에 들어가지 않아 그대로 두었다. 이번에도 registry 메타데이터만 읽었고 pull·실행·로컬 scan은 하지 않았다.
 
 2026-12-16: runtime digest는 그대로 두고, runtime 단계에 `libc6`·`libc-bin`·`locales`를 `2.39-0ubuntu8.13`으로 고정해 올리는 RUN을 추가했다(CVE-2026-136270). Docker Hub의 최신 `21-jre-noble` index(`d8c4be3c…`, 2026-12-02 생성, `JAVA_VERSION=jdk-21.0.13.1+2`)도 8.12를 포함해 digest 갱신으로는 해결되지 않는다. 근거와 해제 조건은 [설계 결정](DECISIONS.md)에 있다.
+
+2026-12-18: runtime digest를 `db4cf613…`로 갱신했다. 새 index의 amd64 config는 2026-12-16 생성, `JAVA_VERSION=jdk-21.0.13.1+2`다. 이번에는 이미지를 pull해 실행했고, glibc 3개 패키지가 이미 2.39-0ubuntu8.13이어서 glibc 고정 RUN을 지웠다. 같은 이미지의 `login`·`passwd`는 1:4.13+dfsg1-4ubuntu3.2여서, 이 두 패키지를 3.4로 고정해 올리는 RUN으로 바꿨다(CVE-2026-150246). builder digest는 그대로다. 근거와 해제 조건은 [설계 결정](DECISIONS.md)에 있다.
 
 PowerShell 정적 검사로 Wrapper LF, COPY 입력 존재, Gradle 프로젝트 이름/버전과 JAR 경로 일치, USER/ENTRYPOINT, 신규 파일 끝 공백을 확인했다. `git diff --check` 통과, 변경 문서 5개의 상대 링크 128개/누락 0개를 확인했다. Docker의 실제 ignore 처리·이미지 파일 내용·권한·기동·취약점 검사는 13-5에 남는다. Java 코드를 바꾸지 않아 컴파일/단위 테스트는 실행하지 않았다.
 
