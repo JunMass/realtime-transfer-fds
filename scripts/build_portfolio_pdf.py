@@ -20,7 +20,7 @@ NAVY, TEAL, INK, GRAY, PALE, LINE = map(HexColor,
 c = canvas.Canvas(str(OUT), pagesize=(W, H), pageCompression=1)
 c.setTitle('Realtime Transfer FDS | 백엔드 포트폴리오')
 c.setAuthor('Realtime Transfer FDS')
-c.setSubject('검증 기록 기반 포트폴리오 초안 - 2026-10-27')
+c.setSubject('검증 기록 기반 포트폴리오 초안 - 2026-12-18')
 
 def rect(x, top, width, height, color, radius=0):
     c.setFillColor(color)
@@ -56,7 +56,7 @@ def footer(n, sources):
     text('근거  '+sources, 48, 744, 499, 7.6, GRAY, leading=11)
     c.setFont('KR', 8)
     c.setFillColor(GRAY)
-    c.drawString(48, 30, '2026.10.27 | 포트폴리오 초안 · 웹 수동 결과 반영 전')
+    c.drawString(48, 30, '2026.12.18 | 포트폴리오 초안 · 웹 수동 결과 반영 전')
     c.drawRightString(W-48, 30, f'{n} / 6')
     c.showPage()
 
@@ -154,8 +154,9 @@ box(48, 175, 499, 100, '이체 COMPLETED / FDS FAILED가 동시에 가능한 이
 section('FDS: 근거와 상태를 함께 저장', 'Redis 시간 구간 집계로 빈도·금액 합계·서로 다른 수취인 수를 '
     '평가한다. JSONB evidence에는 관측값·임계값·시간·이력 상태를 남긴다. '
     '거래/규칙 UNIQUE로 같은 거래의 경고 중복을 방어한다.', 304, 115)
-section('초기 이력 부족은 정상 판정이 아니다', 'WARMING_UP 중에도 관측한 빈도가 임계값을 넘으면 경고가 생길 수 있다. '
-    '반면 충분한 이력이 없어 전체 평가를 완료하지 못하면 FDS_INSUFFICIENT_HISTORY로 구분한다. '
+section('이력 부족은 정상 판정이 아니다', 'Redis 관측 이력이 10분 창보다 짧으면 WARMING_UP이다. '
+    'PostgreSQL에서 같은 계좌의 창 안 완료 거래를 읽어 모두 Redis가 관측했으면 DATABASE_VERIFIED로 '
+    '평가를 완료하고(2026-12 추가), 놓친 거래가 있으면 FDS_INSUFFICIENT_HISTORY로 남긴다. '
     '복구 스캔 완료가 모든 실패 거래의 성공을 뜻하지는 않는다.', 425, 116)
 section('메시지: 재시도할 오류와 종료할 오류를 구분', '일시 오류는 제한 재시도, 잔액 부족 등은 실패 감사와 DLT 경로로 처리한다. '
     '결과가 불명인 상황은 임의 성공으로 바꾸지 않는다. '
@@ -163,7 +164,7 @@ section('메시지: 재시도할 오류와 종료할 오류를 구분', '일시 
 text('검증 근거의 경계', 48, 675, 499, 11, TEAL, True)
 text('12단계 Redis 장애 검사는 Settlement 직접 호출 경로와 이력 fixture를 사용했다. HTTP/Kafka 전체 경로 검증과 구분한다.',
      48, 696, 499, 8.8, GRAY, leading=13)
-footer(4, 'docs/FDS_RECOVERY.md · docs/STAGE_12_ACCEPTANCE.md (S6) · docs/DEPLOYMENT_ACCEPTANCE.md')
+footer(4, 'docs/FDS_RECOVERY.md · docs/FDS_AGGREGATION.md · docs/STAGE_12_ACCEPTANCE.md (S6) · docs/DEPLOYMENT_ACCEPTANCE.md')
 
 # 5. Evidence matrix with version/date separation.
 page(5, 'VERIFICATION', '측정한 것과 주장할 수 있는 것', '날짜·코드·환경이 다른 결과를 합쳐 현재 버전의 보장으로 사용하지 않는다')
@@ -194,13 +195,13 @@ box(48, 298, 499, 110, '로컬 시연 순서',
     'PC Docker와 로컬 서버로 실행하며 EC2는 필요 없다. 결과표와 캡처는 사용자 확인 후 추가한다.')
 section('현재 보장하지 않는 범위', '단일 EC2/SSM 데모이며 공개 HTTPS·고가용성·PITR·독립 새 호스트 전체 복구를 '
     '완료한 것은 아니다. DB/Kafka/Redis 전체 exactly-once와 중복 없는 Slack 전달도 보장하지 않는다. '
-    '현재 로컬 UI는 기존 EC2 앱 이미지에 포함되지 않았다.', 439, 113)
+    '로컬 UI와 2026-12 FDS·보안 패치 변경은 기존 EC2 앱 이미지에 포함되지 않았다.', 439, 113)
 section('최종 제출 전 남은 작업', '실제 웹 테스트 결과와 비밀값을 제거한 화면 캡처, 코드 버전·환경을 기록한다. '
     '발견한 문제를 보완하고 변경 범위에 맞는 단계 종료 검증을 수행한 뒤 완료 문서를 확정한다. '
     '이번 PDF 제작에서는 테스트나 서버·DB·AWS 변경을 실행하지 않았다.', 565, 105)
 text('<link href="https://github.com/JunMass/realtime-transfer-fds" color="#087E83">'
      'GitHub  github.com/JunMass/realtime-transfer-fds</link>', 48, 684, 499, 10, TEAL, True)
-text('세부 근거는 저장소 docs/ 문서. 최신 로컬 문서·UI 변경은 커밋/푸시 전일 수 있다.', 48, 707, 499, 8.5, GRAY)
+text('세부 근거는 저장소 docs/ 문서. 날짜·코드 버전이 다른 결과는 각 문서의 기록을 따른다.', 48, 707, 499, 8.5, GRAY)
 footer(6, 'docs/LOCAL_DEMO_TEST_GUIDE.md · docs/STAGE_15_REVIEW.md · docs/STAGE_14_OPERATIONS.md')
 c.save()
 reader = PdfReader(str(OUT))

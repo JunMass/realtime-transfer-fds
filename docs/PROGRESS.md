@@ -1,5 +1,29 @@
 # 진행 상태
 
+## 15단계 자료에 FDS DB 대조 확인 반영 — 2026-12-18
+
+사용자 요청으로 main에 병합된 12월 변경(PR #4 FDS DB 대조 확인, PR #5 Tomcat 11.0.30·glibc 패치, 아래 PR #7 기반 이미지 갱신·shadow 패치)을 15단계 설명 자료에 반영했다. 브랜치는 `docs/stage15-fds-db-verification`이다. 문서와 PDF만 바꿨고 애플리케이션 코드는 바꾸지 않았다.
+
+변경:
+
+- [PORTFOLIO_CASES](PORTFOLIO_CASES.md): 사례 5 "짧은 관측 이력의 DB 대조 확인"을 문제/대안/선택/근거/한계/화면 재현 형식으로 추가했다. 기존 사례 번호와 README anchor는 유지했다. 사례 2의 한계에 사례 5 연결, 사례 4의 한계에 12월 변경의 EC2 미배포를 적었다.
+- [STAGE_15_REVIEW](STAGE_15_REVIEW.md): 질문 5에 "새 계좌의 첫 거래도 이력 부족인가" 꼬리 질문과 답을 추가했다. 12월 코드 변경을 단계 종료 검증 범위에 포함한다고 적었다.
+- README: FDS 설명, 대표 사례 표(사례 5), 확인 결과 표(FDS DB 대조 행), 현재 상태(2026-12-18)를 갱신했다.
+- [PROJECT_OVERVIEW](PROJECT_OVERVIEW.md): 맨 위에 2026-12-18 요약을 추가하고, 로드맵의 15단계 상태 "다음 단계·미착수"를 "진행 중"으로 고쳤다.
+- 포트폴리오 PDF: `scripts/build_portfolio_pdf.py`의 4쪽 이력 부족 절에 DB 대조 확인을, 6쪽 미보장 범위에 12월 변경의 EC2 미배포를 반영했다. 날짜를 2026-12-18로 바꾸고 "커밋/푸시 전일 수 있다"는 오래된 문구를 고쳤다.
+- 아래 FDS 항목의 "다음" 문구를 PR #4 병합 결과로 바꿨다.
+
+검증:
+
+- 시스템 Python 3.11에는 ReportLab이 없어 PC에 설치된 Codex 런타임의 번들 Python(ReportLab 4.4.9, pypdf 6.10.0)으로 `scripts/build_portfolio_pdf.py`를 실행했다. `PDF_OK pages=6 bytes=153806`. 스크립트의 쪽별 텍스트 길이·대체 문자 검사를 통과했고, pypdf로 4쪽의 `DATABASE_VERIFIED`·날짜와 6쪽의 새 문구를 확인했다.
+- `pdftoppm -r 80`으로 6쪽을 PNG로 만들어 바뀐 4쪽과 6쪽을 눈으로 확인했다. 글자 겹침이나 잘림은 없었다.
+- 변경 문서 5개(README, PORTFOLIO_CASES, STAGE_15_REVIEW, PROJECT_OVERVIEW, PROGRESS)의 상대 링크와 `#anchor` 261개를 GitHub 방식 slug로 대조했다. 누락 0.
+- `git diff --check` 통과.
+- 실행하지 않음: 문서만 바꿨으므로 컴파일·테스트·컨테이너 빌드는 실행하지 않았다. EC2 변경도 없다.
+- PR #6 첫 CI(head 47b0090): build·Demo JavaScript tests는 통과, 이미지 검사는 기반 이미지 shadow 패키지의 CVE-2026-150246으로 실패했다. 문서 변경과 무관해 PR #7로 따로 고쳤다. PR #7 병합 뒤 이 브랜치에 main을 병합했다. `PROGRESS` 충돌은 양쪽 새 항목을 모두 남겨 해결했고, 문서 4곳의 "Tomcat 11.0.30·glibc 보안 패치"를 shadow까지 포함하도록 고쳤다.
+
+다음 작업: 사용자 웹 수동 테스트([수동 가이드](LOCAL_DEMO_TEST_GUIDE.md))와 결과·캡처 정리, 단계 종료 검증, 15단계 완료 판단. 첫 이체의 FDS `COMPLETED`도 이때 실제 화면에서 확인한다.
+
 ## 기반 이미지 갱신과 shadow 버전 고정 — 2026-12-18
 
 PR #6(15단계 문서)의 CI에서 build·Demo JavaScript tests는 통과했지만 이미지 검사가 CVE-2026-150246(High)으로 실패했다. 문서 변경과 무관한 실패라 사용자 결정으로 별도 브랜치 `build/refresh-jre-base-shadow`에서 고친다. 보안 유지보수이며 15단계 기능 작업이 아니다.
@@ -20,7 +44,7 @@ PR #6(15단계 문서)의 CI에서 build·Demo JavaScript tests는 통과했지�
 - `git diff --check` 통과.
 - 실행하지 않음: builder 단계를 포함한 전체 이미지 빌드(JDK 이미지와 Gradle 의존성을 새로 받아야 함), 로컬 Grype 검사, Java 컴파일·테스트(Java 변경 없음). 전체 이미지 빌드와 HIGH 이상 0건 여부는 이 PR의 CI 이미지 검사로 확인한다.
 
-다음: 이 PR의 CI가 통과하면 병합하고, PR #6에 main을 병합해 이미지 검사를 다시 돌린다. Ubuntu가 다음 shadow 수정을 내면 고정 버전 때문에 이미지 빌드가 실패할 수 있다([DECISIONS](DECISIONS.md) 참고).
+결과: PR #7 CI(run 50286639802, head e3a0c03)에서 build·Demo JavaScript tests·이미지 검사가 모두 통과했고, 2026-12-18 사용자 요청으로 main에 rebase 병합했다(1cfcbe0). build의 `test`는 Java·테스트 입력이 main과 같아 Gradle build cache에서 복원됐다(`FROM-CACHE`). Ubuntu가 다음 shadow 수정을 내면 고정 버전 때문에 이미지 빌드가 실패할 수 있다([DECISIONS](DECISIONS.md) 참고).
 
 ## FDS 짧은 Redis 이력의 DB 대조 확인 — 2026-12-16
 
@@ -52,7 +76,7 @@ PR #6(15단계 문서)의 CI에서 build·Demo JavaScript tests는 통과했지�
 
 알려진 제약: 조회 시점에 commit되지 않은 거래는 보지 못한다. 로컬 통합 테스트는 FDS 두 클래스만 실행했고, 전체 테스트는 PR CI의 `clean build`에서 통과했다.
 
-다음: PR #5 병합 뒤 main을 이 브랜치에 병합했다. `DECISIONS`·`PROGRESS`의 충돌은 양쪽 새 항목을 모두 남겨 해결했다. 병합 커밋으로 PR #4 CI를 다시 실행하고, 이미지 검사까지 통과하면 병합한다. Grype 예외 재검토는 PR #5에서 처리했다.
+결과: PR #5 병합 뒤 main을 이 브랜치에 병합했다. `DECISIONS`·`PROGRESS`의 충돌은 양쪽 새 항목을 모두 남겨 해결했다. 병합 커밋 22634fb의 PR CI에서 build(`clean build`, 7분 9초)·Demo JavaScript tests·이미지 검사가 모두 통과했고, 2026-12-18 사용자 요청으로 main에 squash 병합했다(67664d6). Grype 예외 재검토는 PR #5에서 처리했다.
 
 ## PR #5에 glibc 버전 고정 업그레이드 추가 — 2026-12-16
 
