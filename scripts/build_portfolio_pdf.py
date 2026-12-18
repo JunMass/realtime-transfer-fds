@@ -1,4 +1,4 @@
-"""Build the Korean portfolio draft with ReportLab; no app/server access."""
+"""Build the Korean portfolio PDF with ReportLab; no app/server access."""
 from pathlib import Path
 from reportlab.pdfgen import canvas
 from reportlab.lib.colors import HexColor, white
@@ -6,11 +6,15 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.utils import ImageReader
+from PIL import Image
 from pypdf import PdfReader
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'output' / 'pdf' / 'Realtime_Transfer_FDS_Portfolio.pdf'
 OUT.parent.mkdir(parents=True, exist_ok=True)
+SHOTS = ROOT / 'docs' / 'images' / 'stage15'
+PAGES = 7
 pdfmetrics.registerFont(TTFont('KR', 'C:/Windows/Fonts/malgun.ttf'))
 pdfmetrics.registerFont(TTFont('KR-Bold', 'C:/Windows/Fonts/malgunbd.ttf'))
 pdfmetrics.registerFontFamily('KR', normal='KR', bold='KR-Bold')
@@ -20,7 +24,7 @@ NAVY, TEAL, INK, GRAY, PALE, LINE = map(HexColor,
 c = canvas.Canvas(str(OUT), pagesize=(W, H), pageCompression=1)
 c.setTitle('Realtime Transfer FDS | 백엔드 포트폴리오')
 c.setAuthor('Realtime Transfer FDS')
-c.setSubject('검증 기록 기반 포트폴리오 초안 - 2026-12-18')
+c.setSubject('검증 기록 기반 포트폴리오 - 2026-12-18')
 
 def rect(x, top, width, height, color, radius=0):
     c.setFillColor(color)
@@ -56,14 +60,26 @@ def footer(n, sources):
     text('근거  '+sources, 48, 744, 499, 7.6, GRAY, leading=11)
     c.setFont('KR', 8)
     c.setFillColor(GRAY)
-    c.drawString(48, 30, '2026.12.18 | 포트폴리오 초안 · 웹 수동 테스트·단계 종료 검증 반영 · 15단계 완료')
-    c.drawRightString(W-48, 30, f'{n} / 6')
+    c.drawString(48, 30, '2026.12.18 | Realtime Transfer FDS 포트폴리오 · 15단계 완료')
+    c.drawRightString(W-48, 30, f'{n} / {PAGES}')
     c.showPage()
 
 def section(label, body, top, height=91):
     text(label, 48, top, 499, 13, NAVY, True)
     text(body, 48, top+27, 499, 10.5)
     return top+height
+
+def shot(name, x, top, width, crop=None):
+    img = Image.open(SHOTS / name).convert('RGB')
+    if crop:
+        img = img.crop(crop)
+    height = width * img.height / img.width
+    assert top + height < 734, (name, top, height)
+    c.drawImage(ImageReader(img), x, H-top-height, width=width, height=height)
+    c.setStrokeColor(LINE)
+    c.setLineWidth(.65)
+    c.rect(x, H-top-height, width, height, fill=0, stroke=1)
+    return top + height
 
 def box(x, top, w, h, title, body):
     rect(x, top, w, h, PALE, 7)
@@ -184,8 +200,20 @@ text('Kafka 복원 디렉터리 root/700으로 UID 1000이 meta.properties를 �
      '격리 대상 경로·소유권을 확인하고 권한을 바로잡은 뒤 저장소와 기준 데이터를 확인했다.', 48, 675, 499, 9.5)
 footer(5, 'docs/STAGE_12_ACCEPTANCE.md · docs/BOOT_4_MIGRATION.md · docs/DEMO_UI.md · docs/STAGE_14_STATUS.md')
 
-# 6. Honest handoff, not invented screenshot/test evidence.
-page(6, 'DEMO & NEXT', '직접 확인할 수 있는 포트폴리오', '핵심 구현·설명 자료·웹 수동 테스트·단계 종료 검증 완료 · 2026-12-18 15단계 완료')
+# 6. Real local demo screens (2026-12-18 capture, synthetic data, token not on screen).
+page(6, 'DEMO SCREENS', '로컬 데모 화면', '2026-12-18 로컬 실행 캡처 · 합성 데이터 · 토큰은 연결 후 입력 칸에서 지워져 화면에 없다')
+top = text('① 정상 이체 — 거래 13: 이체 완료 · FDS 평가 완료 · 탐지 경고 0건', 48, 156, 499, 9.5, NAVY, True)
+top = shot('02-transfer-completed.png', 48, top+5, 499, (262, 1236, 1408, 1580))
+top = text('② 같은 요청 재전송 — "중복 요청이 접수됐습니다". 결과는 같은 거래 ID 13, 잔액 A 98,000 / B 2,000 그대로', 48, top+12, 499, 9.5, NAVY, True)
+top = shot('03-duplicate-request.png', 48, top+5, 499, (262, 340, 1408, 516))
+top = text('③ 잔액 부족 — 거래 미확정, INSUFFICIENT_BALANCE. 자동 재시도 없이 실패 기록과 DLT로 처리', 48, top+12, 499, 9.5, NAVY, True)
+top = shot('04-insufficient-balance.png', 48, top+5, 499, (24, 140, 1132, 345))
+top = text('④ FDS 경고 — 거래 6, 탐지 경고 1건. 결과 API에는 규칙 코드가 없어 HIGH_FREQUENCY는 DB로 확인', 48, top+12, 499, 9.5, NAVY, True)
+shot('05-fds-high-frequency.png', 48, top+5, 499, (24, 140, 1132, 345))
+footer(6, 'docs/STAGE_15_MANUAL_TEST.md (화면 캡처) · docs/images/stage15/ · docs/DEMO_UI.md')
+
+# 7. Honest handoff: what can be shown now and what is not guaranteed.
+page(7, 'DEMO & NEXT', '직접 확인할 수 있는 포트폴리오', '핵심 구현·설명 자료·웹 수동 테스트·단계 종료 검증 완료 · 2026-12-18 15단계 완료')
 section('작은 웹 데모', '기존 API 위에 토큰 연결, 계좌 생성/조회, 새 이체, 같은 요청 재전송, '
     '결과/FDS 상태와 잔액 확인을 제공한다. 토큰은 메모리에만 보관하고 POST를 자동 재시도하지 않는다. '
     '고객별 계좌 소유권 인증이나 인터넷 뱅킹 화면은 아니다.', 176, 115)
@@ -197,17 +225,17 @@ section('현재 보장하지 않는 범위', '2026-10 단일 EC2/SSM 데모로 �
     '지금은 접속할 수 없다. 공개 HTTPS·고가용성·PITR·독립 새 호스트 전체 복구, '
     'DB/Kafka/Redis 전체 exactly-once와 중복 없는 Slack 전달은 보장하지 않는다.', 439, 113)
 section('15단계 완료 근거', '2026-12-18 캐시 없는 전체 clean build에서 851개 테스트가 모두 통과했다(PostgreSQL·Kafka Testcontainers 포함). '
-    '웹 수동 테스트 11개 항목과 함께 이 결과로 15단계를 완료로 판단했다. 화면 캡처는 결과 문서에 있고, AWS 계정 정지로 EC2 재배포는 하지 않는다. '
-    '이번 PDF 갱신 자체는 테스트나 서버·DB·AWS 변경을 실행하지 않았다.', 565, 105)
+    '웹 수동 테스트 11개 항목과 함께 이 결과로 15단계를 완료로 판단했다. 데모 화면은 6쪽에 있다. '
+    'AWS 계정 정지로 EC2 재배포는 하지 않는다.', 565, 105)
 text('<link href="https://github.com/JunMass/realtime-transfer-fds" color="#087E83">'
      'GitHub  github.com/JunMass/realtime-transfer-fds</link>', 48, 684, 499, 10, TEAL, True)
 text('세부 근거는 저장소 docs/ 문서. 날짜·코드 버전이 다른 결과는 각 문서의 기록을 따른다.', 48, 707, 499, 8.5, GRAY)
-footer(6, 'docs/LOCAL_DEMO_TEST_GUIDE.md · docs/STAGE_15_MANUAL_TEST.md · docs/STAGE_15_REVIEW.md · docs/STAGE_14_OPERATIONS.md')
+footer(7, 'docs/LOCAL_DEMO_TEST_GUIDE.md · docs/STAGE_15_MANUAL_TEST.md · docs/STAGE_15_REVIEW.md · docs/STAGE_14_OPERATIONS.md')
 c.save()
 reader = PdfReader(str(OUT))
-assert len(reader.pages) == 6
+assert len(reader.pages) == PAGES
 for i, p in enumerate(reader.pages, 1):
     extracted = p.extract_text()
     assert len(extracted) > 400, (i, len(extracted))
     assert '\ufffd' not in extracted
-print(f'PDF_OK pages=6 bytes={OUT.stat().st_size} path={OUT}')
+print(f'PDF_OK pages={PAGES} bytes={OUT.stat().st_size} path={OUT}')
