@@ -197,7 +197,7 @@ section('현재 보장하지 않는 범위', '단일 EC2/SSM 데모이며 공개
     '완료한 것은 아니다. DB/Kafka/Redis 전체 exactly-once와 중복 없는 Slack 전달도 보장하지 않는다. '
     '로컬 UI와 2026-12 FDS·보안 패치 변경은 기존 EC2 앱 이미지에 포함되지 않았다.', 439, 113)
 section('15단계 완료 근거', '2026-12-18 캐시 없는 전체 clean build에서 851개 테스트가 모두 통과했다(PostgreSQL·Kafka Testcontainers 포함). '
-    '웹 수동 테스트 11개 항목과 함께 이 결과로 15단계를 완료로 판단했다. 화면 캡처와 새 코드의 EC2 재배포는 하지 않았다. '
+    '웹 수동 테스트 11개 항목과 함께 이 결과로 15단계를 완료로 판단했다. 화면 캡처는 결과 문서에 있고, 새 코드의 EC2 재배포는 하지 않았다. '
     '이번 PDF 갱신 자체는 테스트나 서버·DB·AWS 변경을 실행하지 않았다.', 565, 105)
 text('<link href="https://github.com/JunMass/realtime-transfer-fds" color="#087E83">'
      'GitHub  github.com/JunMass/realtime-transfer-fds</link>', 48, 684, 499, 10, TEAL, True)
