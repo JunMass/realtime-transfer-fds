@@ -1,5 +1,42 @@
 # 진행 상태
 
+## 15단계 웹 수동 테스트 실행 — 2026-12-18
+
+사용자 요청("테스트 너가해줄래?")으로 Claude가 [웹 데모 전체 테스트 가이드](LOCAL_DEMO_TEST_GUIDE.md)를 선택 항목까지 모두 실행했다. 화면 조작은 Claude 데스크톱 앱의 내장 브라우저로 했다. 결과는 [15단계 웹 수동 테스트 결과](STAGE_15_MANUAL_TEST.md)에 있다. 브랜치는 `docs/stage15-manual-test-results`이며 코드는 바꾸지 않았다.
+
+실행:
+
+- 시작 상태 확인(읽기 전용): Kafka 두 토픽 끝 offset 모두 0, `settlement` 그룹 없음, DB 사용자 테이블 0건, Redis 키 0개.
+- 가이드 1-4 블록을 그대로 옮긴 스크립트로 처리 활성 서버를 켰다(main `67e77e4`, Consumer·FDS 집계·자동 복구 true, 알림·수동 false).
+- 토큰은 내장 브라우저가 클립보드 읽기를 막아, 사용자 선택에 따라 Claude가 로컬 토큰 파일을 읽어 입력했다. 토큰 값은 문서·Git에 남기지 않았다.
+
+결과: 기록표 11개 항목 모두 통과.
+
+- 정상 이체 거래 1: 새 계좌의 첫 거래인데도 FDS `COMPLETED`였다. 12월 DB 대조 확인이 실제 화면에서 의도대로 동작했다.
+- 중복 재전송: 같은 거래 ID, 잔액 불변.
+- 잔액 부족: `INSUFFICIENT_BALANCE`, 거래 미생성. DLT에 1건이 기록됐는데, 설계대로다.
+- 잘못된 입력 5종: 이체 4종은 브라우저가 거절해 요청이 나가지 않았고, 계좌번호 중복은 서버 409로 거절됐다.
+- READER: 조회 200, 생성 403.
+- 경고 3종: `HIGH_FREQUENCY`·`HIGH_AMOUNT_SUM`·`MANY_DISTINCT_RECIPIENTS`가 모두 기준값에서 생겼다. historyStatus는 `DATABASE_VERIFIED`다.
+- 13분 대기 후 새 거래 12: FDS `COMPLETED`, 경고 0.
+- 재시작 보존: 앱 종료와 컨테이너 3개 중지·시작 뒤 계좌 11개 잔액과 requestId 4개 결과가 같았다.
+- 최종 DB: 계좌 11개·잔액 합계 10,300,000원(초기 합계와 같음)·거래 12건·경고 3건.
+
+문서:
+
+- 결과 문서를 새로 만들었다.
+- README·PROJECT_OVERVIEW·STAGE_15_REVIEW(체크리스트)·PORTFOLIO_CASES의 "수동 결과 대기" 문구를 갱신했다.
+- 가이드에 현재 로컬 데이터 상태와 Ctrl+C 뒤 `gradlew.bat` 질문 대처를 추가했다.
+- PDF 5·6쪽 문구를 바꿔 다시 만들었다.
+
+검증:
+
+- PDF: Codex 런타임 번들 Python으로 `scripts/build_portfolio_pdf.py`를 실행했다. 첫 실행은 6쪽 "로컬 시연 순서" 상자 넘침 검사에 걸려 문구를 줄였고, 재실행 결과 `PDF_OK pages=6 bytes=154634`. `pdftoppm -r 80`으로 5·6쪽을 렌더링해 겹침·잘림이 없음을 눈으로 확인했다.
+- `git diff --check` 통과. 변경 문서 7개(README, STAGE_15_MANUAL_TEST, LOCAL_DEMO_TEST_GUIDE, STAGE_15_REVIEW, PORTFOLIO_CASES, PROJECT_OVERVIEW, PROGRESS)의 상대 링크·`#anchor` 283개 누락 0. 문서·스크립트에 토큰 값이 없음을 검색으로 확인했다.
+- 실행하지 않음: 단계 종료 검증(전체 `clean build`, PostgreSQL·Kafka Testcontainers 통합 테스트), Java 컴파일·단위 테스트(코드 변경 없음), EC2 변경.
+
+다음 작업: 화면 캡처 추가 여부 결정, 단계 종료 검증, 15단계 완료 판단.
+
 ## 15단계 자료에 FDS DB 대조 확인 반영 — 2026-12-18
 
 사용자 요청으로 main에 병합된 12월 변경(PR #4 FDS DB 대조 확인, PR #5 Tomcat 11.0.30·glibc 패치, 아래 PR #7 기반 이미지 갱신·shadow 패치)을 15단계 설명 자료에 반영했다. 브랜치는 `docs/stage15-fds-db-verification`이다. 문서와 PDF만 바꿨고 애플리케이션 코드는 바꾸지 않았다.
