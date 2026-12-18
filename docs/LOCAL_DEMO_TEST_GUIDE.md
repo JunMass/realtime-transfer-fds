@@ -168,9 +168,9 @@ Consumer가 비활성이면 **이체를 보내지 않는다**. 새로고침/상�
 | A 잔액 | 99,000원 |
 | B 잔액 | 1,000원 |
 | A+B 합계 | 100,000원으로 유지 |
-| 첫 FDS | 관측 이력 부족으로 `FAILED / FDS_INSUFFICIENT_HISTORY`일 수 있음 |
+| 첫 FDS | 보통 `COMPLETED`. Redis 관측 이력은 짧지만 PostgreSQL에 A의 다른 완료 거래가 없음을 확인했기 때문이다. Redis가 아직 못 본 A의 완료 거래가 10분 안에 있으면 `FAILED / FDS_INSUFFICIENT_HISTORY`일 수 있음 |
 
-**이체 완료 + FDS 평가 실패는 모순이 아니다.** 이체는 완료됐고 후속 분석에 필요한 시간 이력이 아직 부족한 것이다. 전체 처리 실패나 잔액 rollback으로 해석하지 않는다.
+`FAILED / FDS_INSUFFICIENT_HISTORY`가 나와도 **이체 완료 + FDS 평가 실패는 모순이 아니다.** 이체는 완료됐고 후속 분석에 필요한 시간 이력이 아직 부족한 것이다. 전체 처리 실패나 잔액 rollback으로 해석하지 않는다.
 
 ## 5. 중복 이체 방어
 
@@ -265,7 +265,7 @@ Get-Content -Raw 'D:\Project\realtime-transfer-fds-cache\local-demo-credentials\
 - C 95,000원 / D 5,000원
 - 다섯 번째 거래의 탐지 경고 **1건 이상**
 - 기본 빈도 규칙은 **5분 동안 5건 이상**, 코드명 `HIGH_FREQUENCY`
-- 아직 FDS 전체 상태는 `FAILED / FDS_INSUFFICIENT_HISTORY`일 수 있다. 빈도 규칙은 이미 충족했지만 다른 규칙을 판단할 관측 이력이 부족할 수 있다.
+- 직전 결과를 확인하고 보냈다면 다섯 번째 거래의 FDS도 보통 `COMPLETED`이고, 경고 evidence의 history_status는 `DATABASE_VERIFIED`다. 앞선 거래가 모두 Redis에 기록됐음을 PostgreSQL 대조로 확인했다는 뜻이다. 요청이 겹쳐 Redis가 아직 못 본 완료 거래가 있으면 `FAILED / FDS_INSUFFICIENT_HISTORY`와 `WARMING_UP`일 수 있다.
 
 현재 화면은 경고 건수만 보여준다. 규칙 이름/evidence는 아래 선택 SQL로 확인한다. Alert를 임의로 추가/수정하지 않는다.
 

@@ -74,6 +74,15 @@ class FdsStateServiceTest {
         assertThat(service.begin(event)).isEmpty();
     }
 
+    @Test void databaseVerifiedShortHistoryCompletesWithoutFailureReason() {
+        var attempt = service.begin(event).orElseThrow();
+        var snapshot = snapshot(true).databaseVerified();
+        service.finish(attempt, snapshot);
+        verify(alerts).saveMatchesInCurrentTransaction(snapshot);
+        assertThat(transfer.getFdsStatus()).isEqualTo(FdsStatus.COMPLETED);
+        assertThat(transfer.getFdsFailureReason()).isNull();
+    }
+
     @Test void failureDoesNotChangeSettlementOrReenterAutomatically() {
         var attempt = service.begin(event).orElseThrow();
         service.fail(attempt);
@@ -226,6 +235,7 @@ class FdsStateServiceTest {
     FdsWindowSnapshot snapshot(boolean warmup) {
         return new FdsWindowSnapshot(1, 2, time, time, time.minusSeconds(warmup ? 0 : 600),
                 warmup ? FdsWindowSnapshot.HistoryStatus.WARMING_UP : FdsWindowSnapshot.HistoryStatus.AVAILABLE,
-                5, BigDecimal.TEN, 1, Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(10));
+                5, BigDecimal.TEN, 1, Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(10),
+                java.util.Set.of(1L));
     }
 }

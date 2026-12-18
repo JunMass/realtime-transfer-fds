@@ -1,5 +1,37 @@
 # 진행 상태
 
+## FDS 짧은 Redis 이력의 DB 대조 확인 — 2026-12-16
+
+사용자 요청으로 브랜치 `fix/fds-history-db-verification`에서 FDS 이력 판정을 보완했다. 운영 코드는 2026-12-02에 작성했다가 C 드라이브 공간 부족으로 중단했고, 오늘 테스트와 문서를 마쳤다. 15단계 기능이 아니라 FDS 동작 보완이다. 설계와 대안은 [DECISIONS](DECISIONS.md), 계약은 [FDS 집계](FDS_AGGREGATION.md#짧은-이력의-db-대조-확인)에 기록했다.
+
+동작 변화: Redis 이력이 최대 창보다 짧아도, PostgreSQL에서 같은 계좌의 창 안 완료 거래를 Redis가 모두 관측했음이 확인되면 FDS가 COMPLETED가 된다(historyStatus `DATABASE_VERIFIED`). 다른 완료 거래가 없는 계좌의 첫 거래가 대표적인 예다. Redis가 못 본 완료 거래가 창 안에 있으면 기존대로 FAILED/FDS_INSUFFICIENT_HISTORY다.
+
+코드:
+
+- 신규 `FdsHistoryVerifier`: WARMING_UP일 때만 독립 읽기 트랜잭션으로 조회한다.
+- `FdsWindowSnapshot`: 최대 창 관측 ID(`windowTransferIds`), `DATABASE_VERIFIED`, `complete()`, `databaseVerified()`를 추가했다. `FdsWindowCalculator`는 관측 ID를 모은다.
+- `FdsRuleEvaluator`·`FdsStateService`·`FdsProcessingService`: 판정·최종 상태·지표를 `complete()` 기준으로 바꿨다.
+- `SlackMessageFormatter`: 새 상태를 `DATABASE_VERIFIED (DB 대조 확인)`로 표시한다. 오늘 확인 중 이 처리가 빠져 UNKNOWN으로 표시되는 것을 발견해 추가했다.
+
+테스트:
+
+- 단위: `FdsHistoryVerifierTest` 7개를 새로 만들었다(완전/미관측/현재 거래 없음/한도 초과/AVAILABLE 미조회/트랜잭션 속성/설정 검증). 처리 순서·DB 대조 결과 사용·조회 실패 기록(FdsProcessingServiceTest), DATABASE_VERIFIED 평가와 긴 이력 거절(FdsRuleEvaluatorTest), 관측 ID 경계와 상태 승격 규칙(FdsWindowCalculatorTest), 최종 상태(FdsStateServiceTest), Slack 문구 테스트를 추가했다.
+- 통합: `FdsIntegrationTest`의 첫 거래 기대값을 FAILED/WARMING_UP에서 COMPLETED/DATABASE_VERIFIED로 바꿨다. "Redis가 못 본 완료 거래가 있으면 이력 부족 유지"와 "실제 PostgreSQL에서 (t − 10분, t] 경계 조회" 시나리오를 추가했다. `FdsRecoveryIntegrationTest`는 상속으로 같이 실행되며, 기존 기대값이 유지되는 이유를 주석으로 남겼다.
+- `scripts/verify_stage10_smoke.py`: 계좌의 유일한 완료 거래인 거래 1의 기대값을 `COMPLETED|4|true|`로 바꿨다([10단계 인수](STAGE_10_ACCEPTANCE.md)에 변경 표시).
+
+문서: FDS_AGGREGATION, DECISIONS, ARCHITECTURE, FDS_RECOVERY, PROCESSING_METRICS, FDS_MANUAL_RECOVERY, SLACK_NOTIFICATION, LOCAL_DEMO_TEST_GUIDE, STAGE_10_ACCEPTANCE를 현재 동작에 맞췄다. 과거 운영·인수 기록(EC2 원본의 "초기 이력 부족 FAILED" 등)은 당시 사실이므로 고치지 않았다.
+
+검증:
+
+- `.\scripts\Invoke-LocalGradle.ps1 compileJava compileTestJava test --tests <아래 7클래스> --console=plain`. 첫 실행은 PowerShell의 `2>&1` 리디렉션 때문에 javac 경고 한 줄에서 실행기가 종료 코드 1을 보고했다. 리디렉션 없이 다시 실행하니 모든 task가 UP-TO-DATE였고 BUILD SUCCESSFUL(28초)이었다. 즉 Gradle은 첫 실행에서 이미 성공했다. JUnit XML(2026-12-16T01:16Z)에서 89개, 실패·오류·건너뜀 0을 확인했다: FdsWindowCalculatorTest 9, SlackMessageFormatterTest 12, FdsRuleEvaluatorTest 18, FdsHistoryVerifierTest 7, FdsProcessingServiceTest 13, FdsStateServiceTest 19, FraudAlertServiceTest 11. 모두 컨테이너를 쓰지 않는다.
+- 사용자의 명시적 동의를 받아 FDS 통합 테스트 두 클래스만 실행했다. 실행 전 Docker Desktop이 꺼져 있어 켰고(엔진 29.6.2), 이미지는 기존 `postgres:16.4-alpine`·`redis:7.4.2-alpine`을 썼다. `.\scripts\Invoke-LocalGradle.ps1 test --tests 'com.example.realtime.fraud.service.FdsIntegrationTest' --tests 'com.example.realtime.fraud.service.FdsRecoveryIntegrationTest' --console=plain` → BUILD SUCCESSFUL(3분 30초). JUnit XML(2026-12-16T01:26Z) 기준 FdsIntegrationTest 10개, FdsRecoveryIntegrationTest 23개(상속 10개 포함)이며 실패·오류·건너뜀은 0이다. 새 시나리오 3개(첫 거래 DB 확인, 미관측 거래 시 이력 부족 유지, 실제 PostgreSQL 경계 조회)는 두 클래스에서 모두 통과했다. 수정 전 코드에 대해 새 테스트가 실패하는지는 따로 실행하지 않았다.
+- 로컬에서 실행하지 않음: 다른 통합 테스트(Kafka 등), 전체 clean build, stage10 smoke 스크립트, Docker build·scan, EC2 배포.
+- PR #4 CI(run 49720248454, head 826d73c): `build` job(`./gradlew clean build`, 9분 10초)과 Demo JavaScript tests는 통과했다. 이미지 검사는 실행 기반 이미지의 glibc CVE-2026-136270(High)으로 실패했다. FDS 변경과 무관한 실패이며, 사용자 결정으로 수정을 PR #5에 넣었다(아래 glibc 항목).
+
+알려진 제약: 조회 시점에 commit되지 않은 거래는 보지 못한다. 로컬 통합 테스트는 FDS 두 클래스만 실행했고, 전체 테스트는 PR CI의 `clean build`에서 통과했다.
+
+다음: PR #5 병합 뒤 main을 이 브랜치에 병합했다. `DECISIONS`·`PROGRESS`의 충돌은 양쪽 새 항목을 모두 남겨 해결했다. 병합 커밋으로 PR #4 CI를 다시 실행하고, 이미지 검사까지 통과하면 병합한다. Grype 예외 재검토는 PR #5에서 처리했다.
+
 ## PR #5에 glibc 버전 고정 업그레이드 추가 — 2026-12-16
 
 PR #4의 이미지 검사가 CVE-2026-136270(High)으로 실패했다. PR #5도 같은 기반 이미지를 쓰므로 같은 이유로 실패할 것으로 보고, 사용자가 이 수정을 PR #5에 넣기로 결정했다. 보안 유지보수다.
@@ -22,6 +54,8 @@ PR #4의 이미지 검사가 CVE-2026-136270(High)으로 실패했다. PR #5도 
 - 로컬 Grype 검사는 실행하지 않았다.
 
 최종 근거는 PR #5 CI의 이미지 검사다. Ubuntu가 다음 glibc 수정을 내면 고정 버전 때문에 이미지 빌드가 실패할 수 있다([DECISIONS](DECISIONS.md) 참고).
+
+결과: PR #5 CI(run 49724370510, head f0c7a0f)에서 build·Demo JavaScript tests·이미지 검사가 모두 통과했고, 2026-12-16 사용자 요청으로 main에 rebase 병합했다. 로컬 Docker build는 실행하지 않았다.
 
 ## Tomcat 11.0.30 적용과 기한부 예외 해제 — 2026-12-16
 
@@ -50,7 +84,7 @@ CVE-2026-133325 예외의 재검토일(2026-12-16)에 해제 조건을 확인했
 
 실행하지 않음: 통합 테스트(Testcontainers)·전체 clean build, 로컬 Docker build·Grype 검사, EC2 변경. 11.0.30 이미지의 HIGH 이상 0건 여부는 PR CI 이미지 검사로 확인한다.
 
-다음: PR CI 결과를 확인하고, 이미지 검사가 통과하면 main에 병합한다. 새 항목이 나오면 대응을 따로 정한다. EC2의 기존 이미지는 이번 범위에서 재배포하지 않는다.
+결과: 위 glibc 수정과 함께 PR #5 CI를 통과해 2026-12-16 병합했다. EC2의 기존 이미지는 이번 범위에서 재배포하지 않는다.
 
 ## 남은 Tomcat Critical의 기한부 예외 — 2026-12-02
 

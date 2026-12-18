@@ -37,7 +37,7 @@ java -jar .\build\libs\realtime-transfer-fds-0.0.1-SNAPSHOT.jar --spring.main.we
 
 ## 결과와 장애 대응
 
-- `executed=true`는 실행 경로를 호출했다는 뜻이지 FDS COMPLETED를 뜻하지 않는다. WARMING_UP이면 FAILED/이력 부족일 수 있다.
+- `executed=true`는 실행 경로를 호출했다는 뜻이지 FDS COMPLETED를 뜻하지 않는다. DB 대조 뒤에도 WARMING_UP이면 FAILED/이력 부족일 수 있다.
 - `executed=false`는 조건 불충족이다. 상태/횟수를 바꿔 우회하지 않는다. 실패 종료도 선점 commit이나 Redis 미실행의 증거가 아니다.
 - `fds_manual_recovery`는 같은 선점 트랜잭션에서 operator_id/고정 reason/시도 번호/PROCESSING/시작 시각을 저장한다. 정상 finish/fail은 FDS 상태·Alert와 같은 트랜잭션에서 outcome/failure_code/종료 시각을 기록한다. 감사 쓰기 실패는 해당 트랜잭션 실패로 전파한다.
 - JVM 종료·DB 장애·commit 불명으로 PROCESSING이 남으면 조회로 확인한다. 기한 만료 후 승인된 일반 복구 스케줄러가 상태와 감사를 FAILED/FDS_LEASE_EXPIRED로 마감할 수 있지만 **다시 실행하지 않는다**. 스케줄러가 꺼져 있으면 자동 마감도 하지 않는다.

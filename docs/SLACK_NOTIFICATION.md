@@ -7,7 +7,7 @@
 2026-09-29: SlackMessageFormatter는 아래 필드와 허용된 규칙/이력 상태만 출력한다. SlackWebhookClient는 이 문자열을 JSON으로 직렬화하고 한 번의 전송 결과를 반환한다. 워커/DB 호출부는 연결했으며 실제 DB/Slack 채널 확인은 후속이다.
 
 - commit된 FraudAlert 한 건당 논리 알림 하나. 같은 거래의 여러 규칙은 각각 알린다. 기존 `(transfer_id, rule_code)` UNIQUE는 Alert 중복만 막으며 외부 메시지 중복을 막지 않는다.
-- FDS가 이력 부족으로 FAILED여도 이미 저장된 MATCHED Alert는 대상이다. 문구는 사기 확정이 아닌 규칙 탐지이며, 이력 부족 여부를 저장된 evidence에서 표시한다.
+- FDS가 이력 부족으로 FAILED여도 이미 저장된 MATCHED Alert는 대상이다. 문구는 사기 확정이 아닌 규칙 탐지이며, 이력 상태를 저장된 evidence에서 표시한다(AVAILABLE, `DATABASE_VERIFIED (DB 대조 확인)`, `WARMING_UP (이력 부족)`, 그 밖에는 UNKNOWN).
 - 메시지는 alertId, transferId, 규칙 코드, 위험 점수, Alert 생성 시각과 이력 상태만 포함한다. 점수를 사기 확률로 표현하지 않는다. 계좌번호·잔액·전체 evidence·예외 원문·Webhook URL은 보내지 않는다.
 - 저장된 Alert를 정본으로 고정 형식을 만든다. 임의 문자열/사용자 입력의 Slack 멘션·링크 삽입을 허용하지 않는다. 재전송에도 같은 alertId를 표시하지만 수신 측 멱등 키라는 뜻은 아니다.
 - 단일 테스트 채널/Incoming Webhook부터 지원한다. 다중 채널 라우팅·메시지 수정/삭제·외부 알림 전용 Kafka는 이번 범위에서 제외한다.

@@ -48,6 +48,11 @@ class SlackMessageFormatterTest {
                 .contains("WARMING_UP (이력 부족)");
     }
 
+    @Test void databaseVerifiedShowsTheDatabaseCheck() {
+        assertThat(formatter.format(alert(Map.of("historyStatus", "DATABASE_VERIFIED"))))
+                .contains("이력 상태: DATABASE_VERIFIED (DB 대조 확인)");
+    }
+
     @Test void missingUnknownAndNonStringHistoryAreNeverAssumedAvailable() {
         for (var evidence : java.util.List.<Map<String, Object>>of(Map.of(),
                 Map.of("historyStatus", "<@everyone>secret"), Map.of("historyStatus", 123))) {

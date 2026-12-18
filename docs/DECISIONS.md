@@ -1,5 +1,21 @@
 # 설계 결정
 
+## FDS 짧은 Redis 이력의 DB 대조 확인 — 2026-12-16
+
+Redis 관측 이력이 최대 창(10분)보다 짧으면 WARMING_UP이 되어 FDS가 FAILED/FDS_INSUFFICIENT_HISTORY로 끝났다. 이전 거래가 없는 계좌의 첫 거래와 idle TTL로 키가 만료된 뒤의 거래도 같았다. 원인은 "이전 거래가 없다"와 "Redis가 이전 거래를 놓쳤다"를 구분할 근거가 Redis 안에 없다는 점이다.
+
+**선택:** 완료 거래의 정본인 PostgreSQL에서 같은 출금 계좌의 창 안 완료 거래 ID를 읽는다. 그 ID가 모두 Redis 스냅샷에 있을 때만 새 이력 상태 `DATABASE_VERIFIED`로 평가를 완료한다. 집계는 Redis 값을 그대로 쓴다. 조회는 WARMING_UP일 때만 한 번 한다. 계약은 [FDS 집계](FDS_AGGREGATION.md#짧은-이력의-db-대조-확인)를 따른다.
+
+검토한 대안:
+
+- **DB로 집계 재계산(재구성):** 정확하지만 집계 경로가 Redis와 DB 두 개가 된다. 10단계에서 범위 밖으로 둔 "과거 창 DB 재구성"과도 충돌한다. 이번에는 확인만 한다.
+- **Redis `metadata.started`를 DB 최초 거래 시각으로 앞당기기:** Redis 상태를 DB에 맞춰 고치는 우회다. 키 유실을 AVAILABLE로 숨길 수 있다.
+- **현행 유지:** 안전하지만 정상적인 첫 거래도 평가 실패로 보인다.
+
+AVAILABLE로 합치지 않고 별도 상태로 둔 이유: 근거가 다르다(Redis 관측 기간 vs DB 대조). evidence에서 둘을 구분할 수 있어야 한다. 평가기의 "AVAILABLE = 긴 Redis 이력" 일관성 검사도 그대로 유지된다.
+
+한계: 조회 시점에 commit되지 않은 거래는 보지 못한다. WARMING_UP 경로에 DB 읽기가 한 번 추가된다(AVAILABLE 경로에는 없음). 실제 PostgreSQL에서의 경계 조회는 FdsIntegrationTest로 확인했다(2026-12-16, [진행 상태](PROGRESS.md)).
+
 ## 기반 이미지 glibc 3개 패키지만 버전 고정으로 올림 — 2026-12-16
 
 PR #4의 이미지 검사(Grype 0.118.0, DB 2026-12-15T06:25:18Z 빌드)에서 HIGH 이상은 CVE-2026-136270 3건뿐이었다. 대상은 `libc6`·`libc-bin`·`locales` 2.39-0ubuntu8.12이고 수정 버전은 2.39-0ubuntu8.13이다. Tomcat 항목은 없었다. 현재 runtime digest와 Docker Hub의 최신 `21-jre-noble` index(`d8c4be3c…`, 2026-12-02 생성) 모두 8.12를 포함한다. 그래서 digest 갱신으로는 해결되지 않는다. 같은 기반 이미지를 쓰는 PR #5도 같은 이유로 실패할 것으로 보고, 사용자 결정으로 이 수정을 PR #5에 함께 넣었다.

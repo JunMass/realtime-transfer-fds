@@ -235,13 +235,14 @@ def main():
         good.password(token)
         good.finished(True)
         assert token not in good.output and "executed=true" in good.output
-        assert state(1) == "FAILED|4|true|FDS_INSUFFICIENT_HISTORY", state(1)
+        # Redis is empty, but transfer 1 is the only completed transfer of account 1, so the DB check completes it.
+        assert state(1) == "COMPLETED|4|true|", state(1)
         assert sql("SELECT count(*) FROM fraud_alert WHERE transfer_id=1") == "1"
         again = launch(1)
         again.password(token)
         again.finished(True)
         assert "executed=false" in again.output and token not in again.output
-        assert state(1) == "FAILED|4|true|FDS_INSUFFICIENT_HISTORY"
+        assert state(1) == "COMPLETED|4|true|"
         assert sql("SELECT count(*) FROM fraud_alert WHERE transfer_id=1") == "1"
         print("PASS authorized console exits; fresh JVM cannot reuse manual attempt or duplicate alert", flush=True)
 
@@ -256,6 +257,7 @@ def main():
         seed(3, pending=True)
         recovered = launch()
         until(lambda: state(2) == "FAILED|4|true|FDS_LEASE_EXPIRED")
+        # Transfer 2 completed in the window but its killed attempt never reached Redis, so 3 stays WARMING_UP.
         until(lambda: state(3) == "FAILED|1|false|FDS_INSUFFICIENT_HISTORY")
         assert sql("SELECT outcome||'|'||failure_code FROM fds_manual_recovery WHERE transfer_id=2") == "FAILED|FDS_LEASE_EXPIRED"
         recovered.kill()

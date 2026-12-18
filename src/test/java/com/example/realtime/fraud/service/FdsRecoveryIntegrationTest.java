@@ -46,6 +46,7 @@ class FdsRecoveryIntegrationTest extends FdsIntegrationTest {
         jdbc.update("UPDATE account_transfer SET fds_status='PROCESSING' WHERE id=?", legacy.getId());
         assertThat(candidates.find()).contains(due.getId()).doesNotContain(recent.getId(), legacy.getId());
         scheduler.scan();
+        // legacy completed 5 seconds before due and never reached Redis, so the database check keeps WARMING_UP.
         assertThat(transfers.findById(due.getId()).orElseThrow().getFdsStatus()).isEqualTo(FdsStatus.FAILED);
         assertThat(transfers.findById(due.getId()).orElseThrow().getFdsFailureReason()).isEqualTo("FDS_INSUFFICIENT_HISTORY");
         assertThat(alerts.countByTransfer_Id(due.getId())).isEqualTo(1);

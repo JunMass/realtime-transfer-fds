@@ -108,7 +108,7 @@ public class FdsStateService {
             throw new IllegalStateException("FDS attempt no longer owns transfer");
         }
         alerts.saveMatchesInCurrentTransaction(snapshot);
-        transfer.finishFds(attempt.number(), databaseNow(), snapshot.historyStatus() == FdsWindowSnapshot.HistoryStatus.AVAILABLE
+        transfer.finishFds(attempt.number(), databaseNow(), snapshot.historyStatus().complete()
                 ? null : "FDS_INSUFFICIENT_HISTORY", null);
         recordManualResult(transfer);
     }
