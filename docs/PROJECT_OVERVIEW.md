@@ -1,5 +1,7 @@
 # 프로젝트 개요
 
+2026-12-18: FDS 짧은 이력의 DB 대조 확인과 Tomcat 11.0.30·glibc 보안 패치를 main에 병합하고 포트폴리오 자료([대표 사례 5](PORTFOLIO_CASES.md#사례-5-짧은-관측-이력의-db-대조-확인), [면접 초안](STAGE_15_REVIEW.md), README, PDF)에 반영했다. 15단계의 사용자 웹 수동 결과와 단계 종료 검증은 여전히 대기 중이다. 이 변경은 EC2에 배포하지 않았다.
+
 15단계 최신(2026-10-26): 로컬 [브라우저 데모 UI](DEMO_UI.md)와 [수동 테스트 가이드](LOCAL_DEMO_TEST_GUIDE.md)에 이어 README 요약·[아키텍처](ARCHITECTURE.md)·[대표 설계 사례](PORTFOLIO_CASES.md)·[면접 설명 초안](STAGE_15_REVIEW.md)을 작성했다. 사용자 웹 수동 결과와 단계 종료 검증은 대기 중이며 15단계 전체 완료는 아니다. 사용자가 가이드대로 수동 확인하는 동안 자료 정리를 진행할 수 있다. 이번 작업은 문서만 변경했고 UI의 EC2 배포·새 테스트 실행은 하지 않았다. 아래 날짜별 기록은 당시 이력이다.
 
 2026-10-21 현재: 검증한 새 앱/인프라 5개를 원본 `fds-demo`에 적용하고 기존 데이터·Kafka metadata/Topic과 HTTP 준비 상태를 확인했다. 6개 기존 volume과 자격 증명을 유지했고 교체 전 77M 백업을 보존했다. 동일 requestId의 1,000원 요청 두 번에 거래는 7→8건, 잔액은 984000/16000→983000/17000으로 한 번만 변경됐다. Kafka source end/committed=11/11·LAG=0·DLT=0이며 Consumer RUNNING·FDS 집계/자동 복구 활성·알림/수동 기능 비활성이다.
@@ -244,7 +246,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 12 | 데모 보안·readiness/info·최소 지표/적체·성능/장애 인수 (MDC·외부 대시보드는 후속) | 합의 범위 완료: 전체 819개 + 보완 재검증 + 부하/장애 인수 |
 | 13 | Dockerfile, 이미지·의존성 검사와 GitHub Actions 이미지 파이프라인 | 완료: 로컬 819개 회귀·이미지 인수 + GitHub build/scan·SHA 산출물 확인 |
 | 14 | Nginx·EC2 배포, secret·rollback·backup/restore | 합의한 개인 비공개 단일 EC2/SSM 데모 범위 완료: 후보 격리/원본 최소 인수·수동 운영/보관·고지 경계·복습 정리. 공개 배포·독립 재해 복구·무손실 downgrade 제외 |
-| 15 | 상세 README, Mermaid, ADR·Runbook·성능 결과와 데모 자료 | 다음 단계·미착수 |
+| 15 | 상세 README, Mermaid, ADR·Runbook·성능 결과와 데모 자료 | 진행 중: 데모 UI·설명 자료 작성 완료, 사용자 웹 수동 결과·단계 종료 검증 대기 |
 
 세부 진행 상태와 실제 검증 결과는 [PROGRESS.md](PROGRESS.md)에서 관리한다. 14단계의 파일별 역할·완료 증거·합의 범위는 [상세 상태](STAGE_14_STATUS.md), 현재 실행/보관 경계는 [운영 기준](STAGE_14_OPERATIONS.md), 설계 이유와 질문은 [복습](STAGE_14_REVIEW.md)을 확인한다.
 

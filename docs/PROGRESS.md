@@ -1,5 +1,28 @@
 # 진행 상태
 
+## 15단계 자료에 FDS DB 대조 확인 반영 — 2026-12-18
+
+사용자 요청으로 main에 병합된 12월 변경(PR #4 FDS DB 대조 확인, PR #5 Tomcat 11.0.30·glibc 패치)을 15단계 설명 자료에 반영했다. 브랜치는 `docs/stage15-fds-db-verification`이다. 문서와 PDF만 바꿨고 애플리케이션 코드는 바꾸지 않았다.
+
+변경:
+
+- [PORTFOLIO_CASES](PORTFOLIO_CASES.md): 사례 5 "짧은 관측 이력의 DB 대조 확인"을 문제/대안/선택/근거/한계/화면 재현 형식으로 추가했다. 기존 사례 번호와 README anchor는 유지했다. 사례 2의 한계에 사례 5 연결, 사례 4의 한계에 12월 변경의 EC2 미배포를 적었다.
+- [STAGE_15_REVIEW](STAGE_15_REVIEW.md): 질문 5에 "새 계좌의 첫 거래도 이력 부족인가" 꼬리 질문과 답을 추가했다. 12월 코드 변경을 단계 종료 검증 범위에 포함한다고 적었다.
+- README: FDS 설명, 대표 사례 표(사례 5), 확인 결과 표(FDS DB 대조 행), 현재 상태(2026-12-18)를 갱신했다.
+- [PROJECT_OVERVIEW](PROJECT_OVERVIEW.md): 맨 위에 2026-12-18 요약을 추가하고, 로드맵의 15단계 상태 "다음 단계·미착수"를 "진행 중"으로 고쳤다.
+- 포트폴리오 PDF: `scripts/build_portfolio_pdf.py`의 4쪽 이력 부족 절에 DB 대조 확인을, 6쪽 미보장 범위에 12월 변경의 EC2 미배포를 반영했다. 날짜를 2026-12-18로 바꾸고 "커밋/푸시 전일 수 있다"는 오래된 문구를 고쳤다.
+- 아래 FDS 항목의 "다음" 문구를 PR #4 병합 결과로 바꿨다.
+
+검증:
+
+- 시스템 Python 3.11에는 ReportLab이 없어 PC에 설치된 Codex 런타임의 번들 Python(ReportLab 4.4.9, pypdf 6.10.0)으로 `scripts/build_portfolio_pdf.py`를 실행했다. `PDF_OK pages=6 bytes=153806`. 스크립트의 쪽별 텍스트 길이·대체 문자 검사를 통과했고, pypdf로 4쪽의 `DATABASE_VERIFIED`·날짜와 6쪽의 새 문구를 확인했다.
+- `pdftoppm -r 80`으로 6쪽을 PNG로 만들어 바뀐 4쪽과 6쪽을 눈으로 확인했다. 글자 겹침이나 잘림은 없었다.
+- 변경 문서 5개(README, PORTFOLIO_CASES, STAGE_15_REVIEW, PROJECT_OVERVIEW, PROGRESS)의 상대 링크와 `#anchor` 261개를 GitHub 방식 slug로 대조했다. 누락 0.
+- `git diff --check` 통과.
+- 실행하지 않음: 문서만 바꿨으므로 컴파일·테스트·컨테이너 빌드는 실행하지 않았다. EC2 변경도 없다.
+
+다음 작업: 사용자 웹 수동 테스트([수동 가이드](LOCAL_DEMO_TEST_GUIDE.md))와 결과·캡처 정리, 단계 종료 검증, 15단계 완료 판단. 첫 이체의 FDS `COMPLETED`도 이때 실제 화면에서 확인한다.
+
 ## FDS 짧은 Redis 이력의 DB 대조 확인 — 2026-12-16
 
 사용자 요청으로 브랜치 `fix/fds-history-db-verification`에서 FDS 이력 판정을 보완했다. 운영 코드는 2026-12-02에 작성했다가 C 드라이브 공간 부족으로 중단했고, 오늘 테스트와 문서를 마쳤다. 15단계 기능이 아니라 FDS 동작 보완이다. 설계와 대안은 [DECISIONS](DECISIONS.md), 계약은 [FDS 집계](FDS_AGGREGATION.md#짧은-이력의-db-대조-확인)에 기록했다.
@@ -30,7 +53,7 @@
 
 알려진 제약: 조회 시점에 commit되지 않은 거래는 보지 못한다. 로컬 통합 테스트는 FDS 두 클래스만 실행했고, 전체 테스트는 PR CI의 `clean build`에서 통과했다.
 
-다음: PR #5 병합 뒤 main을 이 브랜치에 병합했다. `DECISIONS`·`PROGRESS`의 충돌은 양쪽 새 항목을 모두 남겨 해결했다. 병합 커밋으로 PR #4 CI를 다시 실행하고, 이미지 검사까지 통과하면 병합한다. Grype 예외 재검토는 PR #5에서 처리했다.
+결과: PR #5 병합 뒤 main을 이 브랜치에 병합했다. `DECISIONS`·`PROGRESS`의 충돌은 양쪽 새 항목을 모두 남겨 해결했다. 병합 커밋 22634fb의 PR CI에서 build(`clean build`, 7분 9초)·Demo JavaScript tests·이미지 검사가 모두 통과했고, 2026-12-18 사용자 요청으로 main에 squash 병합했다(67664d6). Grype 예외 재검토는 PR #5에서 처리했다.
 
 ## PR #5에 glibc 버전 고정 업그레이드 추가 — 2026-12-16
 

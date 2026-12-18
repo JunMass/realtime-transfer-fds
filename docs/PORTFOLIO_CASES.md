@@ -1,6 +1,6 @@
 # 포트폴리오 대표 사례
 
-2026-10-26 설명 자료. 아래 수치는 기존 기록에서 가져왔으며 이번 문서 작업으로 다시 테스트하지 않았다. 구조는 [ARCHITECTURE](ARCHITECTURE.md), 현재 미완료 항목은 [PROGRESS](PROGRESS.md)를 따른다.
+2026-10-26 설명 자료. 사례 5는 2026-12-18에 추가했다. 아래 수치는 기존 기록에서 가져왔으며 이번 문서 작업으로 다시 테스트하지 않았다. 구조는 [ARCHITECTURE](ARCHITECTURE.md), 현재 미완료 항목은 [PROGRESS](PROGRESS.md)를 따른다.
 
 ## 사례 1. 중복 요청과 잔액 정합성
 
@@ -36,7 +36,7 @@
 - [12단계 S6](STAGE_12_ACCEPTANCE.md): Redis pause 후 이체와 FDS 실패를 분리하고 복구/경고 중복을 확인했다. 이 검사는 Settlement 직접 호출→AFTER_COMMIT 경로이며 Kafka/HTTP 전체 경로 시험은 아니다. 관측 이력 metadata fixture도 사용했다.
 - [14단계 격리 인수](DEPLOYMENT_ACCEPTANCE.md): WARMING_UP 빈도 경고와 관측 시간이 지난 새 거래의 FDS COMPLETED를 각각 확인했다. 원본 EC2 최소 인수의 이력 부족 결과와 구분한다.
 
-**트레이드오프·한계**: 복구 지연과 eventual consistency가 있고, 이력 부족을 모든 규칙 정상으로 판단할 수 없다. Redis/DB가 원자적으로 함께 commit되는 것은 아니다. Outbox는 향후 대안이지 현재 구현된 기능이 아니다.
+**트레이드오프·한계**: 복구 지연과 eventual consistency가 있고, 이력 부족을 모든 규칙 정상으로 판단할 수 없다. 짧은 이력이라도 PostgreSQL 대조로 누락이 없음을 확인한 경우만 평가를 완료한다([사례 5](#사례-5-짧은-관측-이력의-db-대조-확인)). Redis/DB가 원자적으로 함께 commit되는 것은 아니다. Outbox는 향후 대안이지 현재 구현된 기능이 아니다.
 
 **화면 재현**: 독립 계좌에서 짧은 시간에 5회 이체해 빈도 경고를 확인하고, 가이드의 관측 시간 이후 새 거래를 보낸다. 강제 Redis 장애 주입은 일반 사용자의 화면 시연에 포함하지 않는다.
 
@@ -68,7 +68,27 @@
 
 **근거**: [배포 인수](DEPLOYMENT_ACCEPTANCE.md), [교체/복귀 계획](DEPLOYMENT_REPLACEMENT.md), [14단계 상태](STAGE_14_STATUS.md), [이관 기록](BOOT_4_MIGRATION.md), [이미지 점검](STAGE_14_IMAGE_SCAN.md).
 
-**한계**: 단일 EC2 데모이며 독립 새 호스트 전체 복구·PITR·HA 시험은 아니다. 원본 신규 거래 8건 상태와 검증된 기존 외부 백업 7건 시점은 다르다. 날짜가 정해진 scanner High/Critical 0 결과는 영구적인 무취약성 보장이 아니다. UI 변경은 EC2 이미지에 아직 포함되지 않았다.
+**한계**: 단일 EC2 데모이며 독립 새 호스트 전체 복구·PITR·HA 시험은 아니다. 원본 신규 거래 8건 상태와 검증된 기존 외부 백업 7건 시점은 다르다. 날짜가 정해진 scanner High/Critical 0 결과는 영구적인 무취약성 보장이 아니다. UI 변경과 2026-12월 변경(FDS DB 대조, Tomcat 11.0.30·glibc 보안 패치)은 EC2 이미지에 아직 포함되지 않았다.
+
+## 사례 5. 짧은 관측 이력의 DB 대조 확인
+
+2026-12-16 구현, 2026-12-18 main 병합.
+
+**문제**: Redis 관측 이력이 최대 창(10분)보다 짧으면 FDS는 항상 WARMING_UP이었다. 그래서 이전 거래가 없는 계좌의 첫 이체나 idle TTL(1시간)로 키가 만료된 뒤의 이체도 FAILED/FDS_INSUFFICIENT_HISTORY가 됐다. Redis만으로는 "이전 거래가 없다"와 "Redis가 이전 거래를 놓쳤다"를 구분할 근거가 없었다.
+
+**검토할 대안**: DB로 집계를 다시 계산하면 정확하지만 집계 경로가 Redis와 DB 두 개가 된다. Redis의 관측 시작 시각을 DB 최초 거래 시각으로 앞당기면 키 유실을 충분한 이력(AVAILABLE)으로 숨길 수 있다. 현행 유지는 안전하지만 정상적인 첫 거래도 평가 실패로 보인다.
+
+**선택**: 완료 거래의 정본인 PostgreSQL에서 같은 출금 계좌의 창 안 COMPLETED 거래 ID를 읽는다. 그 ID가 모두 Redis 스냅샷에 있을 때만 새 이력 상태 `DATABASE_VERIFIED`로 평가를 완료한다. 집계 값은 Redis 것을 그대로 쓰고, DB는 누락 여부만 확인한다. 조회는 WARMING_UP일 때만 독립 읽기 트랜잭션으로 한 번 한다. Redis score가 완료 시각을 밀리초로 내린 값이라 SQL 경계도 같은 반열린 구간으로 맞췄다. AVAILABLE과 합치지 않아 근거(Redis 관측 기간 vs DB 대조)를 evidence에서 구분할 수 있다.
+
+**근거**:
+
+- [FdsHistoryVerifier](../src/main/java/com/example/realtime/fraud/service/FdsHistoryVerifier.java), [FdsWindowSnapshot](../src/main/java/com/example/realtime/fraud/aggregation/FdsWindowSnapshot.java), 계약은 [FDS 집계](FDS_AGGREGATION.md#짧은-이력의-db-대조-확인), 대안은 [설계 결정](DECISIONS.md)
+- [검증기 단위 테스트](../src/test/java/com/example/realtime/fraud/service/FdsHistoryVerifierTest.java) 7개를 포함한 단위 89개와, [FDS 통합 테스트](../src/test/java/com/example/realtime/fraud/service/FdsIntegrationTest.java)의 첫 거래·미관측 거래·창 경계 시나리오를 포함한 FDS 통합 33개가 로컬에서 통과했다(2026-12-16).
+- 병합 전 PR CI(커밋 22634fb)에서 전체 `clean build`와 이미지 검사가 통과했다. 기록은 [진행 상태](PROGRESS.md)에 있다.
+
+**트레이드오프·한계**: WARMING_UP 경로에 DB 읽기가 한 번 늘어난다. 조회 시점에 commit되지 않은 거래는 보지 못한다. "Redis가 본 거래와 DB의 완료 거래가 같다"를 확인할 뿐, 집계나 탐지의 정확도를 증명하지 않는다. Redis가 놓친 거래가 창 안에 있으면 기존대로 이력 부족이다. 새 테스트가 수정 전 코드에서 실패하는지는 따로 실행하지 않았다.
+
+**화면 재현**: 새 계좌의 첫 이체 결과에서 FDS `COMPLETED`, `failureCode=null`을 확인한다([수동 가이드](LOCAL_DEMO_TEST_GUIDE.md)). 이력 상태 `DATABASE_VERIFIED`는 결과 API와 화면에 없고, DB의 evidence와 Slack 문구에서 확인한다. 실제 웹 결과는 아직 기록 전이다.
 
 ## 성능 결과를 말하는 방식
 
