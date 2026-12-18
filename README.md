@@ -59,7 +59,7 @@ flowchart LR
 |---|---|---|
 | [12단계 부하·장애 인수](docs/STAGE_12_ACCEPTANCE.md), 2026-10-02 | 본 측정 12회 × 200건 = 2,400건 PASS, 계좌별 잔액 대조 | 당시 환경 결과. 현재 Boot 4의 재측정·운영 최대 TPS가 아님 |
 | [Boot 4 이관 기록](docs/BOOT_4_MIGRATION.md), 2026-10-19 | 로컬 XML 90클래스/833개 실패·오류·건너뜀 0 및 코드 커밋 CI 근거 | 최종 로컬 전체 명령의 완전한 로그·exit/시간 미보존. 이후 UI 변경까지 포함한 전체 결과가 아님 |
-| [14단계 배포 인수](docs/DEPLOYMENT_ACCEPTANCE.md), 2026-10-20~21 | 격리 후보의 FDS·DLT·재기동, 원본의 정상/중복 최소 인수 | 단일 비공개 EC2 데모. HA·PITR·무손실 다운그레이드 보장이 아님 |
+| [14단계 배포 인수](docs/DEPLOYMENT_ACCEPTANCE.md), 2026-10-20~21 | 격리 후보의 FDS·DLT·재기동, 원본의 정상/중복 최소 인수 | 단일 비공개 EC2 데모. HA·PITR·무손실 다운그레이드 보장이 아님. 2026-12-18 AWS 계정 정지로 지금은 접속 불가 |
 | [데모 UI 검증](docs/DEMO_UI.md), 2026-10-21 | JS 8개, 선택 MVC/보안 31개, 합성 응답 브라우저 확인 | 실제 웹→Kafka→DB 수동 테스트와 현재 전체 회귀는 별도 |
 | [FDS DB 대조 확인](docs/PORTFOLIO_CASES.md#사례-5-짧은-관측-이력의-db-대조-확인), 2026-12-16 | 로컬 단위 89개·FDS 통합 33개, 병합 전 PR CI의 `clean build`·이미지 검사 통과 | 새 테스트의 수정 전 실패 여부는 미확인. EC2 배포 전 |
 | [웹 수동 테스트](docs/STAGE_15_MANUAL_TEST.md), 2026-12-18 | 로컬 웹→Kafka→DB 가이드 11개 항목(선택 2개 포함) 통과. 새 계좌 첫 이체의 FDS `COMPLETED`, 빈도·고액·수취인 경고, 재시작 뒤 보존 확인 | 사용자 요청으로 Claude가 내장 브라우저로 실행(사람이 직접 조작하지 않음). 캡처는 같은 날 따로 찍음. 자동 회귀를 대신하지 않음 |
@@ -69,12 +69,12 @@ flowchart LR
 
 ## 현재 상태 — 2026-12-18
 
-- **14단계**: 합의한 개인 비공개 EC2/SSM 데모 범위로 마무리했습니다.
+- **14단계**: 합의한 개인 비공개 EC2/SSM 데모 범위로 마무리했습니다. 2026-12-18 AWS 계정이 정지돼 지금은 EC2 데모와 S3 백업에 접근할 수 없습니다. 배포·백업·복귀 검증 기록은 당시 결과로 남깁니다.
 - **15단계**: 2026-12-18 완료로 판단했습니다. 로컬 웹 데모·수동 테스트 가이드·포트폴리오 설명 자료를 준비했습니다. 2026-12-18에 가이드 전체를 실행해 [결과](docs/STAGE_15_MANUAL_TEST.md)를 기록했습니다.
 - **12월 보완**: FDS 짧은 이력의 DB 대조 확인과 Tomcat 11.0.30·OS 패키지(glibc, shadow) 보안 패치를 main에 병합했습니다.
 - **단계 종료 검증**: 2026-12-18 캐시 없는 전체 `clean build`로 851개 테스트가 모두 통과했습니다.
 - **완료 범위**: 웹 수동 테스트와 단계 종료 검증 결과를 근거로 15단계를 완료로 판단했습니다. 화면 캡처는 완료 판단 뒤 같은 날 추가했습니다. EC2 재검증·성능 재측정은 완료 범위에 포함하지 않았습니다.
-- 로컬 UI와 12월 변경은 기존 EC2 앱 이미지에 포함되지 않았습니다. EC2 재배포는 별도 선택이며 이번 문서 작업에서는 수행하지 않았습니다.
+- 로컬 UI와 12월 변경은 EC2에 배포하지 않았고, AWS 계정 정지로 재배포 계획도 없습니다. 지금 확인할 수 있는 데모는 로컬 실행뿐입니다.
 
 ## 기술과 한계
 
@@ -87,7 +87,7 @@ DB·Kafka·Redis·Slack을 하나의 원자적 트랜잭션으로 묶지 않았�
 - 설계: [전체 개요](docs/PROJECT_OVERVIEW.md) · [아키텍처](docs/ARCHITECTURE.md) · [설계 결정](docs/DECISIONS.md)
 - 포트폴리오: [대표 사례와 증거](docs/PORTFOLIO_CASES.md) · [15단계 면접 설명 초안](docs/STAGE_15_REVIEW.md)
 - 시연: [전체 테스트 가이드](docs/LOCAL_DEMO_TEST_GUIDE.md) · [화면 사용법](docs/DEMO_UI.md) · [API](docs/API_SPEC.md)
-- 배포: [EC2 안내](docs/EC2_DEPLOYMENT.md) · [14단계 운영 기준](docs/STAGE_14_OPERATIONS.md) · [이미지 점검 기록](docs/STAGE_14_IMAGE_SCAN.md)
+- 배포(2026-12-18 AWS 계정 정지 전 기록): [EC2 안내](docs/EC2_DEPLOYMENT.md) · [14단계 운영 기준](docs/STAGE_14_OPERATIONS.md) · [이미지 점검 기록](docs/STAGE_14_IMAGE_SCAN.md)
 - 작업 재개: [최신 진행](docs/PROGRESS.md) · [인수인계](docs/CLAUDE_HANDOFF.md)
 - 이전 단계 복습: [1단계](docs/STAGE_1_REVIEW.md)부터 [14단계](docs/STAGE_14_REVIEW.md)까지 각 `STAGE_N_REVIEW.md`
 - 보존 자료: [요약 전 README](docs/README_HISTORY.md). 날짜별 이력·과거 실행 안내이며 최신 실행 가이드를 대신하지 않습니다.
