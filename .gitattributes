@@ -1,4 +1,8 @@
 * text=auto eol=lf
 *.bat text eol=crlf
+# Generated documents and images: never normalize line endings or diff them as text.
+# A PDF with ASCII85 image streams has no NUL byte early on, so text=auto would treat it as text.
+*.pdf binary
+*.png binary
 # Vendored upstream diffs contain significant space-only context lines.
 deploy/images/zlib/*.patch whitespace=-blank-at-eol,-blank-at-eof
