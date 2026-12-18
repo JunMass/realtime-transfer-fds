@@ -119,6 +119,31 @@ C 94,000원 / D 6,000원. 경고는 전체 3건 그대로이고 거래 12의 경
 
 DB는 계좌 11개·잔액 합계 10,300,000원·거래 12건·경고 3건·메시지 처리 기록 14건이었다. Redis 키 16개, Kafka `transfer-command` 끝 offset 합계 14(partition 0: 8, 2: 6)도 그대로였다. 확인 후 서버를 종료했다. 컨테이너는 테스트 전처럼 켜 둔 상태다.
 
+## 화면 캡처
+
+2026-12-18 22:19~22:20(KST)에 테스트와 따로 찍었다. 코드는 main `620560c`이며, 테스트 때(`67e77e4`) 이후 바뀐 것은 문서뿐이다.
+
+- **방법:** 사용자 요청으로 Claude가 Node 22 스크립트로 헤드리스 Edge를 조작해 찍었다(Chrome DevTools Protocol). 서버는 가이드 1-4와 같은 처리 활성 실행이다. 앱 안 내장 브라우저는 화면을 파일로 저장하지 못해 쓰지 않았다. 캡처 스크립트는 저장소에 넣지 않았다.
+- **토큰:** OPERATOR 토큰은 스크립트가 로컬 토큰 파일에서 읽어 페이지에 넘겼다. 연결하면 화면이 입력 칸을 비우므로 캡처에는 토큰이 보이지 않는다. 저장한 이미지는 모두 열어 비밀값이 없는지 확인했다.
+- **새로 만든 데이터:** 중복 방어 화면을 찍으려고 A(1)→B(2) 1,000원을 새로 보냈다. 거래 13(`6078d155-ca5f-4c47-ad32-705471e7632f`)이 이체·FDS `COMPLETED`, 경고 0으로 끝났다. 같은 요청을 한 번 더 보내 같은 거래 ID 13과 A 98,000 / B 2,000 유지를 확인했다. 캡처 뒤 DB는 거래 13건·경고 3건·메시지 처리 기록 16건, 계좌 잔액 합계 10,300,000원이다.
+- **기존 요청:** 잔액 부족과 FDS 경고는 위 테스트의 요청을 requestId로 다시 조회한 화면이다.
+
+| 화면 | 내용 |
+| --- | --- |
+| [정상 이체](images/stage15/02-transfer-completed.png) | 거래 13. 이체 완료, FDS 평가 완료, 탐지 경고 0건. A 98,000 / B 2,000 |
+| [같은 요청 재전송](images/stage15/03-duplicate-request.png) | "중복 요청이 접수됐습니다" 안내, 같은 거래 ID 13, 잔액 변화 없음 |
+| [잔액 부족](images/stage15/04-insufficient-balance.png) | `684c97b6…`. 거래 미확정, 메시지 처리 실패 `INSUFFICIENT_BALANCE` |
+| [FDS 경고](images/stage15/05-fds-high-frequency.png) | 거래 6. 이체·FDS 완료, 탐지 경고 1건 |
+| [모바일 폭 390px](images/stage15/08-mobile.png) | 같은 상태의 좁은 화면 배치 |
+
+![정상 이체: 거래 13, 이체 완료, FDS 평가 완료, 경고 0건](images/stage15/02-transfer-completed.png)
+
+![잔액 부족: 거래 미확정, INSUFFICIENT_BALANCE](images/stage15/04-insufficient-balance.png)
+
+![FDS 경고: 거래 6, 탐지 경고 1건](images/stage15/05-fds-high-frequency.png)
+
+결과 조회 API는 경고 수만 주고 규칙 코드는 주지 않는다. 그래서 화면만으로는 어떤 규칙인지 알 수 없다. 거래 6의 `HIGH_FREQUENCY`는 DB `fraud_alert`로 확인했다. 연결 직후 화면과 거래 7(`HIGH_AMOUNT_SUM`)·거래 11(`MANY_DISTINCT_RECIPIENTS`) 조회 화면은 위와 같은 형태라 저장소에 넣지 않았다. D 드라이브 `realtime-transfer-fds-evidence/demo-ui-20261218`에 8장 모두 보관했다.
+
 ## 관찰한 점
 
 - **DLT 메시지 1건:** `transfer-command-dlt` partition 0에 잔액 부족 요청 `684c97b6…`가 있다(`dlt-error-code: INSUFFICIENT_BALANCE`). 잔액 부족은 자동 재시도 없이 실패 기록과 DLT로 보내는 설계([설계 결정](DECISIONS.md))대로다.
@@ -129,6 +154,6 @@ DB는 계좌 11개·잔액 합계 10,300,000원·거래 12건·경고 3건·메�
 ## 확인하지 않은 범위
 
 - 사람이 직접 보고 조작한 테스트가 아니다. 화면 배치·가독성·반응 속도 같은 사용 경험은 판단하지 않았다.
-- 캡처는 첨부하지 않았다.
+- 캡처는 테스트를 하는 동안 찍지 않았다. 같은 날 따로 찍었고, 잔액 부족과 FDS 경고는 기존 요청을 다시 조회한 화면이다([화면 캡처](#화면-캡처)).
 - Slack 발송·재시도, FDS 수동 복구, 강제 장애, 동시성 부하, EC2 배포는 가이드 범위 밖이라 실행하지 않았다.
 - 이 수동 테스트는 자동 회귀 테스트를 대신하지 않는다. 이 테스트를 하는 동안에는 단계 종료 검증(전체 `clean build`, PostgreSQL·Kafka Testcontainers 통합 테스트)을 실행하지 않았다. 그 검증은 같은 날 따로 실행했다([PROGRESS](PROGRESS.md)).

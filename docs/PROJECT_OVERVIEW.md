@@ -1,6 +1,6 @@
 # 프로젝트 개요
 
-2026-12-18: FDS 짧은 이력의 DB 대조 확인과 Tomcat 11.0.30·OS 패키지(glibc, shadow) 보안 패치를 main에 병합하고 포트폴리오 자료([대표 사례 5](PORTFOLIO_CASES.md#사례-5-짧은-관측-이력의-db-대조-확인), [면접 초안](STAGE_15_REVIEW.md), README, PDF)에 반영했다. 같은 날 로컬 웹 수동 테스트를 가이드대로 실행해 [결과](STAGE_15_MANUAL_TEST.md)를 기록했고, 단계 종료 검증(캐시 없는 전체 `clean build`, 851개 테스트 통과)도 마쳤다. 사용자가 이 결과로 15단계를 완료로 판단했다(화면 캡처 없음). 이 변경은 EC2에 배포하지 않았다.
+2026-12-18: FDS 짧은 이력의 DB 대조 확인과 Tomcat 11.0.30·OS 패키지(glibc, shadow) 보안 패치를 main에 병합하고 포트폴리오 자료([대표 사례 5](PORTFOLIO_CASES.md#사례-5-짧은-관측-이력의-db-대조-확인), [면접 초안](STAGE_15_REVIEW.md), README, PDF)에 반영했다. 같은 날 로컬 웹 수동 테스트를 가이드대로 실행해 [결과](STAGE_15_MANUAL_TEST.md)를 기록했고, 단계 종료 검증(캐시 없는 전체 `clean build`, 851개 테스트 통과)도 마쳤다. 사용자가 이 결과로 15단계를 완료로 판단했고, 화면 캡처는 그 뒤 추가했다. 이 변경은 EC2에 배포하지 않았다.
 
 15단계 중간 기록(2026-10-26): 로컬 [브라우저 데모 UI](DEMO_UI.md)와 [수동 테스트 가이드](LOCAL_DEMO_TEST_GUIDE.md)에 이어 README 요약·[아키텍처](ARCHITECTURE.md)·[대표 설계 사례](PORTFOLIO_CASES.md)·[면접 설명 초안](STAGE_15_REVIEW.md)을 작성했다. 사용자 웹 수동 결과와 단계 종료 검증은 대기 중이며 15단계 전체 완료는 아니다. 사용자가 가이드대로 수동 확인하는 동안 자료 정리를 진행할 수 있다. 이번 작업은 문서만 변경했고 UI의 EC2 배포·새 테스트 실행은 하지 않았다. 아래 날짜별 기록은 당시 이력이다.
 
@@ -246,7 +246,7 @@ Redis는 계좌 잠금이 아니라 FDS Sliding Window 집계에만 사용한다
 | 12 | 데모 보안·readiness/info·최소 지표/적체·성능/장애 인수 (MDC·외부 대시보드는 후속) | 합의 범위 완료: 전체 819개 + 보완 재검증 + 부하/장애 인수 |
 | 13 | Dockerfile, 이미지·의존성 검사와 GitHub Actions 이미지 파이프라인 | 완료: 로컬 819개 회귀·이미지 인수 + GitHub build/scan·SHA 산출물 확인 |
 | 14 | Nginx·EC2 배포, secret·rollback·backup/restore | 합의한 개인 비공개 단일 EC2/SSM 데모 범위 완료: 후보 격리/원본 최소 인수·수동 운영/보관·고지 경계·복습 정리. 공개 배포·독립 재해 복구·무손실 downgrade 제외 |
-| 15 | 상세 README, Mermaid, ADR·Runbook·성능 결과와 데모 자료 | 완료(2026-12-18): 데모 UI·설명 자료·웹 수동 테스트 11개 항목·캐시 없는 전체 851개 회귀. 화면 캡처·EC2 재배포·성능 재측정 제외 |
+| 15 | 상세 README, Mermaid, ADR·Runbook·성능 결과와 데모 자료 | 완료(2026-12-18): 데모 UI·설명 자료·웹 수동 테스트 11개 항목·캐시 없는 전체 851개 회귀·화면 캡처. EC2 재배포·성능 재측정 제외 |
 
 세부 진행 상태와 실제 검증 결과는 [PROGRESS.md](PROGRESS.md)에서 관리한다. 14단계의 파일별 역할·완료 증거·합의 범위는 [상세 상태](STAGE_14_STATUS.md), 현재 실행/보관 경계는 [운영 기준](STAGE_14_OPERATIONS.md), 설계 이유와 질문은 [복습](STAGE_14_REVIEW.md)을 확인한다.
 
