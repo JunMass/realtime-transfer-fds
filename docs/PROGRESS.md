@@ -1,5 +1,49 @@
 # 진행 상태
 
+## 15단계 완료 판단 — 2026-12-18
+
+단계 종료 검증 결과를 보고 사용자가 "완료로 판단"을 선택해 15단계를 완료로 처리했다. 화면 캡처를 먼저 추가하는 선택지는 고르지 않았다. 이로써 [로드맵](PROJECT_OVERVIEW.md#10-단계별-로드맵) 1~15단계를 모두 마쳤다.
+
+근거:
+
+- [웹 수동 테스트](STAGE_15_MANUAL_TEST.md): 로컬 웹→Kafka→DB 가이드 11개 항목 통과(2026-12-18, main `67e77e4`).
+- [단계 종료 검증](#15단계-단계-종료-검증--2026-12-18): main `468101e`에서 캐시 없는 전체 `clean build` 성공, 91개 클래스·851개 테스트 실패·오류·건너뜀 0.
+- 복습 자료: [STAGE_15_REVIEW](STAGE_15_REVIEW.md)의 구현 설명·면접 질문·1~2분 설명·종료 체크리스트.
+
+완료 범위에 넣지 않은 것: 화면 캡처, 로컬 UI와 2026-12 변경의 EC2 재배포·재검증, 성능 재측정. 14단계의 합의 범위와 검증 한계는 그대로 유지한다.
+
+문서: README·PROJECT_OVERVIEW(로드맵 15행)·STAGE_15_REVIEW 체크리스트·이 문서의 현재 단계와 다음 작업, PDF 6쪽을 완료 상태로 갱신했다. 문서만 바꿨으므로 컴파일·테스트·컨테이너 빌드는 다시 실행하지 않았다.
+
+다음 작업: 로드맵에 16단계는 없다. 이후 작업은 사용자가 고른다. 후보는 새 코드의 EC2 재배포, 비밀값을 뺀 화면 캡처 추가, Ubuntu가 다음 shadow 수정을 낼 때 고정 버전 갱신이다.
+
+## 15단계 단계 종료 검증 — 2026-12-18
+
+사용자 요청("검증 실행해줘")으로 AGENTS.md의 대단계 종료 검증을 실행했다. 범위는 전체 `clean build`이며 PostgreSQL·Kafka Testcontainers 통합 테스트를 포함한다. 대상은 main `468101e`로, 15단계 기간의 변경(데모 UI, 2026-12 FDS DB 대조 확인, Tomcat·OS 패키지 패치, 문서)을 모두 포함한다.
+
+결과:
+
+- `.\scripts\Invoke-LocalGradle.ps1 clean build --no-build-cache --console=plain`
+  - `BUILD SUCCESSFUL in 8m 46s`, `9 actionable tasks: 9 executed`(캐시 복원 없음)
+  - 실행 중 PostgreSQL(`postgres:16.4-alpine`)과 Kafka(`confluentinc/cp-kafka:7.6.1`) 테스트 컨테이너가 뜬 것을 확인했다. 끝난 뒤 남은 테스트 컨테이너는 없다.
+- 테스트(`build/test-results/test` XML 집계): 91개 클래스, 851개, 실패·오류·건너뜀 0.
+  - 이름에 `Integration`이 들어간 클래스는 16개·126개다. Testcontainers를 쓰는 다른 클래스도 있어 이 숫자가 통합 테스트 전체 수는 아니다.
+  - 가장 오래 걸린 클래스는 `TransferCommandConsumerFailureIntegrationTest`(18개, 306.7초)다.
+- Gradle problems report 5건은 모두 컴파일러 경고이며 실패가 아니다. Spring Kafka `SerializationUtils.VALUE_DESERIALIZER_EXCEPTION_HEADER`가 폐기 예정이라는 경고와 deprecation·unchecked 안내다.
+
+세 번 실행한 이유:
+
+1. 1차: 로그를 남기려고 PowerShell 안에서 `*>>`로 리디렉션했다. 실행기가 `$ErrorActionPreference = 'Stop'`이라 JVM의 stderr 경고가 PowerShell 오류로 바뀌어 스크립트가 중단됐다. Gradle은 계속 돌아 91개 클래스·851개·실패 0의 XML을 남겼지만, 빌드 종료 코드와 로그가 없어 검증 기록으로 쓰지 않는다.
+2. 2차: 출력을 호출하는 쪽(OS)에서 리디렉션해 다시 실행했다. `BUILD SUCCESSFUL in 17s`였지만 `:test FROM-CACHE`로 1차 결과를 build cache에서 복원했다. 테스트가 실제로 실행되지 않아 검증 기록으로 쓰지 않는다.
+3. 3차: `--no-build-cache`로 모든 작업을 실제 실행했다. 위 결과가 이 실행이다.
+
+정리하면, 이 실행기의 출력을 파일로 남길 때는 PowerShell 안이 아니라 호출하는 쪽에서 리디렉션한다. 또 build cache가 테스트 결과를 복원할 수 있다(문서만 바뀐 PR 7·8의 CI도 `:test FROM-CACHE`였다). 그래서 단계 종료 검증은 `--no-build-cache`로 테스트가 실제로 실행됐는지 확인한다.
+
+실행하지 않음: 로컬 이미지 빌드와 Grype 검사(같은 코드의 PR 8 CI에서 통과), EC2 재검증, 성능 재측정.
+
+문서: STAGE_15_REVIEW 체크리스트와 질문 7·10, README·PROJECT_OVERVIEW·PORTFOLIO_CASES·STAGE_15_MANUAL_TEST의 "단계 종료 검증 대기" 문구, PDF 6쪽을 갱신했다. PDF 재생성 `PDF_OK pages=6 bytes=154818`, 6쪽 렌더링을 눈으로 확인했다. `git diff --check` 통과, 변경 문서 6개의 상대 링크·anchor 281개 누락 0.
+
+다음 작업: 15단계 완료 여부 판단(사용자 결정), 화면 캡처 추가 여부. → 같은 날 완료로 판단했다(위 항목).
+
 ## 15단계 웹 수동 테스트 실행 — 2026-12-18
 
 사용자 요청("테스트 너가해줄래?")으로 Claude가 [웹 데모 전체 테스트 가이드](LOCAL_DEMO_TEST_GUIDE.md)를 선택 항목까지 모두 실행했다. 화면 조작은 Claude 데스크톱 앱의 내장 브라우저로 했다. 결과는 [15단계 웹 수동 테스트 결과](STAGE_15_MANUAL_TEST.md)에 있다. 브랜치는 `docs/stage15-manual-test-results`이며 코드는 바꾸지 않았다.
@@ -550,7 +594,7 @@ Redis started는 **1792500333149 / UTC2026-10-20T12:45:33.149Z**다. info UTC12:
 
 ## 현재 단계
 
-**15단계 진행 중 — 사용자 요청으로 브라우저 데모 UI를 로컬 구현하고 빠른 검증을 완료했다. [사용법](DEMO_UI.md)을 따르며 포트폴리오 전달 자료·단계 종료 검증/복습은 남았다. 14단계는 개인 비공개 단일 EC2/SSM 합의 범위로 완료이며 원본 8거래/백업 7거래·초기 FDS 이력 부족·검증 한계를 유지한다. 새 UI를 EC2 배포하거나 전체 검증한 것은 아니다. [운영 기준](STAGE_14_OPERATIONS.md), [면접 복습](STAGE_14_REVIEW.md), [인수인계](CLAUDE_HANDOFF.md)를 따른다.**
+**15단계 완료(2026-12-18) — 로드맵 1~15단계를 모두 마쳤다. 브라우저 데모 UI([사용법](DEMO_UI.md))·포트폴리오 자료·[웹 수동 테스트](STAGE_15_MANUAL_TEST.md)·캐시 없는 전체 851개 회귀를 근거로 사용자가 완료로 판단했다. 화면 캡처는 없고 로컬 UI와 2026-12 변경은 EC2에 배포하지 않았다. [15단계 복습](STAGE_15_REVIEW.md)을 따른다. 14단계는 개인 비공개 단일 EC2/SSM 합의 범위로 완료이며 원본 8거래/백업 7거래·초기 FDS 이력 부족·검증 한계를 유지한다. [운영 기준](STAGE_14_OPERATIONS.md), [면접 복습](STAGE_14_REVIEW.md), [인수인계](CLAUDE_HANDOFF.md)를 따른다.**
 
 ## Spring MVC 선별 구성 단위 테스트 6개 — 2026-10-15
 
@@ -2072,7 +2116,7 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 
 ## 다음 작업
 
-가장 가까운 작업은 **사용자 로컬 데모 화면 확인과 15단계 포트폴리오 README·구조도·대표 장애/검증 사례 정리**다. [데모 UI](DEMO_UI.md)는 로컬 구현·빠른 검증 완료이며 EC2 새 배포는 별도다. [14단계 운영 기준](STAGE_14_OPERATIONS.md)과 [면접 복습](STAGE_14_REVIEW.md)은 작성 완료이며 추가 EC2 POST/재시작/10분 warmup/전체 회귀/scan을 소단계 때문에 반복하지 않는다. 운영 JSON/project·8거래 원본/7거래 백업·기존 보존 자료를 유지하고 실제 서버 상태는 새 사용자 결과 없이 바꾸어 기록하지 않는다.
+**로드맵 15단계까지 완료했다(2026-12-18).** 16단계는 정의하지 않았고 이후 작업은 사용자가 고른다. 후보는 새 코드의 EC2 재배포, 비밀값을 뺀 화면 캡처 추가, shadow 고정 버전 갱신이다. [데모 UI](DEMO_UI.md)는 로컬 웹 수동 테스트까지 마쳤으며 EC2 새 배포는 별도다. [14단계 운영 기준](STAGE_14_OPERATIONS.md)과 [면접 복습](STAGE_14_REVIEW.md)은 작성 완료이며 추가 EC2 POST/재시작/10분 warmup/전체 회귀/scan을 소단계 때문에 반복하지 않는다. 운영 JSON/project·8거래 원본/7거래 백업·기존 보존 자료를 유지하고 실제 서버 상태는 새 사용자 결과 없이 바꾸어 기록하지 않는다.
 
 이전 DB/volume/S3·구버전 사본 복원은 그 백업/이미지 조건의 근거로 보존한다. 원본 새 버전 적용과 최소 인수는 완료했지만 새 쓰기를 보존하는 무손실 downgrade·독립 재해 복구·metadata 승격은 수행하지 않았다. 보관 일수/예산/lifecycle·삭제·공개 범위 확대는 별도 결정이며 이번 완료를 설정 승인으로 해석하지 않는다. [14단계 상세 상태](STAGE_14_STATUS.md), [격리 인수](DEPLOYMENT_ACCEPTANCE.md)를 따른다. 문서 변경은 미커밋 상태이며 원격 fetch·커밋/푸시는 이번 요청에서 하지 않는다.
 

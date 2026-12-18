@@ -56,7 +56,7 @@ def footer(n, sources):
     text('근거  '+sources, 48, 744, 499, 7.6, GRAY, leading=11)
     c.setFont('KR', 8)
     c.setFillColor(GRAY)
-    c.drawString(48, 30, '2026.12.18 | 포트폴리오 초안 · 로컬 웹 수동 테스트 반영')
+    c.drawString(48, 30, '2026.12.18 | 포트폴리오 초안 · 웹 수동 테스트·단계 종료 검증 반영 · 15단계 완료')
     c.drawRightString(W-48, 30, f'{n} / 6')
     c.showPage()
 
@@ -185,7 +185,7 @@ text('Kafka 복원 디렉터리 root/700으로 UID 1000이 meta.properties를 �
 footer(5, 'docs/STAGE_12_ACCEPTANCE.md · docs/BOOT_4_MIGRATION.md · docs/DEMO_UI.md · docs/STAGE_14_STATUS.md')
 
 # 6. Honest handoff, not invented screenshot/test evidence.
-page(6, 'DEMO & NEXT', '직접 확인할 수 있는 포트폴리오', '핵심 구현·설명 자료·로컬 웹 수동 테스트 완료 · 단계 종료 검증은 남아 있음')
+page(6, 'DEMO & NEXT', '직접 확인할 수 있는 포트폴리오', '핵심 구현·설명 자료·웹 수동 테스트·단계 종료 검증 완료 · 2026-12-18 15단계 완료')
 section('작은 웹 데모', '기존 API 위에 토큰 연결, 계좌 생성/조회, 새 이체, 같은 요청 재전송, '
     '결과/FDS 상태와 잔액 확인을 제공한다. 토큰은 메모리에만 보관하고 POST를 자동 재시도하지 않는다. '
     '고객별 계좌 소유권 인증이나 인터넷 뱅킹 화면은 아니다.', 176, 115)
@@ -196,9 +196,9 @@ box(48, 298, 499, 110, '로컬 시연 순서',
 section('현재 보장하지 않는 범위', '단일 EC2/SSM 데모이며 공개 HTTPS·고가용성·PITR·독립 새 호스트 전체 복구를 '
     '완료한 것은 아니다. DB/Kafka/Redis 전체 exactly-once와 중복 없는 Slack 전달도 보장하지 않는다. '
     '로컬 UI와 2026-12 FDS·보안 패치 변경은 기존 EC2 앱 이미지에 포함되지 않았다.', 439, 113)
-section('최종 제출 전 남은 작업', '비밀값을 제거한 화면 캡처를 추가한다. 변경 범위에 맞는 단계 종료 검증(전체 clean build·통합 테스트)을 '
-    '수행한 뒤 완료 문서를 확정한다. 웹 수동 테스트 결과·코드 버전·환경은 기록했다. '
-    '이번 PDF 갱신에서는 테스트나 서버·DB·AWS 변경을 실행하지 않았다.', 565, 105)
+section('15단계 완료 근거', '2026-12-18 캐시 없는 전체 clean build에서 851개 테스트가 모두 통과했다(PostgreSQL·Kafka Testcontainers 포함). '
+    '웹 수동 테스트 11개 항목과 함께 이 결과로 15단계를 완료로 판단했다. 화면 캡처와 새 코드의 EC2 재배포는 하지 않았다. '
+    '이번 PDF 갱신 자체는 테스트나 서버·DB·AWS 변경을 실행하지 않았다.', 565, 105)
 text('<link href="https://github.com/JunMass/realtime-transfer-fds" color="#087E83">'
      'GitHub  github.com/JunMass/realtime-transfer-fds</link>', 48, 684, 499, 10, TEAL, True)
 text('세부 근거는 저장소 docs/ 문서. 날짜·코드 버전이 다른 결과는 각 문서의 기록을 따른다.', 48, 707, 499, 8.5, GRAY)
