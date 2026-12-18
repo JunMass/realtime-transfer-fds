@@ -68,7 +68,7 @@
 
 **근거**: [배포 인수](DEPLOYMENT_ACCEPTANCE.md), [교체/복귀 계획](DEPLOYMENT_REPLACEMENT.md), [14단계 상태](STAGE_14_STATUS.md), [이관 기록](BOOT_4_MIGRATION.md), [이미지 점검](STAGE_14_IMAGE_SCAN.md).
 
-**한계**: 단일 EC2 데모이며 독립 새 호스트 전체 복구·PITR·HA 시험은 아니다. 원본 신규 거래 8건 상태와 검증된 기존 외부 백업 7건 시점은 다르다. 날짜가 정해진 scanner High/Critical 0 결과는 영구적인 무취약성 보장이 아니다. UI 변경과 2026-12월 변경(FDS DB 대조, Tomcat 11.0.30·glibc 보안 패치)은 EC2 이미지에 아직 포함되지 않았다.
+**한계**: 단일 EC2 데모이며 독립 새 호스트 전체 복구·PITR·HA 시험은 아니다. 원본 신규 거래 8건 상태와 검증된 기존 외부 백업 7건 시점은 다르다. 날짜가 정해진 scanner High/Critical 0 결과는 영구적인 무취약성 보장이 아니다. UI 변경과 2026-12월 변경(FDS DB 대조, Tomcat 11.0.30·OS 패키지(glibc, shadow) 보안 패치)은 EC2 이미지에 아직 포함되지 않았다.
 
 ## 사례 5. 짧은 관측 이력의 DB 대조 확인
 

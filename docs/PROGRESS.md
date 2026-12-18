@@ -2,7 +2,7 @@
 
 ## 15단계 자료에 FDS DB 대조 확인 반영 — 2026-12-18
 
-사용자 요청으로 main에 병합된 12월 변경(PR #4 FDS DB 대조 확인, PR #5 Tomcat 11.0.30·glibc 패치)을 15단계 설명 자료에 반영했다. 브랜치는 `docs/stage15-fds-db-verification`이다. 문서와 PDF만 바꿨고 애플리케이션 코드는 바꾸지 않았다.
+사용자 요청으로 main에 병합된 12월 변경(PR #4 FDS DB 대조 확인, PR #5 Tomcat 11.0.30·glibc 패치, 아래 PR #7 기반 이미지 갱신·shadow 패치)을 15단계 설명 자료에 반영했다. 브랜치는 `docs/stage15-fds-db-verification`이다. 문서와 PDF만 바꿨고 애플리케이션 코드는 바꾸지 않았다.
 
 변경:
 
@@ -20,8 +20,31 @@
 - 변경 문서 5개(README, PORTFOLIO_CASES, STAGE_15_REVIEW, PROJECT_OVERVIEW, PROGRESS)의 상대 링크와 `#anchor` 261개를 GitHub 방식 slug로 대조했다. 누락 0.
 - `git diff --check` 통과.
 - 실행하지 않음: 문서만 바꿨으므로 컴파일·테스트·컨테이너 빌드는 실행하지 않았다. EC2 변경도 없다.
+- PR #6 첫 CI(head 47b0090): build·Demo JavaScript tests는 통과, 이미지 검사는 기반 이미지 shadow 패키지의 CVE-2026-150246으로 실패했다. 문서 변경과 무관해 PR #7로 따로 고쳤다. PR #7 병합 뒤 이 브랜치에 main을 병합했다. `PROGRESS` 충돌은 양쪽 새 항목을 모두 남겨 해결했고, 문서 4곳의 "Tomcat 11.0.30·glibc 보안 패치"를 shadow까지 포함하도록 고쳤다.
 
 다음 작업: 사용자 웹 수동 테스트([수동 가이드](LOCAL_DEMO_TEST_GUIDE.md))와 결과·캡처 정리, 단계 종료 검증, 15단계 완료 판단. 첫 이체의 FDS `COMPLETED`도 이때 실제 화면에서 확인한다.
+
+## 기반 이미지 갱신과 shadow 버전 고정 — 2026-12-18
+
+PR #6(15단계 문서)의 CI에서 build·Demo JavaScript tests는 통과했지만 이미지 검사가 CVE-2026-150246(High)으로 실패했다. 문서 변경과 무관한 실패라 사용자 결정으로 별도 브랜치 `build/refresh-jre-base-shadow`에서 고친다. 보안 유지보수이며 15단계 기능 작업이 아니다.
+
+확인:
+
+- PR #6 CI(run 50285010026, head 47b0090)의 `grype.json`: Grype 0.118.0, DB v6.1.11(2026-12-18T06:20:06Z 빌드). HIGH 이상은 `login`·`passwd` 1:4.13+dfsg1-4ubuntu3.2의 CVE-2026-150246 2건뿐이고 수정 버전은 1:4.13+dfsg1-4ubuntu3.4다.
+- Docker Hub의 최신 `21-jre-noble` index는 `db4cf613…`다(amd64 config 2026-12-16 생성, `JAVA_VERSION=jdk-21.0.13.1+2`). 이 이미지를 pull해 실행하니 glibc 3개 패키지는 2.39-0ubuntu8.13, `login`·`passwd`는 3.2였다. 이미지 안 `apt-cache policy`의 후보는 3.4였다.
+
+변경:
+
+- `Dockerfile` runtime 단계: digest를 `db4cf613…`로 바꾸고 glibc 고정 RUN을 지웠다. 같은 자리에 `login`·`passwd`만 3.4로 고정해 올리는 RUN을 넣었다. builder digest는 그대로다.
+- [DECISIONS](DECISIONS.md)에 새 항목과 glibc 항목의 해제 기록을 추가했고, [IMAGE_CI](IMAGE_CI.md)·[CONTAINER_IMAGE](CONTAINER_IMAGE.md)를 맞췄다.
+
+검증:
+
+- `Dockerfile`의 runtime `FROM` 줄과 새 RUN 블록을 그대로 옮긴 시험용 Dockerfile을 `docker build --platform linux/amd64`로 만들었다. 실행 결과 `login`·`passwd` 1:4.13+dfsg1-4ubuntu3.4, glibc 3개 2.39-0ubuntu8.13이었다. 시험 이미지는 확인 후 지웠다.
+- `git diff --check` 통과.
+- 실행하지 않음: builder 단계를 포함한 전체 이미지 빌드(JDK 이미지와 Gradle 의존성을 새로 받아야 함), 로컬 Grype 검사, Java 컴파일·테스트(Java 변경 없음). 전체 이미지 빌드와 HIGH 이상 0건 여부는 이 PR의 CI 이미지 검사로 확인한다.
+
+결과: PR #7 CI(run 50286639802, head e3a0c03)에서 build·Demo JavaScript tests·이미지 검사가 모두 통과했고, 2026-12-18 사용자 요청으로 main에 rebase 병합했다(1cfcbe0). build의 `test`는 Java·테스트 입력이 main과 같아 Gradle build cache에서 복원됐다(`FROM-CACHE`). Ubuntu가 다음 shadow 수정을 내면 고정 버전 때문에 이미지 빌드가 실패할 수 있다([DECISIONS](DECISIONS.md) 참고).
 
 ## FDS 짧은 Redis 이력의 DB 대조 확인 — 2026-12-16
 
