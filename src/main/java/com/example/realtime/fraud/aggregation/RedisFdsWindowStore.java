@@ -9,13 +9,19 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class RedisFdsWindowStore {
-    private static final DefaultRedisScript<List> SCRIPT = script();
+    private static final DefaultRedisScript<List<?>> SCRIPT = script();
 
-    private static DefaultRedisScript<List> script() {
-        var script = new DefaultRedisScript<List>();
+    private static DefaultRedisScript<List<?>> script() {
+        var script = new DefaultRedisScript<List<?>>();
         script.setLocation(new ClassPathResource("redis/fds-window.lua"));
-        script.setResultType(List.class);
+        script.setResultType(listResultType());
         return script;
+    }
+
+    // Java has no List<?>.class literal. Spring uses only the raw class to pick the Redis reply type.
+    @SuppressWarnings("unchecked")
+    private static Class<List<?>> listResultType() {
+        return (Class<List<?>>) (Class<?>) List.class;
     }
     private final StringRedisTemplate redis;
     private final FdsAggregationProperties policy;

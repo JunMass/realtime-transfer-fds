@@ -1,5 +1,31 @@
 # 진행 상태
 
+## 작은 정리: 오래된 개요 수치와 컴파일 경고 — 2026-12-19
+
+사용자 요청("작은 정리부터")으로 프로젝트 전체 점검에서 나온 작은 항목 두 가지를 고쳤다.
+
+- **[프로젝트 개요](PROJECT_OVERVIEW.md):**
+  - 맨 위에 2026-12-19 항목을 추가했다. 공개 전환, README, CI 주간 점검, 테스트한 JAR 이미지, Kafka 공유 테스트를 적었다.
+  - 2026-10-20 줄은 "최신 정리"라고 적혀 있었다. 이 줄을 "당시 기준"으로 바꾸고, 현재 버전·테스트 수는 맨 위 항목과 README 검증 절을 보라고 적었다. 당시 수치(Tomcat 11.0.27, 테스트 833개)는 기록이므로 그대로 두었다.
+- **삭제 예정 API:**
+  - `TransferCommandTest`는 `SerializationUtils.VALUE_DESERIALIZER_EXCEPTION_HEADER`를 썼다. spring-kafka 4.0.7에서 `forRemoval=true`인 상수다.
+  - 같은 값(`springDeserializerExceptionValue`)을 가진 `KafkaUtils.VALUE_DESERIALIZER_EXCEPTION_HEADER`로 바꿨다. 두 상수의 값과 deprecated 표시는 `javap`로 확인했다.
+- **원시 타입:**
+  - `RedisFdsWindowStore`의 `DefaultRedisScript<List>`를 `DefaultRedisScript<List<?>>`로 바꿨다.
+  - Java에는 `List<?>.class`가 없어 unchecked 변환이 한 번 필요하다. 이 변환은 주석을 단 메서드 하나에만 두었다.
+  - Spring에 넘기는 값은 이전과 같은 `List.class`라 동작은 같다.
+- **확인한 것:**
+  - **lint 진단 (전체 재컴파일):** scratchpad의 init 스크립트로 `-Xlint:deprecation,removal,unchecked,rawtypes`를 이번 실행에만 켜고 `compileJava compileTestJava --rerun-tasks`를 실행했다. 운영 코드 경고는 3개에서 0개가 됐다. 테스트 코드 경고는 57개에서 56개가 됐다(removal 1개→0개). 프로젝트 빌드 설정은 바꾸지 않았다.
+  - **기본 빌드:** 같은 컴파일을 lint 없이 실행하면 `warning:` 줄이 없다. 테스트 코드의 deprecation·unchecked 안내(Note) 두 줄만 남는다.
+  - **단위 테스트:** 바뀐 범위의 4개 클래스 43개가 통과했다. `TransferCommandTest` 22개, `RedisFdsWindowStoreTest` 4개, `FdsAggregationConfigurationTest` 4개, `FdsProcessingServiceTest` 13개다.
+  - `git diff --check` 통과. 이 문서와 PROJECT_OVERVIEW의 상대 링크·anchor 229개 누락 0.
+- **실행하지 않은 것:**
+  - 소단계 규칙에 따라 Redis Testcontainers 통합 테스트와 전체 `clean build`는 로컬에서 실행하지 않았다. 바뀐 것은 타입 선언뿐이다.
+  - PR을 만들면 테스트 입력이 바뀌었으므로 CI가 전체 테스트를 다시 실행한다.
+- **남은 경고 (이번 범위 밖, 모두 테스트 코드 56개):**
+  - unchecked 38개: Mockito `any(Class)` stub 등.
+  - deprecation 18개: Jackson 3 `JsonNode.asText()`·`textValue()`, `KafkaConsumer.close(Duration)`, AssertJ `catchThrowableOfType`.
+
 ## 이미지 빌드 429 근본 대책: 테스트한 JAR 사용 — 2026-12-19
 
 사용자 요청("429 근본 대책")으로, CI의 Docker 빌드가 Maven Central에서 의존성을 받지 않게 바꿨다. 결정 근거는 [설계 결정](DECISIONS.md#이미지-job은-build-job이-테스트한-jar를-쓴다--2026-12-19), 동작 계약은 [이미지 CI](IMAGE_CI.md#테스트한-jar-사용--2026-12-19-변경)에 있다.
