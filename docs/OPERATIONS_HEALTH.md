@@ -47,6 +47,29 @@ health 응답은 구성요소/상세를 숨긴다(`show-details=never`, `show-co
 }
 ```
 
+### 정산 리스너
+
+- `state`는 readiness와 같은 컨테이너 상태다. Consumer가 꺼져 있으면 `{"state": "DISABLED"}`만 나온다.
+- 켜져 있으면 `restart`도 나온다. 알 수 없는 오류로 멈춘 리스너가 스스로 다시 켜질지, 운영자가 봐야 하는지를 알려 준다([결정](DECISIONS.md#알-수-없는-오류로-멈춘-정산-리스너를-몇-번만-자동으로-다시-켠다--2026-12-19)).
+
+```json
+"transferConsumer": {
+  "state": "STOPPED",
+  "restart": { "status": "SCHEDULED", "used": 1, "limit": 3, "nextAt": "2026-12-19T12:55:56.150166960Z" }
+}
+```
+
+| status | 뜻 |
+| --- | --- |
+| `IDLE` | 기다리는 재시작이 없다. 정상 동작 중이거나, 멈춘 적이 없거나, 이미 다시 켜졌다 |
+| `SCHEDULED` | 정지 뒤 재시작이 `nextAt`(UTC)을 기다린다. 이때만 `nextAt`이 나온다 |
+| `EXHAUSTED` | 재시작을 다 썼다. 원인을 확인한 뒤 앱을 재시작한다 |
+| `DISABLED` | `restart-delays`가 비어 있어 자동 재시작이 꺼져 있다. 멈추면 운영자가 다시 켠다 |
+| `UNKNOWN` | 상태를 읽지 못했다 |
+
+- `used`는 마지막으로 메시지가 ACK된 뒤 쓴 재시작 횟수, `limit`은 설정한 간격의 수다. 메시지가 하나라도 ACK되면 `used`는 0으로 돌아간다.
+- 횟수는 프로세스 메모리에만 있어서 앱을 재시작하면 초기화된다. 재시작이 기다리는 동안에도 리스너는 멈춰 있으므로 readiness는 DOWN이다.
+
 ### FDS
 
 - aggregation/recovery가 둘 다 true일 때만 복구 스케줄러를 관측한다. false는 DISABLED, 필요한 Bean이 없으면 MISSING, 관측 예외는 UNKNOWN이다. 각 설정값을 함께 표시해 복구만 끈 경우와 FDS 전체를 끈 경우를 구분한다.
