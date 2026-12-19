@@ -1,16 +1,21 @@
 package com.example.realtime.transfer.messaging.consumer;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.kafka.autoconfigure.ConcurrentKafkaListenerContainerFactoryConfigurer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
-import org.springframework.kafka.listener.CommonContainerStoppingErrorHandler;
+import org.springframework.core.env.Environment;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
 public class KafkaConsumerErrorConfiguration {
@@ -19,7 +24,8 @@ public class KafkaConsumerErrorConfiguration {
     ConcurrentKafkaListenerContainerFactory<Object, Object> transferCommandKafkaListenerContainerFactory(
             ConcurrentKafkaListenerContainerFactoryConfigurer configurer,
             ConsumerFactory<Object, Object> consumerFactory,
-            KafkaTopicIds topicIds
+            KafkaTopicIds topicIds,
+            TransferConsumerRestarts restarts
     ) {
         ConcurrentKafkaListenerContainerFactory<Object, Object> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
@@ -35,9 +41,30 @@ public class KafkaConsumerErrorConfiguration {
         factory.getContainerProperties().setSyncCommits(true);
         factory.getContainerProperties().setAckMode(org.springframework.kafka.listener.ContainerProperties.AckMode.MANUAL_IMMEDIATE);
         factory.getContainerProperties().setSyncCommitTimeout(Duration.ofSeconds(10));
-        factory.setCommonErrorHandler(new CommonContainerStoppingErrorHandler());
+        // Unknown failures still stop the container without acknowledging the record; a few delayed restarts follow.
+        factory.setCommonErrorHandler(new RestartingContainerStoppingErrorHandler(restarts));
         // Ask the broker for topic IDs again after every assignment; a topic may have been recreated.
         factory.getContainerProperties().setConsumerRebalanceListener(topicIds);
         return factory;
+    }
+
+    @Bean
+    TransferConsumerRestarts transferConsumerRestarts(Environment environment,
+            ObjectProvider<KafkaListenerEndpointRegistry> registries) {
+        return TransferConsumerRestarts.create(restartDelays(environment), () -> {
+            var registry = registries.getIfAvailable();
+            return registry == null ? null : registry.getListenerContainer(TransferCommandConsumer.LISTENER_ID);
+        });
+    }
+
+    /** An empty value switches restarts off; a missing one too, so older configurations keep the manual policy. */
+    static List<Duration> restartDelays(Environment environment) {
+        String raw = environment.getProperty(TransferConsumerRestarts.DELAYS_PROPERTY);
+        if (raw != null && raw.isBlank()) {
+            return List.of();
+        }
+        return Binder.get(environment)
+                .bind(TransferConsumerRestarts.DELAYS_PROPERTY, Bindable.listOf(Duration.class))
+                .orElse(List.of());
     }
 }

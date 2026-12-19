@@ -90,7 +90,8 @@ class KafkaTopicIdsTest {
         ConsumerFactory<Object, Object> consumerFactory = mock(ConsumerFactory.class);
         when(consumerFactory.getConfigurationProperties()).thenReturn(Map.of());
         var factory = new KafkaConsumerErrorConfiguration().transferCommandKafkaListenerContainerFactory(
-                mock(ConcurrentKafkaListenerContainerFactoryConfigurer.class), consumerFactory, topicIds);
+                mock(ConcurrentKafkaListenerContainerFactoryConfigurer.class), consumerFactory, topicIds,
+                TransferConsumerRestarts.off());
         assertThat(factory.getContainerProperties().getConsumerRebalanceListener()).isSameAs(topicIds);
     }
 }

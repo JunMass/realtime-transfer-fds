@@ -15,6 +15,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -63,6 +64,33 @@ class TransferCommandConsumerTest {
 
         verify(handler).process(command);
         verify(acknowledgment, never()).acknowledge();
+    }
+
+    @Test
+    void reportsProgressOnlyAfterTheRecordIsAcknowledged() {
+        var command = createCommand();
+        TransferConsumerRestarts restarts = mock(TransferConsumerRestarts.class);
+        TransferCommandConsumer consumer = new TransferCommandConsumer(handler, restarts);
+
+        consumer.consume(command, acknowledgment);
+
+        InOrder inOrder = inOrder(handler, acknowledgment, restarts);
+        inOrder.verify(handler).process(command);
+        inOrder.verify(acknowledgment).acknowledge();
+        inOrder.verify(restarts).processed();
+    }
+
+    @Test
+    void failedRecordIsNotProgress() {
+        var command = createCommand();
+        TransferConsumerRestarts restarts = mock(TransferConsumerRestarts.class);
+        TransferCommandConsumer consumer = new TransferCommandConsumer(handler, restarts);
+        doThrow(new IllegalStateException("unknown")).when(handler).process(command);
+
+        assertThatThrownBy(() -> consumer.consume(command, acknowledgment))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(restarts, never()).processed();
     }
 
     private ConsumerRecord<byte[], byte[]> createCommand() {
