@@ -61,7 +61,25 @@ flowchart LR
 
 ## 직접 실행하기
 
-Windows PowerShell, Docker Desktop, Java 21이 필요합니다. 저장소 루트에서 실행합니다.
+### 한 줄 실행 (Docker만 필요)
+
+2026-12-19 추가. 이 PC에서 기동, 이체, FDS 경고, 재시작 뒤 데이터 유지까지 확인했습니다.
+
+```powershell
+docker compose -f compose.quickstart.yml up -d --wait
+```
+
+앱·PostgreSQL·Redis·Kafka를 띄우고 토픽을 만든 뒤, 이체·FDS 처리를 켠 앱이 준비되면 끝납니다. 첫 실행은 이미지 빌드 때문에 몇 분 걸립니다. 끝나면 OPERATOR 토큰을 클립보드에 복사하고(화면에는 출력되지 않습니다) [로컬 데모 화면](http://127.0.0.1:8080/demo/index.html)에서 연결합니다.
+
+```powershell
+docker compose -f compose.quickstart.yml run --rm --no-deps --entrypoint cat credentials /credentials/operator.token | Set-Clipboard
+```
+
+토큰과 DB 비밀번호는 처음 실행할 때 무작위로 만들어집니다. 개발용 데이터와 분리된 `fds-quickstart` 프로젝트에서 돌고, 호스트에는 `127.0.0.1:8080`만 엽니다. 구성, 끄기, 초기화는 [빠른 시작 안내](docs/QUICKSTART.md)에 있습니다.
+
+### 개발 환경으로 실행 (Java 21)
+
+코드를 고치며 돌릴 때 쓰는 방법입니다. Windows PowerShell, Docker Desktop, Java 21이 필요합니다. 저장소 루트에서 실행합니다.
 
 ```powershell
 Copy-Item .env.example .env
@@ -100,7 +118,7 @@ Java 21 · Spring Boot 4.0.8 (MVC, Security, Data JPA) · PostgreSQL 16 + Flyway
 <summary>전체 문서 목록</summary>
 
 - 설계: [전체 개요](docs/PROJECT_OVERVIEW.md) · [설계 결정](docs/DECISIONS.md) · [FDS 집계](docs/FDS_AGGREGATION.md) · [FDS 복구](docs/FDS_RECOVERY.md) · [API 명세](docs/API_SPEC.md)
-- 시연: [로컬 웹 데모 테스트 가이드](docs/LOCAL_DEMO_TEST_GUIDE.md) · [화면 사용법](docs/DEMO_UI.md) · [웹 시나리오 결과](docs/STAGE_15_MANUAL_TEST.md)
+- 시연: [한 줄 실행](docs/QUICKSTART.md) · [로컬 웹 데모 테스트 가이드](docs/LOCAL_DEMO_TEST_GUIDE.md) · [화면 사용법](docs/DEMO_UI.md) · [웹 시나리오 결과](docs/STAGE_15_MANUAL_TEST.md)
 - 단계별 복습: [1단계](docs/STAGE_1_REVIEW.md)부터 [15단계](docs/STAGE_15_REVIEW.md)까지 각 `STAGE_N_REVIEW.md`
 - 배포(2026-12-18 AWS 계정 정지 전 기록): [EC2 안내](docs/EC2_DEPLOYMENT.md) · [14단계 운영 기준](docs/STAGE_14_OPERATIONS.md) · [이미지 점검 기록](docs/STAGE_14_IMAGE_SCAN.md)
 - 작업 기록: [진행 기록](docs/PROGRESS.md) · [인수인계](docs/CLAUDE_HANDOFF.md) · [정리 전 README(2026-10-26)](docs/README_HISTORY.md)
