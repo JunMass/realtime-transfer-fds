@@ -2,6 +2,8 @@ package com.example.realtime.operations;
 
 import com.example.realtime.fraud.notification.NotificationScheduler;
 import com.example.realtime.fraud.service.FdsRecoveryScheduler;
+import com.example.realtime.transfer.messaging.consumer.TransferConsumerRestarts;
+import org.springframework.kafka.listener.MessageListenerContainer;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.actuate.info.Info;
 import java.time.Instant;
@@ -56,6 +58,26 @@ class WorkerInfoContributorTest {
                 () -> { throw new IllegalStateException("secret"); });
         assertThat(details(info).toString()).contains("recoveryState=UNKNOWN", "workerState=UNKNOWN",
                 "destinationState=UNKNOWN").doesNotContain("secret");
+    }
+
+    @Test void stoppedConsumerSaysWhetherItWillRestartByItself() {
+        var stopped = new TransferConsumerHealthIndicator(true, () -> mock(MessageListenerContainer.class));
+        var info = new WorkerInfoContributor(false, false, false, false, stopped,
+                () -> null, () -> null, () -> "NOT_CHECKED",
+                () -> new TransferConsumerRestarts.Observation(TransferConsumerRestarts.Status.SCHEDULED, 1, 3,
+                        Instant.parse("2026-12-19T12:00:30Z")));
+        assertThat(details(info).toString()).contains("transferConsumer={state=STOPPED, "
+                + "restart={status=SCHEDULED, used=1, limit=3, nextAt=2026-12-19T12:00:30Z}}");
+    }
+
+    @Test void restartDetailIsLeftOutWhileTheConsumerIsDisabledAndHidesFailures() {
+        var disabled = new WorkerInfoContributor(false, false, false, false, consumer,
+                () -> null, () -> null, () -> "NOT_CHECKED", () -> { throw new AssertionError(); });
+        assertThat(details(disabled).toString()).contains("transferConsumer={state=DISABLED}");
+        var stopped = new TransferConsumerHealthIndicator(true, () -> mock(MessageListenerContainer.class));
+        var failing = new WorkerInfoContributor(false, false, false, false, stopped,
+                () -> null, () -> null, () -> "NOT_CHECKED", () -> { throw new IllegalStateException("secret"); });
+        assertThat(details(failing).toString()).contains("restart={status=UNKNOWN}").doesNotContain("secret");
     }
 
     @Test void manualNotificationModeAndNonHaltedWorkerAreDistinct() {

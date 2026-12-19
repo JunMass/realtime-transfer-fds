@@ -59,7 +59,11 @@ import static org.mockito.Mockito.verify;
 })
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
-        properties = "app.kafka.consumer.transfer-command.enabled=true"
+        properties = {
+                "app.kafka.consumer.transfer-command.enabled=true",
+                // These tests start the stopped listener by hand; automatic restarts have their own test.
+                "app.kafka.consumer.transfer-command.restart-delays="
+        }
 )
 class TransferCommandConsumerIntegrationTest {
     // Typed matcher; any(ConsumerRecord.class) is a raw type.

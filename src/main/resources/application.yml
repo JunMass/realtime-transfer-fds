@@ -100,6 +100,9 @@ app:
     consumer:
       transfer-command:
         enabled: false
+        # After an unknown failure stops the listener (offset kept), restart it after each delay in turn.
+        # A record that gets through resets the count. Empty: no automatic restart, an operator starts it.
+        restart-delays: 30s,2m,10m
 
 management:
   endpoint:

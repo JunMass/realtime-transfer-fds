@@ -3,6 +3,7 @@ package com.example.realtime.operations;
 import com.example.realtime.fraud.notification.NotificationScheduler;
 import com.example.realtime.fraud.service.FdsRecoveryScheduler;
 import com.example.realtime.transfer.messaging.consumer.TransferCommandConsumer;
+import com.example.realtime.transfer.messaging.consumer.TransferConsumerRestarts;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -26,7 +27,7 @@ public class OperationsConfiguration {
     @Bean
     WorkerInfoContributor workerInfoContributor(Environment env, TransferConsumerHealthIndicator consumer,
             ObjectProvider<FdsRecoveryScheduler> recovery, ObjectProvider<NotificationScheduler> notification,
-            ObjectProvider<DataSource> dataSources) {
+            ObjectProvider<DataSource> dataSources, ObjectProvider<TransferConsumerRestarts> restarts) {
         return new WorkerInfoContributor(enabled(env, "app.fds.aggregation.enabled"),
                 enabled(env, "app.fds.recovery.enabled"), enabled(env, "app.notification.enabled"),
                 enabled(env, "app.notification.dispatch.enabled"), consumer,
@@ -41,6 +42,9 @@ public class OperationsConfiguration {
                     } catch (RuntimeException failure) {
                         return "UNKNOWN";
                     }
+                }, () -> {
+                    var current = restarts.getIfAvailable();
+                    return current == null ? null : current.observe();
                 });
     }
 

@@ -92,7 +92,11 @@ import static org.awaitility.Awaitility.await;
 })
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
-        properties = "app.kafka.consumer.transfer-command.enabled=true"
+        properties = {
+                "app.kafka.consumer.transfer-command.enabled=true",
+                // These tests start the stopped listener by hand; automatic restarts have their own test.
+                "app.kafka.consumer.transfer-command.restart-delays="
+        }
 )
 @ContextConfiguration(initializers = TransferCommandConsumerFailureIntegrationTest.IsolatedKafkaNames.class)
 // Every test still gets a fresh Spring context and PostgreSQL container. Only the Kafka broker
