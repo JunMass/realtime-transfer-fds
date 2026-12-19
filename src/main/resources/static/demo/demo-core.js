@@ -53,6 +53,17 @@
     const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     return grouped + (fraction && /[1-9]/.test(fraction) ? '.' + fraction : '');
   }
+  // Allow-listed TransferDltErrorCode values only. Every case means no money moved for this message.
+  // The API keeps transferStatus UNKNOWN on purpose: the record covers this message, not a later
+  // message sent again with the same requestId (API_SPEC, transfer result lookup).
+  const messageFailures = new Map([
+    ['INSUFFICIENT_BALANCE', ['잔액 부족', '출금 계좌의 잔액이 부족해 이체하지 않았습니다.']],
+    ['ACCOUNT_NOT_FOUND', ['계좌 없음', '출금 또는 입금 계좌를 찾을 수 없어 이체하지 않았습니다.']],
+    ['BALANCE_LIMIT_EXCEEDED', ['잔액 한도 초과', '입금 후 받는 계좌의 잔액이 허용 범위를 넘게 되어 이체하지 않았습니다.']],
+    ['REQUEST_CONFLICT', ['요청 충돌', '같은 requestId에 다른 이체 내용이 있어 이체하지 않았습니다.']],
+    ['INVALID_MESSAGE', ['잘못된 요청', '이체 명령을 해석할 수 없어 처리하지 않았습니다.']],
+    ['RETRIES_EXHAUSTED', ['재시도 소진', '일시적인 오류가 이어져 정해진 재시도를 모두 쓰고 이체하지 않았습니다.']]
+  ]);
   function result(data, expectedId) {
     if (!data || requestId(data.requestId) !== requestId(expectedId))
       throw new Error('조회 응답의 requestId가 일치하지 않습니다.');
@@ -69,8 +80,15 @@
         fdsState: state, done: state === 'COMPLETED' || state === 'FAILED', explanation };
     }
     if (data.transferStatus === 'UNKNOWN' && data.messageFailure?.scope === 'MESSAGE') {
-      return { transfer: '거래 미확정', fds: '—', fdsState: 'UNKNOWN', done: true,
-        explanation: `메시지 처리 실패 기록: ${data.messageFailure.code || 'MESSAGE_PROCESSING_FAILED'}. 이 requestId 전체의 영구 실패를 확정하는 응답은 아닙니다.` };
+      const code = data.messageFailure.code || 'MESSAGE_PROCESSING_FAILED';
+      const known = messageFailures.get(code);
+      if (known) return { transfer: `이체 안 됨 · ${known[0]}`, fds: '—', fdsState: 'UNKNOWN', done: true,
+        explanation: `${known[1]} 조회 시점에 이 requestId로 처리된 이체가 없어 잔액은 바뀌지 않았고, ` +
+          `이 메시지는 더 이상 자동으로 재시도하지 않습니다(${code}). ` +
+          '다만 이 기록은 이번 메시지의 결과라서, 같은 requestId로 다시 보낸 요청의 결과까지 정하지는 않습니다.' };
+      return { transfer: '처리 실패 기록', fds: '—', fdsState: 'UNKNOWN', done: true,
+        explanation: `메시지 처리 실패 기록: ${code}. 조회 시점에 이 requestId로 완료된 이체는 없습니다. ` +
+          '이 requestId 전체의 영구 실패를 확정하는 응답은 아닙니다.' };
     }
     return { transfer: '결과 미확인', fds: '미확인', fdsState: 'UNKNOWN', done: false,
       explanation: '아직 처리 결과를 확정할 수 없습니다. 같은 requestId로 다시 조회하세요.' };
