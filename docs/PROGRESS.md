@@ -1,5 +1,41 @@
 # 진행 상태
 
+## 처리 기록 키에 Kafka TopicId 추가 — 2026-12-19
+
+사용자 요청("처리 기록 키 개선")으로, 토픽이 다시 만들어지면 새 이체가 조용히 건너뛰어지던 문제를 고쳤다. 이 문제는 [한 줄 실행 확인](#한-줄-실행-추가--2026-12-19) 때 찾았다. 설계와 대안은 [설계 결정](DECISIONS.md#메시지-처리-기록-키에-kafka-topicid를-넣는다--2026-12-19)에 있다.
+
+**바꾼 것**
+- **V7 마이그레이션:** `V7__add_source_topic_id.sql`. `transfer_message_state`와 `audit_log`에 `source_topic_id`를 추가하고, 기본키·감사 유일 제약·형식 CHECK에 넣었다. 예전 행에는 예약 ID `AAAAAAAAAAAAAAAAAAAAAA`를 넣었다.
+- **`KafkaTopicIds`(새 클래스):** Admin API로 TopicId를 조회해 캐시한다. 정산 컨테이너의 리밸런스 리스너로도 쓴다.
+- **`TransferRecordProcessor`:** 식별자에 TopicId를 넣는다. 처리 기록이 이미 있으면 TopicId를 다시 조회한다.
+- **`TransferMessageStateStore.prepare`:** 새 행을 만들었는지 돌려준다.
+- **`TransferFailureRecoveryService`:** 그룹 대신 식별자를 받고, 저장된 감사의 TopicId까지 검사한다.
+- **`AuditLog`·`AuditLogRepository`·`AuditLogService`:** TopicId 필드와 조회를 추가했다.
+- **바꾸지 않은 것:** API 응답, DLT 헤더, FDS.
+
+**검증**
+- **로컬 컴파일 (`Invoke-LocalGradle.ps1`):** scratchpad init 스크립트로 `-Xlint:deprecation,removal,unchecked,rawtypes`를 켜고 `compileJava compileTestJava`. BUILD SUCCESSFUL, 경고 0.
+- **로컬 단위 테스트:** 바꾸거나 새로 만든 단위 테스트 8개 클래스 147개 통과, 실패 0. 새로 넣은 시나리오는 아래와 같다.
+  - `KafkaTopicIdsTest`: 캐시, 재조회, 할당 때 캐시 비우기, 쓸 수 없는 ID, 컨테이너 연결.
+  - 처리기: 새 메시지, 재전달, 재생성 토픽의 성공·실패, TopicId 조회 실패.
+  - 복구 서비스: 다른 레코드의 식별자 거부, 감사의 TopicId.
+- **통합 테스트 (Testcontainers):** 로컬에서는 실행하지 않았다. [PR 27](https://github.com/JunMass/realtime-transfer-fds/pull/27) CI에서 전체 `test`가 캐시 없이 돌아 통과했다(build job 5분 7초). 새로 넣은 것은 아래와 같다.
+  - V7을 예전 처리 기록과 감사 행에 적용하는 테스트 2개
+  - DB 제약
+  - 같은 좌표에서 서로 다른 토픽 세대의 감사
+  - 예전 토픽의 offset 0이 완료된 뒤, 다시 만든 토픽의 offset 0 정산
+- **고치기 전·후 실제 재현 (Docker Desktop 29.6.2):** 일회용 Compose 프로젝트 `fds-topicid-check`(포트 18080)에서 했다. 사용자의 `fds-quickstart` 볼륨과 이미지는 건드리지 않았고, 앱 이미지는 별도 태그로 빌드했다.
+  1. 고치기 전 코드(main `7ef55f9`, git worktree)로 기동했다. 계좌 2개를 만들고 이체 2건을 보냈다. 파티션 0의 offset 0·1이 COMPLETED가 됐다.
+  2. 이 프로젝트의 Kafka 볼륨만 지우고 다시 기동했다. TopicId가 `ecget0j0SRqZVDEpe5tevA`에서 `oC1rq1aHSMGFacmi1L7nMQ`로 바뀌었다.
+  3. 고치기 전 코드로 새 이체 1건을 보냈다. 202로 접수됐고 offset 0이 커밋됐다(lag 0). 그런데 거래는 2건 그대로, 잔액도 그대로, 감사 0건, 결과 조회는 404였다. **문제가 재현됐다.**
+  4. 같은 볼륨에서 앱만 이 브랜치(`5f36bef`)로 다시 빌드해 기동했다. V7이 적용됐고, 예전 처리 기록 2건에는 예약 ID가 들어갔다.
+  5. 새 이체 2건을 보냈다. offset 1(예전 키라면 겹치는 자리)과 offset 2 모두 COMPLETED가 됐다. 잔액은 96000.00/4000.00, 거래는 4건이다. 처리 기록의 TopicId는 `kafka-topics --describe`의 값과 같았다.
+  6. 잔액 부족 이체 1건을 보냈다. 결과는 UNKNOWN·INSUFFICIENT_BALANCE다. FINAL_FAILURE·DLT_PUBLISHED 감사와 FAILED 처리 기록에 새 TopicId가 들어갔고, DLT에 1건이 쌓였다.
+  7. 앱 로그에 ERROR/exception은 0건이었다. 끝난 뒤 `down -v`로 이 프로젝트의 볼륨 5개를 지우고, 별도 이미지 태그와 worktree도 지웠다. 직접 켠 Docker Desktop도 껐다.
+- 3단계에서 건너뛴 이체는 고친 뒤에도 돌아오지 않았다. 그 메시지는 이미 ACK됐기 때문이다.
+- 개발용 DB에는 V7을 적용하지 않았다(개발 앱을 켜지 않았다). 다음에 켤 때 적용된다. 그 전에 consumer lag이 0인지 확인한다.
+- 문서 확인: `git diff --check` 통과. 바꾼 문서 4개(PROGRESS, DECISIONS, QUICKSTART, KAFKA_TOPICS)의 상대 링크·anchor 295개 중 누락 0.
+
 ## 테스트 코드 경고 정리 — 2026-12-19
 
 사용자 요청("테스트 경고 정리")으로, [작은 정리](#작은-정리-오래된-개요-수치와-컴파일-경고--2026-12-19) 때 범위 밖으로 남긴 테스트 코드 경고 56개를 모두 없앴다. 테스트의 검사 내용은 바꾸지 않았다.
@@ -2644,5 +2680,8 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 - Settlement 트랜잭션 timeout 기본값은 10초이며 배포 환경의 DB 지연 특성에 맞춘 조정과 관측 지표는 12단계에서 보완한다.
 - 120초는 처리 목표 예산이지 강제 취소 SLA가 아니다. 감사 표식만으로 이미 진행 중인 다른 실행을 취소하거나 DB/Kafka 원자성을 보장하지 않는다.
 - 10-5의 조회 HTTP 계약과 12-2의 READER/OPERATOR 역할 제어를 구현했다. 완료 거래와 메시지 단위 실패(UNKNOWN)를 구분하며 404를 이체 실패로 해석하지 않는다. 합성 데이터 전체 조회 권한이지 고객 계좌 소유권 보호가 아니다. 역할 토큰 만료/개인별 회수는 없으며 원격 TLS/접근 제한은 미검증이다.
-- 메시지 처리 기록(`transfer_message_state`)은 Kafka 위치(그룹·토픽·파티션·offset)를 키로 쓴다. 그래서 DB를 두고 Kafka 데이터만 지우거나 토픽을 다시 만들면 offset이 겹쳐 새 메시지가 처리되지 않는다. 개발용·빠른 시작 Compose는 2026-12-19부터 Kafka 데이터를 볼륨(`/var/lib/kafka/data`)에 둔다. [옮긴 기록](#개발용-kafka-데이터를-볼륨으로-옮김--2026-12-19)
+- 메시지 처리 기록(`transfer_message_state`)과 메시지 감사의 키에는 2026-12-19부터 Kafka TopicId가 들어간다. 그래서 토픽을 다시 만들어도 새 메시지가 예전 기록과 겹쳐 건너뛰어지지 않는다. [기록](#처리-기록-키에-kafka-topicid-추가--2026-12-19)
+  - 남은 한계: 앱이 도는 중에 리밸런스 없이 토픽이 다시 만들어지는 경우는 일부만 막는다. DLT 헤더에는 TopicId가 없다. 사라진 Kafka 데이터 속 처리 전 메시지는 되살리지 못한다.
+  - V7은 이전 Consumer를 lag 0으로 멈춘 뒤 적용한다.
+  - 개발용·빠른 시작 Compose는 2026-12-19부터 Kafka 데이터를 볼륨(`/var/lib/kafka/data`)에 둔다. [옮긴 기록](#개발용-kafka-데이터를-볼륨으로-옮김--2026-12-19)
 - Testcontainers Kafka는 현재 Confluent Platform 7.6.1 이미지를, 로컬 Compose는 Apache Kafka 3.9.0 KRaft 이미지를 사용하므로 배포 이미지 자체의 완전한 동등성은 보장하지 않는다.
