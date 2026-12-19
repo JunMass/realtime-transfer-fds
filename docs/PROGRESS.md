@@ -1,5 +1,39 @@
 # 진행 상태
 
+## 정산 리스너 자동 재시작 추가 — 2026-12-19
+
+사용자 요청("리스너 정지 정책")으로, 알 수 없는 오류로 멈춘 정산 리스너가 짧은 장애 뒤에도 앱을 재시작해야만 다시 돌던 문제를 고쳤다. 정지 원칙(ACK하지 않고 멈춤)은 그대로이고, 정지 뒤 정해진 간격으로 몇 번만 다시 켠다. 설계와 대안은 [설계 결정](DECISIONS.md#알-수-없는-오류로-멈춘-정산-리스너를-몇-번만-자동으로-다시-켠다--2026-12-19)에 있다.
+
+**바꾼 것**
+- **`TransferConsumerRestarts`(새 클래스):** 재시작 간격·횟수·초기화·종료 중 처리를 맡는다. 데몬 스레드 하나로 예약한다.
+- **`RestartingContainerStoppingErrorHandler`(새 클래스):** 기존 정지 처리기를 그대로 쓰고, 멈추기 직전에 재시작을 요청한다.
+- **`TransferCommandConsumer`:** ACK 뒤에 진행을 알려 횟수를 0으로 돌린다.
+- **`WorkerInfoContributor`:** info의 `transferConsumer.restart`에 상태를 보여 준다.
+- **`application.yml`:** `app.kafka.consumer.transfer-command.restart-delays: 30s,2m,10m`. 빈 값이면 자동 재시작을 끈다.
+- **기존 실패·정상 경로 통합 테스트:** 리스너를 직접 다시 켜는 테스트라 자동 재시작을 끄도록 설정했다.
+
+**검증**
+- **로컬 컴파일 (`Invoke-LocalGradle.ps1`):** scratchpad init 스크립트로 `-Xlint:deprecation,removal,unchecked,rawtypes`를 켜고 `compileJava compileTestJava`. BUILD SUCCESSFUL, 경고 0.
+- **로컬 단위 테스트:** 바꾼 범위 9개 클래스 81개 통과, 실패 0.
+  - `TransferConsumerRestartsTest` 12개: 가짜 스케줄러로 간격 순서, 소진, 초기화, 다음 재시작 시각, 중복 정지 보고, 덜 멈춘 컨테이너, 수동 시작, 시작 실패, 종료 중, 컨테이너 없음, 끔, 잘못된 간격을 확인했다.
+  - `KafkaConsumerErrorConfigurationTest` 5개: 쉼표·YAML 목록 읽기, 빈 값, 오류 처리기 연결, 정지 처리기가 여전히 컨테이너를 멈추는지(Spring Kafka 4 기본값 `stopAbnormally`).
+  - 그 밖에 `TransferCommandConsumerTest`(ACK 뒤에만 진행 보고), `WorkerInfoContributorTest`(재시작 상태 출력·비활성 시 생략·예외 숨김)와 기존 관련 테스트.
+- **통합 테스트 (Testcontainers):** 로컬에서는 실행하지 않았다. [PR 28](https://github.com/JunMass/realtime-transfer-fds/pull/28) CI의 전체 `test`가 캐시 없이 돌아 통과했다(build job 5분 25초). 새 `TransferCommandConsumerRestartIntegrationTest`(간격 1초·1초)의 시나리오는 두 가지다.
+  - 한 번 실패하고 풀리는 오류: 자동 재시작 뒤 정산이 한 번만 되고 offset 1이 커밋된다.
+  - 계속되는 오류: 재시작 2번을 쓰고 멈춘 채 대기한다. 정산 시도 3번, 감사·DLT·거래 0건, offset은 넘어가지 않는다. 수동 시작 뒤에는 처리된다.
+- **고치기 전·후 실제 재현 (Docker Desktop 29.6.2):** 일회용 Compose 프로젝트 `fds-restart-check`(포트 18080)에서 했다. 사용자의 `fds-quickstart` 볼륨과 이미지는 건드리지 않았고, 앱 이미지는 별도 태그로 빌드했다. 이체 접수 API는 Kafka에 발행만 하므로 DB가 멈춰 있어도 202를 받는다.
+  1. 고치기 전 코드(main `33cb3c8`, git worktree)로 기동하고 정상 이체 1건을 처리했다. 리스너는 RUNNING이었다.
+  2. PostgreSQL 컨테이너를 멈추고 이체를 보냈다. 5초 뒤 리스너가 멈췄다(앱 로그 기준). DB는 멈춘 지 14초 뒤 다시 켰다.
+  3. DB가 돌아오고 75초가 지나도 리스너는 STOPPED였다. readiness는 503, 결과 조회는 404, 파티션 0은 lag 1이었다. **문제가 재현됐다.**
+  4. 같은 볼륨에서 앱만 이 브랜치(`06770b2`)로 다시 빌드해 기동했다. 앱을 새로 켰기 때문에 밀린 이체는 처리됐다(자동 재시작의 효과가 아니다). info에는 `restart: IDLE, used 0, limit 3`이 나왔다.
+  5. 같은 장애를 다시 만들었다. 리스너가 멈추며 `UnknownHostException`을 원인으로 "Automatic restart 1 of 3 in PT30S"를 남겼고, info는 SCHEDULED와 다음 재시작 시각을 보였다. DB는 리스너가 멈추고 9초 뒤 돌아왔다.
+  6. 리스너가 멈추고 30초 뒤 스스로 다시 켜져 이체를 처리했다. 결과는 COMPLETED, lag 0, readiness 200이었고 횟수는 0으로 돌아왔다.
+  7. 이 일회용 앱만 간격을 5초·5초로 줄이고(`APP_KAFKA_CONSUMER_TRANSFERCOMMAND_RESTARTDELAYS`) DB를 멈춘 채 두었다. 재시작 2번을 다 쓰고 EXHAUSTED로 멈췄다.
+  8. DB가 돌아오고 30초가 지나도 EXHAUSTED·STOPPED, readiness 503, lag 1로 남았다. 앱을 재시작하자 그 이체가 처리됐다.
+  9. 최종 잔액은 96000.00/4000.00이고 거래는 4건이다. 앱 로그에 Bearer·Authorization 문자열은 0건이었다. 끝난 뒤 이 프로젝트만 `down -v`로 볼륨 5개를 지우고, 별도 이미지 태그와 worktree도 지웠다. 직접 켠 Docker Desktop도 껐다.
+- 3단계 결과는 "고치기 전에는 사람이 다시 켜야 했다"를 보여 줄 뿐이다. 모든 정지 원인이 재시작으로 풀린다는 뜻은 아니다. 계속되는 원인은 7·8단계처럼 횟수를 다 쓰고 멈춘다.
+- 문서 확인: `git diff --check` 통과. 바꾼 문서 3개(PROGRESS, DECISIONS, OPERATIONS_HEALTH)의 상대 링크·anchor 297개 중 누락 0.
+
 ## 처리 기록 키에 Kafka TopicId 추가 — 2026-12-19
 
 사용자 요청("처리 기록 키 개선")으로, 토픽이 다시 만들어지면 새 이체가 조용히 건너뛰어지던 문제를 고쳤다. 이 문제는 [한 줄 실행 확인](#한-줄-실행-추가--2026-12-19) 때 찾았다. 설계와 대안은 [설계 결정](DECISIONS.md#메시지-처리-기록-키에-kafka-topicid를-넣는다--2026-12-19)에 있다.
@@ -2675,7 +2709,7 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 - `AFTER_COMMIT` 연결과 10단계 복구 DB·Redis 통합 및 실제 JVM 재시작/타이머 복구를 검증했다. 수동 선점 commit의 실제 TCP 응답 유실도 확인했지만 모든 장애 지점을 망라하지 않는다. 11단계 Slack 구현과 합성 Alert 실발송은 완료했고 기본 비활성화는 유지한다. 13단계 이미지 파이프라인 검증은 완료했다. 14단계는 원격 앱 기동·이체/FDS·정상 재기동 보존·같은 서버의 별도 DB 복원·S3 백업 무결성을 확인했으나 인프라 보안 보완·교체/rollback·전체 종료 인수는 남아 있다.
 - 로컬 Topic 생성·반복 실행·설정 반영은 검증했지만 기존 메시지가 있는 Topic의 보존/운영 클러스터 준비를 대신하지 않는다.
 - 메시지 행 잠금 보호의 PostgreSQL 통합 검증을 완료했다. 자동 메시지 소비를 피하기 위해 `app.kafka.consumer.transfer-command.enabled` 기본값은 false로 유지하고 실제 실행 시 명시적으로 활성화한다.
-- Consumer 활성화 시 알려진 오류는 제한 재시도 또는 감사·DLT 복구 후 ACK한다. 미확인 오류·결과 불명·복구 실패는 offset을 넘기지 않고 정지한다.
+- Consumer 활성화 시 알려진 오류는 제한 재시도 또는 감사·DLT 복구 후 ACK한다. 미확인 오류·결과 불명·복구 실패는 offset을 넘기지 않고 정지한다. 2026-12-19부터는 정지 뒤 정해진 간격(기본 30초·2분·10분)으로 몇 번만 자동 재시작하고, 다 쓰면 멈춘 채 운영자를 기다린다. 외부 알림·메트릭은 없다. [기록](#정산-리스너-자동-재시작-추가--2026-12-19)
 - 12-3 readiness에 활성 Consumer 부모/자식의 누락·정지·일시정지 상태를 반영했다. 단, 컨테이너 RUNNING은 broker 연결·할당·처리 진전/lag를 증명하지 않으며 readiness 실패 자체가 API 직접 호출을 차단하지 않는다. FDS/알림 진단은 별도 info이며 비활성화는 전체 파이프라인 준비 완료가 아니다.
 - Settlement 실패는 트랜잭션 밖으로 전파해 잔액과 거래 저장을 rollback한다. 감사 Service의 별도 트랜잭션을 Consumer 실패 경로에 연결했으며, commit 결과 불명은 먼저 완료 거래를 재확인한다.
 - Settlement 트랜잭션 timeout 기본값은 10초이며 배포 환경의 DB 지연 특성에 맞춘 조정과 관측 지표는 12단계에서 보완한다.
