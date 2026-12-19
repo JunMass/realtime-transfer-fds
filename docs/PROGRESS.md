@@ -1,5 +1,29 @@
 # 진행 상태
 
+## 이미지 빌드 429 대비 — 2026-12-19
+
+사용자 요청("429 대비부터")으로, [CI 수동 실행 확인](#ci-수동-실행-확인--2026-12-19)에서 본 Maven Central 429 실패에 대비했다. 결정 근거는 [설계 결정](DECISIONS.md#이미지-빌드는-일시적-다운로드-오류만-재시도--2026-12-19), 동작 계약은 [이미지 CI](IMAGE_CI.md#일시적-다운로드-오류-재시도--2026-12-19-추가)에 있다.
+
+- **변경:** [CI](../.github/workflows/ci.yml)의 "Build local image and record identity" 단계만 바꿨다.
+  - `docker build` 출력을 `$RUNNER_TEMP/docker-build-<n>.log`에도 남긴다.
+  - 실패한 로그에 429·500~504·연결/읽기 시간 초과·연결 재설정 문구가 있으면 60초, 120초를 쉬고 다시 빌드한다(최대 3회). 그 밖의 실패는 바로 job을 실패시킨다.
+  - 몇 번째 시도에서 끝났는지 증거 artifact의 `build-attempts.txt`에 남기고, 재시도할 때는 Actions 경고를 띄운다.
+  - Dockerfile, 다른 job, 권한, 외부 Action은 바꾸지 않았다.
+- **고르지 않은 것:** 앞서 후보로 말한 BuildKit 캐시와 build job의 JAR 재사용은 Dockerfile이나 새 Action까지 바꿔야 해서 택하지 않았다. 이유는 설계 결정에 있다.
+- **확인한 것:**
+  - workflow에서 이 단계의 `run` 블록을 그대로 잘라 내 `bash -n` 문법 검사를 통과했다.
+  - 가짜 `docker`·`sleep`을 PATH 앞에 두고 Git Bash에서 8가지 경우를 돌려 모두 기대대로였다.
+    - 첫 시도 성공: 1회, 쉼 없음.
+    - 429 한 번: 2회, 60초. 429 두 번: 3회, 60·120초. 503 한 번, 읽기 시간 초과 한 번: 각각 2회, 60초.
+    - 429 세 번: 3회 뒤 실패, 60·120초.
+    - 컴파일 오류, 없는 의존성(`Could not find`): 1회 만에 실패, 쉼 없음.
+    - 성공한 경우 `image-id.txt`가 만들어지고, 모든 경우 `build-attempts.txt`가 실제 `docker build` 호출 횟수와 같았다.
+  - `git diff --check` 통과. 이 문서·IMAGE_CI·DECISIONS의 상대 링크·anchor 242개 누락 0.
+- **확인하지 못한 것:**
+  - 로컬에 YAML 파서와 actionlint가 없어 workflow 정적 검사는 하지 못했다. YAML 문법과 정상 경로(1회 성공)는 이 변경의 PR CI가 확인한다.
+  - 실제 GitHub runner에서 429가 나 재시도하는 장면은 일부러 만들 수 없어 확인하지 않았다.
+- 앱 코드와 빌드 설정은 바꾸지 않았으므로 컴파일·로컬 테스트·컨테이너 빌드는 실행하지 않았다.
+
 ## CI 수동 실행 확인 — 2026-12-19
 
 [PR 15](https://github.com/JunMass/realtime-transfer-fds/pull/15)를 main에 병합(`c76eabf`)한 뒤, 사용자 요청("커밋하고 확인")으로 `gh workflow run ci.yml --ref main`을 실행해 [주간 점검](IMAGE_CI.md#주간-점검--2026-12-19-추가) 경로를 확인했다.

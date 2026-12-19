@@ -94,14 +94,36 @@ jobs:
             exit 1
           fi
 
+      # Gradle downloads every dependency inside the Docker build, and Maven Central can answer
+      # 429 Too Many Requests (seen 2026-12-19). Retry only such transient download errors, after a
+      # pause; any other failure, such as a compile error or a missing artifact, stops at once.
       - name: Build local image and record identity
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build/image-evidence
-          docker build --platform linux/amd64 \
-            --build-arg "VCS_REF=$GITHUB_SHA" \
-            --tag "$IMAGE_REF" .
+          transient='Received status code (429|50[0-4]) from server|(Connect|Read) timed out|Connection reset'
+          max_attempts=3
+          for attempt in $(seq 1 "$max_attempts"); do
+            printf '%s\n' "$attempt" > build/image-evidence/build-attempts.txt
+            log="$RUNNER_TEMP/docker-build-$attempt.log"
+            if docker build --platform linux/amd64 \
+                --build-arg "VCS_REF=$GITHUB_SHA" \
+                --tag "$IMAGE_REF" . 2>&1 | tee "$log"; then
+              break
+            fi
+            if ! grep -qE "$transient" "$log"; then
+              echo "::error::Docker build failed on attempt $attempt without a transient download error"
+              exit 1
+            fi
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "::error::Docker build still hit transient download errors after $max_attempts attempts"
+              exit 1
+            fi
+            wait_seconds=$((attempt * 60))
+            echo "::warning::Docker build attempt $attempt hit a transient download error; retrying in ${wait_seconds}s"
+            sleep "$wait_seconds"
+          done
           docker image inspect "$IMAGE_REF" \
             --format '{{.Id}}' > build/image-evidence/image-id.txt
           printf '%s\n' "$GITHUB_SHA" > build/image-evidence/revision.txt

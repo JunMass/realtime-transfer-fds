@@ -8,7 +8,7 @@
 
 1. `build`: 기존 Java 21 `./gradlew clean build --no-daemon` 테스트를 그대로 수행한다.
 2. `demo-js`(2026-11-30 추가): Node 22로 데모 UI의 `scripts/demo-core.test.cjs`·`scripts/demo-ui.test.cjs`를 실행한다. Gradle 밖의 JS 회귀를 잡기 위한 job이며 브라우저 검사는 포함하지 않는다.
-3. `image`: `needs: [build, demo-js]`로 두 작업이 모두 성공해야 Linux amd64 앱 이미지를 빌드한다. Dockerfile 안에서는 테스트를 중복 실행하지 않는다.
+3. `image`: `needs: [build, demo-js]`로 두 작업이 모두 성공해야 Linux amd64 앱 이미지를 빌드한다. Dockerfile 안에서는 테스트를 중복 실행하지 않는다. [일시적 다운로드 오류](#일시적-다운로드-오류-재시도--2026-12-19-추가)일 때만 빌드를 다시 시도한다.
 4. runner 로컬의 `realtime-transfer-fds:sha-<GITHUB_SHA>`를 Grype로 검사한다. `docker:` source로 지정하여 같은 이름의 원격 이미지를 대신 검사하지 않는다.
 5. 성공/실패와 관계없이 생성된 검사 증거를 artifact로 14일 보관한다. 취약점/검사 오류로 실패한 job을 업로드 성공으로 통과시키지 않는다.
 
@@ -21,7 +21,18 @@
   - GitHub는 공개 저장소에 60일 동안 활동이 없으면 예약 실행을 멈춘다. 그때는 Actions 화면에서 다시 켠다.
   - 실패 알림은 GitHub 기본 설정을 따른다. 예약 실행의 알림은 cron 설정을 마지막으로 바꾼 사용자에게 간다.
   - 기반 이미지는 digest로 고정돼 있어 주간 실행이 이미지를 새로 받지는 않는다. 같은 이미지를 새 DB로 다시 검사하는 것이다.
-  - Docker 빌드가 의존성을 매번 Maven Central에서 새로 받는다. 2026-12-19 첫 수동 실행에서 `429 Too Many Requests`로 이미지 job이 한 번 실패했고, 다시 돌려 통과했다. 같은 일이 예약 실행에서 나면 코드 문제가 없어도 실패로 표시된다. 이때는 실패한 job만 다시 돌려 확인한다.
+  - Docker 빌드가 의존성을 매번 Maven Central에서 새로 받는다. 2026-12-19 첫 수동 실행에서 `429 Too Many Requests`로 이미지 job이 한 번 실패했고, 다시 돌려 통과했다. 그 뒤 [일시적 다운로드 오류 재시도](#일시적-다운로드-오류-재시도--2026-12-19-추가)를 넣었다. 세 번 모두 실패하면 여전히 실패로 표시되며, 이때는 실패한 job만 다시 돌려 확인한다.
+
+### 일시적 다운로드 오류 재시도 — 2026-12-19 추가
+
+- **무엇을:** `docker build` 출력을 로그 파일에 함께 남긴다. 빌드가 실패하고 로그에 `Received status code 429` 또는 `500`~`504`, `Connect timed out`·`Read timed out`, `Connection reset`이 있을 때만 다시 빌드한다.
+- **얼마나:** 최대 3회 빌드한다. 1회차 뒤 60초, 2회차 뒤 120초 쉰다. 앞 단계 레이어는 runner의 BuildKit 캐시에 남으므로 다시 시작하는 곳은 Gradle 단계다. 최악의 경우 기다리는 3분과 실패한 빌드 시간만큼 job이 길어진다. job 제한은 20분이고 평소 이미지 job은 2~3분이다.
+- **바로 실패하는 경우:** 컴파일 오류, 없는 의존성(`Could not find`)처럼 로그에 위 문구가 없는 실패는 재시도하지 않는다. 기다려도 결과가 같고, 진짜 문제를 늦게 알리게 되기 때문이다.
+- **기록:** 몇 번째 빌드에서 끝났는지 `build-attempts.txt`에 남기고, 재시도할 때는 Actions 화면에 경고를 띄운다.
+- **택하지 않은 방법:**
+  - **build job의 JAR 재사용:** Dockerfile은 배포 묶음과 로컬 빌드에도 쓰여 함께 바꿔야 한다. "이미지 안에서 소스로 JAR를 빌드한다"는 현재 구조도 달라진다.
+  - **BuildKit 캐시(GitHub Actions cache):** 새 외부 Action을 추가하고 SHA로 고정해야 한다. Gradle 의존성 캐시 마운트는 GitHub cache로 내보내지지 않아 효과가 제한적이다. 주간 점검이 의존성을 캐시에서 꺼내 쓰게 되는 점도 "캐시 없이 다시 확인"이라는 목적과 맞지 않는다.
+- **한계:** 오류 문구를 문자열로 찾으므로 Gradle이 메시지를 바꾸면 재시도가 일어나지 않고 이전처럼 바로 실패한다. 실패를 숨기지는 않는다. Maven Central의 요청 한도가 길게 이어지면 세 번 모두 실패할 수 있다.
 
 PR의 `GITHUB_SHA`는 기본 checkout이 사용하는 합성 merge commit일 수 있다. PR head SHA로 표시하지 않는다. 두 job은 같은 workflow revision을 사용하지만 컨테이너 안에서 JAR를 다시 빌드하므로 테스트 job의 JAR와 바이트 단위 동일성을 보증하지 않는다.
 
@@ -39,6 +50,7 @@ PR의 `GITHUB_SHA`는 기본 checkout이 사용하는 합성 merge commit일 수
 GitHub → Actions → CI 실행 → `Build and scan image`의 결과와 artifact `image-scan-<SHA>-<attempt>`를 확인한다.
 
 - `revision.txt`: 검사 대상 소스 revision.
+- `build-attempts.txt`(2026-12-19 추가): 이 job 안에서 `docker build`를 몇 번째 시도에서 마쳤는지, 실패했다면 마지막 시도 번호. artifact 이름의 `<attempt>`(GitHub의 job 재실행 번호)와 다르다.
 - `image-id.txt`: 빌드한 로컬 이미지 ID. registry에 게시하지 않았으므로 RepoDigest로 표현하지 않는다.
 - `scan-requested-at.txt`: 검사 요청 직전 UTC 시각. 완료 시각이나 취약점 DB 생성 시각이 아니다.
 - `grype.json`: 발견된 항목, 패키지 정보, scanner descriptor의 버전·DB 메타데이터를 포함한 원본 보고서. 13-5 Windows 최초 실패와 Linux 비교/패치 후 성공 보고서에서 버전·DB·이미지 식별자를 확인했다. Linux 원격 CI도 Critical/High 0을 확인했으며 Medium 73/Low 16/Negligible 3 매칭은 남아 있다.
