@@ -4,13 +4,23 @@
 
 ## 실행 흐름
 
-[기존 CI](../.github/workflows/ci.yml)의 main push/PR 조건을 유지한다.
+[기존 CI](../.github/workflows/ci.yml)는 main push/PR, [주간 점검](#주간-점검--2026-12-19-추가)과 수동 실행에서 돈다.
 
 1. `build`: 기존 Java 21 `./gradlew clean build --no-daemon` 테스트를 그대로 수행한다.
 2. `demo-js`(2026-11-30 추가): Node 22로 데모 UI의 `scripts/demo-core.test.cjs`·`scripts/demo-ui.test.cjs`를 실행한다. Gradle 밖의 JS 회귀를 잡기 위한 job이며 브라우저 검사는 포함하지 않는다.
 3. `image`: `needs: [build, demo-js]`로 두 작업이 모두 성공해야 Linux amd64 앱 이미지를 빌드한다. Dockerfile 안에서는 테스트를 중복 실행하지 않는다.
 4. runner 로컬의 `realtime-transfer-fds:sha-<GITHUB_SHA>`를 Grype로 검사한다. `docker:` source로 지정하여 같은 이름의 원격 이미지를 대신 검사하지 않는다.
 5. 성공/실패와 관계없이 생성된 검사 증거를 artifact로 14일 보관한다. 취약점/검사 오류로 실패한 job을 업로드 성공으로 통과시키지 않는다.
+
+### 주간 점검 — 2026-12-19 추가
+
+- **언제:** 매주 일요일 18:00 UTC(한국 시각 월요일 03:00)에 main의 최신 커밋으로 전체 CI를 실행한다. Actions 화면의 "Run workflow"(`workflow_dispatch`)로도 같은 실행을 할 수 있다.
+- **왜:** push/PR 실행은 Gradle 빌드 캐시를 쓴다. 입력이 같으면, 예를 들어 문서만 바꾼 PR이면 `:test`가 `FROM-CACHE`로 복원되고 테스트가 다시 돌지 않는다. 또 이미지 검사는 커밋이 있을 때만 돌아서, 커밋이 없는 동안 새로 공개된 CVE를 놓친다.
+- **무엇이 다른가:** 주간·수동 실행만 `--no-build-cache`를 붙여 모든 테스트를 실제로 실행한다. 이미지 job은 원래 `cache-db: 'false'`로 매번 최신 취약점 DB를 받으므로 그대로 둔다. Grype 예외의 `review-by` 기한 검사도 매주 돈다.
+- **한계:**
+  - GitHub는 공개 저장소에 60일 동안 활동이 없으면 예약 실행을 멈춘다. 그때는 Actions 화면에서 다시 켠다.
+  - 실패 알림은 GitHub 기본 설정을 따른다. 예약 실행의 알림은 cron 설정을 마지막으로 바꾼 사용자에게 간다.
+  - 기반 이미지는 digest로 고정돼 있어 주간 실행이 이미지를 새로 받지는 않는다. 같은 이미지를 새 DB로 다시 검사하는 것이다.
 
 PR의 `GITHUB_SHA`는 기본 checkout이 사용하는 합성 merge commit일 수 있다. PR head SHA로 표시하지 않는다. 두 job은 같은 workflow revision을 사용하지만 컨테이너 안에서 JAR를 다시 빌드하므로 테스트 job의 JAR와 바이트 단위 동일성을 보증하지 않는다.
 

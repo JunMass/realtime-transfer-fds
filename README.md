@@ -52,7 +52,7 @@ flowchart LR
 | 항목 | 결과 | 기준 |
 |---|---|---|
 | 자동 테스트 | 91개 클래스, 851개 테스트 모두 통과. PostgreSQL·Kafka·Redis는 Testcontainers의 실제 컨테이너로 검증 | 2026-12-18, 캐시 없는 로컬 `clean build` ([기록](docs/PROGRESS.md#15단계-단계-종료-검증--2026-12-18)) |
-| CI | PR과 main push마다 빌드·테스트, 데모 JavaScript 테스트, 컨테이너 이미지 빌드와 Grype HIGH/CRITICAL 검사. 입력이 같으면 Gradle 캐시 결과를 씁니다 | [GitHub Actions](https://github.com/JunMass/realtime-transfer-fds/actions/workflows/ci.yml) |
+| CI | PR과 main push마다 빌드·테스트, 데모 JavaScript 테스트, 컨테이너 이미지 빌드와 Grype HIGH/CRITICAL 검사. 입력이 같으면 Gradle 캐시 결과를 씁니다. 매주 월요일 03:00(KST)에는 캐시 없이 전체 테스트와 이미지 검사를 다시 실행합니다 | [GitHub Actions](https://github.com/JunMass/realtime-transfer-fds/actions/workflows/ci.yml) |
 | 부하·장애 | 200건 × 12회 = 2,400건 처리, 계좌별 잔액 대조 통과 | 2026-10-02, Boot 4 이관 전 측정 ([기록](docs/STAGE_12_ACCEPTANCE.md)). 운영 최대 처리량이 아님 |
 | 웹 시나리오 | 로컬 웹 → Kafka → DB 시나리오 11개 항목 통과. Claude가 내장 브라우저로 실행 | 2026-12-18 ([결과](docs/STAGE_15_MANUAL_TEST.md)) |
 | 배포 | 단일 EC2/SSM 데모에서 배포·백업·복원 검증 | 2026-10 ([기록](docs/DEPLOYMENT_ACCEPTANCE.md)). 2026-12-18 AWS 계정 정지로 지금은 접속 불가 |

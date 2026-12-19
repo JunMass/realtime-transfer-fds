@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Weekly full check even when no commit lands: every test runs again without the Gradle
+  # build cache, and the image is rescanned against the latest vulnerability DB.
+  schedule:
+    - cron: '0 18 * * 0' # Sundays 18:00 UTC = Mondays 03:00 KST
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,8 +32,12 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      # Push/PR runs keep the build cache, so unchanged inputs (docs-only changes) reuse test results.
+      # Scheduled and manual runs skip it so that the tests really execute.
       - name: Build and test
-        run: ./gradlew clean build --no-daemon
+        env:
+          BUILD_CACHE_FLAG: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--no-build-cache' || '' }}
+        run: ./gradlew clean build --no-daemon $BUILD_CACHE_FLAG
 
   # Demo UI logic runs in Node, outside Gradle, so the Java build cannot catch its regressions.
   demo-js:
