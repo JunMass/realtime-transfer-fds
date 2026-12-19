@@ -8,7 +8,7 @@
 
 1. `build`: 기존 Java 21 `./gradlew clean build --no-daemon` 테스트를 그대로 수행한다.
 2. `demo-js`(2026-11-30 추가): Node 22로 데모 UI의 `scripts/demo-core.test.cjs`·`scripts/demo-ui.test.cjs`를 실행한다. Gradle 밖의 JS 회귀를 잡기 위한 job이며 브라우저 검사는 포함하지 않는다.
-3. `image`: `needs: [build, demo-js]`로 두 작업이 모두 성공해야 Linux amd64 앱 이미지를 빌드한다. Dockerfile 안에서는 테스트를 중복 실행하지 않는다. [일시적 다운로드 오류](#일시적-다운로드-오류-재시도--2026-12-19-추가)일 때만 빌드를 다시 시도한다.
+3. `image`: `needs: [build, demo-js]`로 두 작업이 모두 성공해야 Linux amd64 앱 이미지를 빌드한다. Dockerfile 안에서는 테스트를 중복 실행하지 않는다. 2026-12-19부터는 JAR를 다시 빌드하지 않고 build job이 만든 [테스트한 JAR](#테스트한-jar-사용--2026-12-19-변경)를 넣는다.
 4. runner 로컬의 `realtime-transfer-fds:sha-<GITHUB_SHA>`를 Grype로 검사한다. `docker:` source로 지정하여 같은 이름의 원격 이미지를 대신 검사하지 않는다.
 5. 성공/실패와 관계없이 생성된 검사 증거를 artifact로 14일 보관한다. 취약점/검사 오류로 실패한 job을 업로드 성공으로 통과시키지 않는다.
 
@@ -21,21 +21,26 @@
   - GitHub는 공개 저장소에 60일 동안 활동이 없으면 예약 실행을 멈춘다. 그때는 Actions 화면에서 다시 켠다.
   - 실패 알림은 GitHub 기본 설정을 따른다. 예약 실행의 알림은 cron 설정을 마지막으로 바꾼 사용자에게 간다.
   - 기반 이미지는 digest로 고정돼 있어 주간 실행이 이미지를 새로 받지는 않는다. 같은 이미지를 새 DB로 다시 검사하는 것이다.
-  - Docker 빌드가 의존성을 매번 Maven Central에서 새로 받는다. 2026-12-19 첫 수동 실행에서 `429 Too Many Requests`로 이미지 job이 한 번 실패했고, 다시 돌려 통과했다. 그 뒤 [일시적 다운로드 오류 재시도](#일시적-다운로드-오류-재시도--2026-12-19-추가)를 넣었다. 세 번 모두 실패하면 여전히 실패로 표시되며, 이때는 실패한 job만 다시 돌려 확인한다.
+  - 2026-12-19 첫 수동 실행과 PR 18에서 Docker 빌드 안의 Gradle이 Maven Central의 `429 Too Many Requests`로 실패했다. 같은 날 [테스트한 JAR 사용](#테스트한-jar-사용--2026-12-19-변경)으로 CI의 Docker 빌드에서 Gradle을 빼서 이 원인을 없앴다. 기반 이미지 pull과 runtime의 `apt-get`은 여전히 네트워크를 쓰므로, 그쪽 일시 장애로 실패하면 실패한 job만 다시 돌려 확인한다.
+
+### 테스트한 JAR 사용 — 2026-12-19 변경
+
+- **무엇을:** build job이 `clean build`로 만든 실행 JAR(`APP_JAR`, 약 99MB)를 artifact `app-jar`로 1일 보관한다. image job은 이 JAR를 받아 `docker build --build-context builder=<폴더>`로 Dockerfile의 `builder` 단계를 대신한다. BuildKit은 이름이 같은 단계를 이 폴더로 바꾸므로, CI의 Docker 빌드에서는 Gradle이 돌지 않고 Maven Central에도 접속하지 않는다.
+- **확인:** 빌드 뒤 이미지의 `/app/app.jar`를 꺼내 받은 JAR와 SHA-256을 비교하고, 다르면 job을 실패시킨다. 일치한 값은 증거 artifact의 `app-jar.sha256`에 남긴다. artifact 다운로드도 서버의 digest와 맞지 않으면 실패한다(download-artifact v8 기본값).
+- **바뀐 보증:** 전에는 이미지 안에서 JAR를 다시 빌드해서, 테스트한 JAR와 바이트 단위로 같다고 할 수 없었다. 이제 이미지에는 같은 실행에서 테스트를 통과한 JAR가 들어간다.
+- **바뀌지 않은 것:** Dockerfile의 단계 구성은 그대로다(주석만 추가). 로컬 `docker build`와 배포 묶음은 이전처럼 소스에서 JAR를 빌드한다. runtime 단계, 검사 대상, Grype 설정도 같다.
+- **이전 방법 (같은 날 대체):** 처음에는 Docker 빌드 안의 Gradle이 429·5xx·시간 초과를 받으면 60초, 120초를 쉬고 최대 3번 다시 빌드하게 했다. PR 18에서 429가 3분 넘게 이어져 세 번 모두 실패했다(이미지 빌드 단계 01:39:32~01:43:15 UTC). 짧은 429만 덮을 수 있어 이 방법으로 바꿨고, 재시도와 `build-attempts.txt`는 지웠다.
+- **택하지 않은 방법:**
+  - **BuildKit 캐시(GitHub Actions cache):** 새 외부 Action이 필요하다. Gradle 의존성 캐시 마운트는 GitHub cache로 내보내지지 않고, 코드가 바뀌면 Gradle 단계 레이어도 다시 만들어진다.
+  - **Maven Central 미러:** Gradle 저장소 설정을 바꾸고 새 신뢰 대상을 더해야 한다. Plugin Portal 경로도 따로 바꿔야 한다.
+  - **재시도 시간 늘리기:** 한도가 얼마나 이어질지 몰라 실패 시 job만 길어진다.
+- **한계:** job 사이에 약 99MB 업로드·다운로드가 더해진다. 기반 이미지 pull과 runtime의 `apt-get`은 여전히 네트워크를 쓴다. 단계 바꾸기는 BuildKit 기능이라 고전 builder에서는 동작하지 않는다. 그때는 Docker 안에서 Gradle이 다시 돌고, 만들어진 JAR가 다르면 위 해시 비교가 실패로 알린다.
 
 ### 일시적 다운로드 오류 재시도 — 2026-12-19 추가
 
-- **무엇을:** `docker build` 출력을 로그 파일에 함께 남긴다. 빌드가 실패하고 로그에 `Received status code 429` 또는 `500`~`504`, `Connect timed out`·`Read timed out`, `Connection reset`이 있을 때만 다시 빌드한다.
-- **얼마나:** 최대 3회 빌드한다. 1회차 뒤 60초, 2회차 뒤 120초 쉰다. 앞 단계 레이어는 runner의 BuildKit 캐시에 남으므로 다시 시작하는 곳은 Gradle 단계다. 최악의 경우 기다리는 3분과 실패한 빌드 시간만큼 job이 길어진다. job 제한은 20분이고 평소 이미지 job은 2~3분이다.
-- **바로 실패하는 경우:** 컴파일 오류, 없는 의존성(`Could not find`)처럼 로그에 위 문구가 없는 실패는 재시도하지 않는다. 기다려도 결과가 같고, 진짜 문제를 늦게 알리게 되기 때문이다.
-- **기록:** 몇 번째 빌드에서 끝났는지 `build-attempts.txt`에 남기고, 재시도할 때는 Actions 화면에 경고를 띄운다.
-- **택하지 않은 방법:**
-  - **build job의 JAR 재사용:** Dockerfile은 배포 묶음과 로컬 빌드에도 쓰여 함께 바꿔야 한다. "이미지 안에서 소스로 JAR를 빌드한다"는 현재 구조도 달라진다.
-  - **BuildKit 캐시(GitHub Actions cache):** 새 외부 Action을 추가하고 SHA로 고정해야 한다. Gradle 의존성 캐시 마운트는 GitHub cache로 내보내지지 않아 효과가 제한적이다. 주간 점검이 의존성을 캐시에서 꺼내 쓰게 되는 점도 "캐시 없이 다시 확인"이라는 목적과 맞지 않는다.
-- **한계:** 오류 문구를 문자열로 찾으므로 Gradle이 메시지를 바꾸면 재시도가 일어나지 않고 이전처럼 바로 실패한다. 실패를 숨기지는 않는다. Maven Central의 요청 한도가 길게 이어지면 세 번 모두 실패할 수 있다.
-- **실제 관찰 (2026-12-19, PR 18):** GitHub runner에서 재시도가 처음 일어났다. 60초·120초 경고 뒤 세 번째 시도도 429로 실패해 job이 실패로 끝났다(이미지 빌드 단계 01:39:32~01:43:15 UTC). 이 재시도는 짧은 429만 덮을 수 있고, 몇 분씩 이어지는 요청 한도에는 효과가 없었다.
+같은 날 [테스트한 JAR 사용](#테스트한-jar-사용--2026-12-19-변경)으로 대체했다. 재시도의 내용과 대체 이유는 그 절의 "이전 방법"에 있다. 이 제목은 앞선 기록의 링크를 위해 남긴다.
 
-PR의 `GITHUB_SHA`는 기본 checkout이 사용하는 합성 merge commit일 수 있다. PR head SHA로 표시하지 않는다. 두 job은 같은 workflow revision을 사용하지만 컨테이너 안에서 JAR를 다시 빌드하므로 테스트 job의 JAR와 바이트 단위 동일성을 보증하지 않는다.
+PR의 `GITHUB_SHA`는 기본 checkout이 사용하는 합성 merge commit일 수 있다. PR head SHA로 표시하지 않는다. 2026-12-19부터 이미지에는 build job이 만든 JAR가 그대로 들어가며 image job이 SHA-256으로 확인한다. 그 전 실행의 이미지는 컨테이너 안에서 JAR를 다시 빌드했으므로 테스트 job의 JAR와 바이트 단위 동일성을 보증하지 않았다.
 
 ## 검사 정책
 
@@ -51,7 +56,7 @@ PR의 `GITHUB_SHA`는 기본 checkout이 사용하는 합성 merge commit일 수
 GitHub → Actions → CI 실행 → `Build and scan image`의 결과와 artifact `image-scan-<SHA>-<attempt>`를 확인한다.
 
 - `revision.txt`: 검사 대상 소스 revision.
-- `build-attempts.txt`(2026-12-19 추가): 이 job 안에서 `docker build`를 몇 번째 시도에서 마쳤는지, 실패했다면 마지막 시도 번호. artifact 이름의 `<attempt>`(GitHub의 job 재실행 번호)와 다르다.
+- `app-jar.sha256`(2026-12-19 추가): 이미지 안 `/app/app.jar`와 일치를 확인한 build job JAR의 SHA-256. 같은 날 잠시 있던 `build-attempts.txt`는 재시도를 지우면서 없앴다.
 - `image-id.txt`: 빌드한 로컬 이미지 ID. registry에 게시하지 않았으므로 RepoDigest로 표현하지 않는다.
 - `scan-requested-at.txt`: 검사 요청 직전 UTC 시각. 완료 시각이나 취약점 DB 생성 시각이 아니다.
 - `grype.json`: 발견된 항목, 패키지 정보, scanner descriptor의 버전·DB 메타데이터를 포함한 원본 보고서. 13-5 Windows 최초 실패와 Linux 비교/패치 후 성공 보고서에서 버전·DB·이미지 식별자를 확인했다. Linux 원격 CI도 Critical/High 0을 확인했으며 Medium 73/Low 16/Negligible 3 매칭은 남아 있다.
@@ -62,4 +67,4 @@ GitHub → Actions → CI 실행 → `Build and scan image`의 결과와 artifac
 
 `contents: read`만 사용한다. 새 image job의 checkout은 Git credential 저장을 끈다. registry login/push, packages/security-events 쓰기 권한, Slack/DB/데모 토큰과 배포 명령은 추가하지 않았다. 보고서 업로드는 실행 증거 저장이지 이미지 게시가 아니다. 2026-10-04 코드 커밋 5851f2b를 푸시해 원격 workflow를 실행·검증했다. 결과만 기록하는 후속 Markdown 커밋은 [skip ci]로 같은 전체 검사를 반복하지 않으며 검증 코드 SHA와 구분한다.
 
-공식 릴리스에서 확인한 scan/upload Action SHA와 입력을 사용했다. 체크섬을 확인한 임시 actionlint 1.7.12로 workflow YAML·GitHub 표현식·Action 입력을 검사했다(`-shellcheck= -pyflakes=`). shellcheck/pyflakes는 실행하지 않았다. 이후 13-5 최초 gate 실패를 보안 패치와 Linux 대조로 보완했고, 갱신된 DB로 Critical/High 0·exit 0을 확인했다. 이후 원격 GitHub runner에서도 전체 테스트·이미지 검사와 artifact 저장 성공을 확인했다. 기존 `.env`, 로컬 서비스와 데이터는 변경하지 않았다.
+공식 릴리스에서 확인한 scan/upload Action SHA와 입력을 사용했다. 2026-12-19에 추가한 download-artifact도 공식 v8.0.2 태그의 commit SHA로 고정했다. 같은 실행의 artifact만 받으므로 권한을 더하지 않았다. 체크섬을 확인한 임시 actionlint 1.7.12로 workflow YAML·GitHub 표현식·Action 입력을 검사했다(`-shellcheck= -pyflakes=`). shellcheck/pyflakes는 실행하지 않았다. 이후 13-5 최초 gate 실패를 보안 패치와 Linux 대조로 보완했고, 갱신된 DB로 Critical/High 0·exit 0을 확인했다. 이후 원격 GitHub runner에서도 전체 테스트·이미지 검사와 artifact 저장 성공을 확인했다. 기존 `.env`, 로컬 서비스와 데이터는 변경하지 않았다.

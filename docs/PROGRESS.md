@@ -1,5 +1,33 @@
 # 진행 상태
 
+## 이미지 빌드 429 근본 대책: 테스트한 JAR 사용 — 2026-12-19
+
+사용자 요청("429 근본 대책")으로, CI의 Docker 빌드가 Maven Central에서 의존성을 받지 않게 바꿨다. 결정 근거는 [설계 결정](DECISIONS.md#이미지-job은-build-job이-테스트한-jar를-쓴다--2026-12-19), 동작 계약은 [이미지 CI](IMAGE_CI.md#테스트한-jar-사용--2026-12-19-변경)에 있다.
+
+- **배경:** 같은 날 넣은 [재시도](#이미지-빌드-429-대비--2026-12-19)가 PR 18에서 429를 넘지 못했다. 2026-12-19(UTC) 이미지 job 13회 중 2회가 429로 실패했다. build job은 setup-gradle 캐시를 써서 이 문제를 겪지 않았다.
+- **변경 ([CI](../.github/workflows/ci.yml)):**
+  - workflow `env.APP_JAR`에 실행 JAR 이름을 둔다.
+  - **build job:** `clean build` 뒤 그 JAR를 artifact `app-jar`로 올린다(1일 보관, 압축 안 함, 재실행 때 덮어씀).
+  - **image job:** 고정한 `actions/download-artifact` v8.0.2(`9000827c…`)로 JAR를 받고, `docker build --build-context builder=<폴더>`로 Dockerfile의 builder 단계를 대신한다.
+  - **해시 대조:** 빌드 뒤 이미지의 `/app/app.jar`를 꺼내 SHA-256을 비교한다. 다르면 실패하고, 같으면 증거 artifact에 `app-jar.sha256`을 남긴다.
+  - 재시도 루프와 `build-attempts.txt`는 지웠다.
+  - [Dockerfile](../Dockerfile)은 주석 두 줄만 고쳤다. 로컬 빌드와 배포 묶음은 이전처럼 소스에서 JAR를 빌드한다.
+- **문서:**
+  - [이미지 CI](IMAGE_CI.md)에 새 절을 넣고, 흐름·주간 점검 한계·증거 목록·Action 고정 설명을 고쳤다. 앞선 기록의 링크를 위해 재시도 절 제목은 남겼다.
+  - [컨테이너 이미지](CONTAINER_IMAGE.md)에 `APP_JAR`도 함께 갱신하라고 적었다.
+  - [설계 결정](DECISIONS.md)에 새 결정을 넣고, 재시도 결정에 "같은 날 대체"를 표시했다.
+- **확인한 것:**
+  - workflow에서 잘라 낸 이미지 빌드 단계 스크립트가 `bash -n`을 통과했다.
+  - 가짜 `docker`로 두 경우를 돌렸다. 이미지 안 JAR가 같으면 통과하고 `app-jar.sha256`을 남겼다. 다르면 오류를 내고 실패했다. 두 경우 모두 `--build-context builder=…tested-builder`가 전달됐고 임시 컨테이너를 지웠다.
+  - download-artifact v8.0.2의 태그 commit SHA와 입력값을 GitHub API로 확인했다.
+  - `git diff --check` 통과. README·이 문서·IMAGE_CI·CONTAINER_IMAGE·DECISIONS의 상대 링크·anchor 300개 누락 0.
+- **확인하지 못한 것:**
+  - 로컬에 actionlint가 없고 Docker Desktop이 꺼져 있었다. 그래서 workflow 정적 검사와 실제 `docker build --build-context`는 로컬에서 실행하지 않았다.
+  - 실제 동작은 PR CI에서 확인한다. builder 단계가 돌지 않는지, artifact가 오가는지, 해시가 일치하는지, 이미지 검사가 통과하는지다.
+- **PR 18 두 번째 CI 실행:** [Kafka 공유 기록](#느린-통합-테스트의-kafka-컨테이너-공유--2026-12-19)에 넣지 못한 결과를 여기 남긴다. 기록 커밋 `750af21`의 [실행 50427357713](https://github.com/JunMass/realtime-transfer-fds/actions/runs/50427357713)이다.
+  - test 작업 구간은 4분 22초, `BUILD SUCCESSFUL in 4m 40s`로 첫 실행(4분 26초)과 비슷했다.
+  - 이미지 job은 재시도 없이 통과했다.
+
 ## 느린 통합 테스트의 Kafka 컨테이너 공유 — 2026-12-19
 
 사용자 요청("느린 테스트 개선")으로 가장 느린 `TransferCommandConsumerFailureIntegrationTest`를 고쳤다. 프로젝트 전체 점검에서 이 클래스가 전체 테스트 시간의 대부분(306.7초)을 쓴다고 본 항목의 후속이다.
