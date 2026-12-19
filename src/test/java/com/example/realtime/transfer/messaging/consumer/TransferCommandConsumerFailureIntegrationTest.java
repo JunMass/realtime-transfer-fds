@@ -134,6 +134,7 @@ class TransferCommandConsumerFailureIntegrationTest {
     @Autowired private TransferFailureRecoveryService recovery;
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private TransferMessageTransactions messageTransactions;
+    @Autowired private KafkaTopicIds topicIds;
     @MockitoSpyBean private CompletedTransferLookup completedLookup;
 
     @Test
@@ -173,7 +174,7 @@ class TransferCommandConsumerFailureIntegrationTest {
         var target = saveAccount("5000.00");
         var command = new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(), new BigDecimal("1000.00"));
         var boundary = mock(TransferMessageTransactions.class);
-        doAnswer(invocation -> { messageTransactions.prepare(invocation.getArgument(0)); return null; })
+        doAnswer(invocation -> messageTransactions.prepare(invocation.getArgument(0)))
                 .when(boundary).prepare(any());
         when(boundary.confirmCompleted(any())).thenAnswer(invocation ->
                 messageTransactions.confirmCompleted(invocation.getArgument(0)));
@@ -183,7 +184,7 @@ class TransferCommandConsumerFailureIntegrationTest {
             throw new TransactionSystemException("simulated lost commit response");
         });
         useProcessorAtConsumerBoundary(new TransferRecordProcessor(settlement, completedLookup, auditService,
-                recovery, mapper, groupId, boundary));
+                recovery, mapper, groupId, boundary, topicIds));
         producer.publish(command);
         await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
         verify(completedLookup).find(command);
@@ -333,7 +334,7 @@ class TransferCommandConsumerFailureIntegrationTest {
 
     private void useHandlerAtConsumerBoundary(TransferCommandHandler handler) {
         useProcessorAtConsumerBoundary(new TransferRecordProcessor(handler, completedLookup, auditService,
-                recovery, mapper, groupId, messageTransactions));
+                recovery, mapper, groupId, messageTransactions, topicIds));
     }
 
     private void useProcessorAtConsumerBoundary(TransferRecordProcessor testProcessor) {

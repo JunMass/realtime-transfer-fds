@@ -19,6 +19,8 @@ import java.util.UUID;
 @Table(name = "audit_log")
 public class AuditLog {
 
+    private static final String PRE_V7_TOPIC_ID = "AAAAAAAAAAAAAAAAAAAAAA";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -50,6 +52,9 @@ public class AuditLog {
 
     @Column(name = "source_topic", length = 255)
     private String sourceTopic;
+
+    @Column(name = "source_topic_id", length = 22)
+    private String sourceTopicId;
 
     @Column(name = "source_partition")
     private Integer sourcePartition;
@@ -113,12 +118,18 @@ public class AuditLog {
             String errorMessage,
             String consumerGroup,
             String sourceTopic,
+            String sourceTopicId,
             Integer sourcePartition,
             Long sourceOffset,
             Integer attemptCount
     ) {
         validateMessageText(consumerGroup, "consumerGroup");
         validateMessageText(sourceTopic, "sourceTopic");
+        // Kafka's base64 topic ID; the zero ID is kept for rows written before V7 recorded topic IDs.
+        if (sourceTopicId == null || !sourceTopicId.matches("[A-Za-z0-9_-]{22}")
+                || PRE_V7_TOPIC_ID.equals(sourceTopicId)) {
+            throw new IllegalArgumentException("sourceTopicId must be a Kafka topic ID");
+        }
         if (sourcePartition == null || sourcePartition < 0) {
             throw new IllegalArgumentException("sourcePartition must be non-null and non-negative");
         }
@@ -134,6 +145,7 @@ public class AuditLog {
         );
         auditLog.consumerGroup = consumerGroup;
         auditLog.sourceTopic = sourceTopic;
+        auditLog.sourceTopicId = sourceTopicId;
         auditLog.sourcePartition = sourcePartition;
         auditLog.sourceOffset = sourceOffset;
         auditLog.attemptCount = attemptCount;
@@ -192,6 +204,10 @@ public class AuditLog {
 
     public String getSourceTopic() {
         return sourceTopic;
+    }
+
+    public String getSourceTopicId() {
+        return sourceTopicId;
     }
 
     public Integer getSourcePartition() {

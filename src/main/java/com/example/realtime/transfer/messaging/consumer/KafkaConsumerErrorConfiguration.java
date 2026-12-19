@@ -18,7 +18,8 @@ public class KafkaConsumerErrorConfiguration {
     @Bean(name = TransferCommandConsumer.CONTAINER_FACTORY)
     ConcurrentKafkaListenerContainerFactory<Object, Object> transferCommandKafkaListenerContainerFactory(
             ConcurrentKafkaListenerContainerFactoryConfigurer configurer,
-            ConsumerFactory<Object, Object> consumerFactory
+            ConsumerFactory<Object, Object> consumerFactory,
+            KafkaTopicIds topicIds
     ) {
         ConcurrentKafkaListenerContainerFactory<Object, Object> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
@@ -35,6 +36,8 @@ public class KafkaConsumerErrorConfiguration {
         factory.getContainerProperties().setAckMode(org.springframework.kafka.listener.ContainerProperties.AckMode.MANUAL_IMMEDIATE);
         factory.getContainerProperties().setSyncCommitTimeout(Duration.ofSeconds(10));
         factory.setCommonErrorHandler(new CommonContainerStoppingErrorHandler());
+        // Ask the broker for topic IDs again after every assignment; a topic may have been recreated.
+        factory.getContainerProperties().setConsumerRebalanceListener(topicIds);
         return factory;
     }
 }

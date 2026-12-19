@@ -37,8 +37,8 @@ public class AuditLogService {
         // Reject the legacy creation path, whose message metadata is intentionally absent.
         AuditLog.recordMessage(audit.getTransfer(), audit.getRequestId(), audit.getEventType(),
                 audit.getProcessingStatus(), audit.getErrorCode(), audit.getErrorMessage(),
-                audit.getConsumerGroup(), audit.getSourceTopic(), audit.getSourcePartition(),
-                audit.getSourceOffset(), audit.getAttemptCount());
+                audit.getConsumerGroup(), audit.getSourceTopic(), audit.getSourceTopicId(),
+                audit.getSourcePartition(), audit.getSourceOffset(), audit.getAttemptCount());
         if (audit.getTransfer() != null && audit.getTransfer().getId() == null) {
             throw new IllegalArgumentException("transfer must already be persisted");
         }
@@ -46,9 +46,9 @@ public class AuditLogService {
         repository.insertMessageIfAbsent(audit);
         // A separate statement under READ_COMMITTED sees the winner of a concurrent insert.
         AuditLog stored = repository
-                .findByConsumerGroupAndSourceTopicAndSourcePartitionAndSourceOffsetAndEventType(
-                        audit.getConsumerGroup(), audit.getSourceTopic(), audit.getSourcePartition(),
-                        audit.getSourceOffset(), audit.getEventType())
+                .findMessageEvent(
+                        audit.getConsumerGroup(), audit.getSourceTopic(), audit.getSourceTopicId(),
+                        audit.getSourcePartition(), audit.getSourceOffset(), audit.getEventType())
                 .orElseThrow(() -> new IllegalStateException("Audit record missing after insert"));
         if (!sameDecision(stored, audit)) {
             throw new AuditRecordConflictException();
@@ -57,13 +57,13 @@ public class AuditLogService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true, timeout = 10)
-    public Optional<AuditLog> findMessage(String consumerGroup, String sourceTopic,
+    public Optional<AuditLog> findMessage(String consumerGroup, String sourceTopic, String sourceTopicId,
                                         Integer sourcePartition, Long sourceOffset, String eventType) {
         // Reuse the message identity contract without permitting legacy NULL identity lookups.
         AuditLog.recordMessage(null, null, eventType, "LOOKUP", null, null,
-                consumerGroup, sourceTopic, sourcePartition, sourceOffset, 1);
-        return repository.findByConsumerGroupAndSourceTopicAndSourcePartitionAndSourceOffsetAndEventType(
-                consumerGroup, sourceTopic, sourcePartition, sourceOffset, eventType);
+                consumerGroup, sourceTopic, sourceTopicId, sourcePartition, sourceOffset, 1);
+        return repository.findMessageEvent(
+                consumerGroup, sourceTopic, sourceTopicId, sourcePartition, sourceOffset, eventType);
     }
 
     private boolean sameDecision(AuditLog stored, AuditLog requested) {

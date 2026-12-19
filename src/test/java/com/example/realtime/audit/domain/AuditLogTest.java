@@ -15,6 +15,8 @@ import static org.mockito.Mockito.mock;
 
 class AuditLogTest {
 
+    private static final String TOPIC_ID = "Zn5tlfAjmGDui5eJn-Eb2g";
+
     @Test
     void createsMessageAuditWithoutTransferOrRequestId() {
         AuditLog audit = message("settlement", "transfer-command", 0, 0L, 1);
@@ -23,6 +25,7 @@ class AuditLogTest {
         assertThat(audit.getRequestId()).isNull();
         assertThat(audit.getConsumerGroup()).isEqualTo("settlement");
         assertThat(audit.getSourceTopic()).isEqualTo("transfer-command");
+        assertThat(audit.getSourceTopicId()).isEqualTo(TOPIC_ID);
         assertThat(audit.getSourcePartition()).isZero();
         assertThat(audit.getSourceOffset()).isZero();
         assertThat(audit.getAttemptCount()).isEqualTo(1);
@@ -39,7 +42,7 @@ class AuditLogTest {
         AccountTransfer transfer = mock(AccountTransfer.class);
         UUID requestId = UUID.randomUUID();
         AuditLog audit = AuditLog.recordMessage(transfer, requestId, "TRANSFER_FAILED", "FAILED",
-                null, null, "settlement", "transfer-command", 1, 42L, 3);
+                null, null, "settlement", "transfer-command", TOPIC_ID, 1, 42L, 3);
 
         assertThat(audit.getTransfer()).isSameAs(transfer);
         assertThat(audit.getRequestId()).isEqualTo(requestId);
@@ -57,6 +60,7 @@ class AuditLogTest {
         assertThat(audit.getEventType()).isEqualTo("LEGACY_EVENT");
         assertThat(audit.getConsumerGroup()).isNull();
         assertThat(audit.getSourceTopic()).isNull();
+        assertThat(audit.getSourceTopicId()).isNull();
         assertThat(audit.getSourcePartition()).isNull();
         assertThat(audit.getSourceOffset()).isNull();
         assertThat(audit.getAttemptCount()).isNull();
@@ -128,17 +132,28 @@ class AuditLogTest {
     @ValueSource(strings = {" "})
     void stillValidatesExistingRequiredFields(String value) {
         assertThatThrownBy(() -> AuditLog.recordMessage(null, null, value, "FAILED", null, null,
-                "group", "topic", 0, 0L, 1))
+                "group", "topic", TOPIC_ID, 0, 0L, 1))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("eventType must not be blank");
         assertThatThrownBy(() -> AuditLog.recordMessage(null, null, "TRANSFER_FAILED", value, null, null,
-                "group", "topic", 0, 0L, 1))
+                "group", "topic", TOPIC_ID, 0, 0L, 1))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("processingStatus must not be blank");
     }
 
     private AuditLog message(String group, String topic, Integer partition, Long offset, Integer count) {
         return AuditLog.recordMessage(null, null, "TRANSFER_FAILED", "FAILED",
-                "INVALID_MESSAGE", "Invalid message", group, topic, partition, offset, count);
+                "INVALID_MESSAGE", "Invalid message", group, topic, TOPIC_ID, partition, offset, count);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"short", "Zn5tlfAjmGDui5eJn+Eb2g", "Zn5tlfAjmGDui5eJn-Eb2gX", "AAAAAAAAAAAAAAAAAAAAAA"})
+    void rejectsAnythingButARealKafkaTopicId(String topicId) {
+        // The zero ID is what V7 gives rows written before topic IDs were recorded.
+        assertThatThrownBy(() -> AuditLog.recordMessage(null, null, "TRANSFER_FAILED", "FAILED", null, null,
+                "group", "topic", topicId, 0, 0L, 1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("sourceTopicId must be a Kafka topic ID");
     }
 }

@@ -19,7 +19,8 @@ class TransferMessageTransactionsTest {
     private final AuditLogRepository repository = mock(AuditLogRepository.class);
     private final TransferMessageTransactions service = new TransferMessageTransactions(states, audits, repository);
     private final TransferCommandHandler handler = mock(TransferCommandHandler.class);
-    private final TransferMessageIdentity id = new TransferMessageIdentity("settlement", "transfer-command", 0, 1);
+    private final TransferMessageIdentity id = new TransferMessageIdentity("settlement", "transfer-command",
+            TransferMessageStateStoreTest.TOPIC_ID, 0, 1);
     private final TransferCommand command = new TransferCommand(UUID.randomUUID(), 1L, 2L, BigDecimal.TEN);
 
     @Test void successfulSettlementFinishesOnlyAfterHandler() {
@@ -76,8 +77,8 @@ class TransferMessageTransactionsTest {
     @Test void concurrentFailureKeepsExistingDecision() {
         when(states.lock(id)).thenReturn(FAILED);
         var stored = failure();
-        when(repository.findByConsumerGroupAndSourceTopicAndSourcePartitionAndSourceOffsetAndEventType(
-                id.group(), id.topic(), id.partition(), id.offset(), "FINAL_FAILURE")).thenReturn(Optional.of(stored));
+        when(repository.findMessageEvent(
+                id.group(), id.topic(), id.topicId(), id.partition(), id.offset(), "FINAL_FAILURE")).thenReturn(Optional.of(stored));
         assertThat(service.recordFailure(failure())).containsSame(stored);
         verifyNoInteractions(audits);
         verify(states, never()).finish(any(), any());
@@ -98,6 +99,6 @@ class TransferMessageTransactionsTest {
 
     private AuditLog failure() {
         return AuditLog.recordMessage(null, command.requestId(), "FINAL_FAILURE", "FAILED", "RETRIES_EXHAUSTED",
-                "Retry attempts exhausted", id.group(), id.topic(), id.partition(), id.offset(), 3);
+                "Retry attempts exhausted", id.group(), id.topic(), id.topicId(), id.partition(), id.offset(), 3);
     }
 }
