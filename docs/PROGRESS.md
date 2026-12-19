@@ -23,7 +23,15 @@
   - `git diff --check` 통과. README·이 문서·IMAGE_CI·CONTAINER_IMAGE·DECISIONS의 상대 링크·anchor 300개 누락 0.
 - **확인하지 못한 것:**
   - 로컬에 actionlint가 없고 Docker Desktop이 꺼져 있었다. 그래서 workflow 정적 검사와 실제 `docker build --build-context`는 로컬에서 실행하지 않았다.
-  - 실제 동작은 PR CI에서 확인한다. builder 단계가 돌지 않는지, artifact가 오가는지, 해시가 일치하는지, 이미지 검사가 통과하는지다.
+  - 실제 동작은 아래 PR CI에서 확인했다.
+- **PR CI 결과 ([PR 19](https://github.com/JunMass/realtime-transfer-fds/pull/19), [실행 50428935639](https://github.com/JunMass/realtime-transfer-fds/actions/runs/50428935639)):** 3개 job이 모두 통과했다.
+  - **build:** `:test FROM-CACHE`(Gradle 코드는 바꾸지 않음). JAR 업로드 단계는 2초가 걸렸고, artifact `app-jar`는 99,182,561 bytes, 업로드 digest는 `fc66ea4d…`다.
+  - **image job JAR 받기:** 4초가 걸렸다. 받은 artifact의 digest도 `fc66ea4d…`로 같았다.
+  - **builder 단계 생략:** Docker 빌드 로그에는 `[context builder] load from client`와 `[runtime 1/4]`~`[runtime 4/4]`만 있었다. JDK 기반 이미지 pull과 `RUN ./gradlew bootJar`는 없었다. 이 job 로그에서 `gradlew`·`repo.maven.apache.org`·`plugins.gradle.org`는 0건이다.
+  - **이미지 빌드 단계:** 19초가 걸렸다. 전에는 Docker 안 Gradle 단계만 40초 안팎이었다.
+  - **해시 대조:** 증거 artifact의 `app-jar.sha256`은 `adb533fe…`다. artifact `app-jar`를 로컬로 받아 `sha256sum`으로 계산한 값과 같았다. CI 단계는 이 값이 이미지 안 `/app/app.jar`와 같을 때만 파일을 남긴다.
+  - **Grype:** HIGH/CRITICAL 0으로 통과했다(약 90초). 보고서 매칭은 Medium 113, Low 27, Negligible 3이고, DB 빌드 시각은 2026-12-18T06:20:06Z다.
+  - 429가 다시 나지 않는다는 것은 한 번의 실행으로 증명되지 않는다. 다만 이 job은 이제 Maven Central에 접속하지 않으므로 같은 원인으로는 실패할 수 없다.
 - **PR 18 두 번째 CI 실행:** [Kafka 공유 기록](#느린-통합-테스트의-kafka-컨테이너-공유--2026-12-19)에 넣지 못한 결과를 여기 남긴다. 기록 커밋 `750af21`의 [실행 50427357713](https://github.com/JunMass/realtime-transfer-fds/actions/runs/50427357713)이다.
   - test 작업 구간은 4분 22초, `BUILD SUCCESSFUL in 4m 40s`로 첫 실행(4분 26초)과 비슷했다.
   - 이미지 job은 재시도 없이 통과했다.
