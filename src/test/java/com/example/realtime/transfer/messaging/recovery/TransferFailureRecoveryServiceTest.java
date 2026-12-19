@@ -3,6 +3,7 @@ package com.example.realtime.transfer.messaging.recovery;
 import com.example.realtime.audit.domain.AuditLog;
 import com.example.realtime.audit.service.AuditLogService;
 import com.example.realtime.transfer.messaging.command.TransferCommand;
+import com.example.realtime.transfer.messaging.consumer.TransferMessageIdentity;
 import com.example.realtime.transfer.messaging.consumer.TransferMessageTransactions;
 import com.example.realtime.transfer.messaging.exception.DltPublishException;
 import com.example.realtime.transfer.messaging.producer.TransferDltErrorCode;
@@ -50,6 +51,9 @@ class TransferFailureRecoveryServiceTest {
     private static final UUID REQUEST_ID = UUID.fromString("98f9bbe1-e7fa-4fb3-bfab-a02cfc431682");
     private static final String GROUP = "settlement";
     private static final String TOPIC = "transfer-command";
+    private static final String TOPIC_ID = "Zn5tlfAjmGDui5eJn-Eb2g";
+    private static final String RECREATED_TOPIC_ID = "jZaovnNFmWr-jsXfRYg8Ig";
+    private static final TransferMessageIdentity ID = new TransferMessageIdentity(GROUP, TOPIC, TOPIC_ID, 1, 42L);
     private static final TransferDltErrorCode CODE = TransferDltErrorCode.INSUFFICIENT_BALANCE;
 
     @Mock private AuditLogService audit;
@@ -81,8 +85,8 @@ class TransferFailureRecoveryServiceTest {
         assertThat(recover()).isEqualTo(PUBLISHED_AND_RECORDED);
 
         var order = inOrder(audit, publisher);
-        order.verify(audit).findMessage(GROUP, TOPIC, 1, 42L, FINAL_FAILURE);
-        order.verify(audit).findMessage(GROUP, TOPIC, 1, 42L, DLT_PUBLISHED);
+        order.verify(audit).findMessage(GROUP, TOPIC, TOPIC_ID, 1, 42L, FINAL_FAILURE);
+        order.verify(audit).findMessage(GROUP, TOPIC, TOPIC_ID, 1, 42L, DLT_PUBLISHED);
         var failure = ArgumentCaptor.forClass(AuditLog.class);
         order.verify(audit).saveMessage(failure.capture());
         order.verify(publisher).publishCommand(original, GROUP, CODE);
@@ -107,7 +111,7 @@ class TransferFailureRecoveryServiceTest {
     void resumesPersistedDecisionWithoutReclassifyingOrResettingAttempts() {
         stored(FINAL_FAILURE, failure());
         persistSuccessfully();
-        assertThat(service.recoverCommand(original, GROUP, TransferDltErrorCode.RETRIES_EXHAUSTED, 1))
+        assertThat(service.recoverCommand(original, ID, TransferDltErrorCode.RETRIES_EXHAUSTED, 1))
                 .isEqualTo(PUBLISHED_AND_RECORDED);
         verify(publisher).publishCommand(original, GROUP, CODE);
         verify(audit, never()).saveMessage(argThat(row -> FINAL_FAILURE.equals(row.getEventType())));
@@ -126,7 +130,7 @@ class TransferFailureRecoveryServiceTest {
 
     @Test
     void orphanConfirmationIsNotSuccessfulRecovery() {
-        when(audit.findMessage(GROUP, TOPIC, 1, 42L, FINAL_FAILURE)).thenReturn(Optional.empty());
+        when(audit.findMessage(GROUP, TOPIC, TOPIC_ID, 1, 42L, FINAL_FAILURE)).thenReturn(Optional.empty());
         stored(DLT_PUBLISHED, confirmation());
         assertThatThrownBy(this::recover).isInstanceOf(IllegalStateException.class)
                 .hasMessage("DLT confirmation exists without a final failure record");
@@ -139,9 +143,9 @@ class TransferFailureRecoveryServiceTest {
     void readFailureIsNotTreatedAsAnAbsentRecord(String event) {
         var failure = new IllegalStateException("database unavailable");
         if (DLT_PUBLISHED.equals(event)) {
-            when(audit.findMessage(GROUP, TOPIC, 1, 42L, FINAL_FAILURE)).thenReturn(Optional.empty());
+            when(audit.findMessage(GROUP, TOPIC, TOPIC_ID, 1, 42L, FINAL_FAILURE)).thenReturn(Optional.empty());
         }
-        when(audit.findMessage(GROUP, TOPIC, 1, 42L, event)).thenThrow(failure);
+        when(audit.findMessage(GROUP, TOPIC, TOPIC_ID, 1, 42L, event)).thenThrow(failure);
         assertThatThrownBy(this::recover).isSameAs(failure);
         verifyNoInteractions(publisher);
         verify(audit, never()).saveMessage(any());
@@ -183,8 +187,8 @@ class TransferFailureRecoveryServiceTest {
             if (persisted.containsKey(FINAL_FAILURE)) return Optional.of(persisted.get(FINAL_FAILURE));
             return Optional.of(audit.saveMessage(call.getArgument(0)));
         }).when(transactions).recordFailure(any());
-        when(audit.findMessage(eq(GROUP), eq(TOPIC), eq(1), eq(42L), anyString()))
-                .thenAnswer(call -> Optional.ofNullable(persisted.get(call.getArgument(4))));
+        when(audit.findMessage(eq(GROUP), eq(TOPIC), eq(TOPIC_ID), eq(1), eq(42L), anyString()))
+                .thenAnswer(call -> Optional.ofNullable(persisted.get(call.getArgument(5))));
         var interruptedSave = new IllegalStateException("confirmation not persisted");
         boolean[] failConfirmationOnce = {true};
         when(audit.saveMessage(any())).thenAnswer(call -> {
@@ -199,7 +203,7 @@ class TransferFailureRecoveryServiceTest {
 
         assertThatThrownBy(this::recover).isSameAs(interruptedSave);
         assertThat(persisted).containsOnlyKeys(FINAL_FAILURE);
-        assertThat(service.recoverCommand(original, GROUP, TransferDltErrorCode.RETRIES_EXHAUSTED, 1))
+        assertThat(service.recoverCommand(original, ID, TransferDltErrorCode.RETRIES_EXHAUSTED, 1))
                 .isEqualTo(PUBLISHED_AND_RECORDED);
         assertThat(recover()).isEqualTo(ALREADY_RECORDED);
         verify(publisher, times(2)).publishCommand(original, GROUP, CODE);
@@ -208,7 +212,7 @@ class TransferFailureRecoveryServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"request", "code", "attempts", "status", "group", "offset", "event", "summary"})
+    @ValueSource(strings = {"request", "code", "attempts", "status", "group", "topicId", "offset", "event", "summary"})
     void rejectsInconsistentConfirmation(String invalidField) {
         stored(FINAL_FAILURE, failure());
         stored(DLT_PUBLISHED, AuditLog.recordMessage(null,
@@ -217,7 +221,8 @@ class TransferFailureRecoveryServiceTest {
                 invalidField.equals("status") ? "FAILED" : "SENT",
                 invalidField.equals("code") ? "UNKNOWN" : CODE.name(),
                 invalidField.equals("summary") ? "untrusted-value" : null,
-                invalidField.equals("group") ? "other" : GROUP, TOPIC, 1,
+                invalidField.equals("group") ? "other" : GROUP, TOPIC,
+                invalidField.equals("topicId") ? RECREATED_TOPIC_ID : TOPIC_ID, 1,
                 invalidField.equals("offset") ? 43L : 42L,
                 invalidField.equals("attempts") ? 1 : 3));
         assertThatThrownBy(this::recover).isInstanceOf(IllegalStateException.class)
@@ -227,14 +232,15 @@ class TransferFailureRecoveryServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"request", "code", "status", "group", "offset", "event"})
+    @ValueSource(strings = {"request", "code", "status", "group", "topicId", "offset", "event"})
     void rejectsInvalidStoredFailureBeforePublishing(String invalidField) {
         stored(FINAL_FAILURE, AuditLog.recordMessage(null,
                 invalidField.equals("request") ? UUID.randomUUID() : REQUEST_ID,
                 invalidField.equals("event") ? "OTHER_EVENT" : FINAL_FAILURE,
                 invalidField.equals("status") ? "SENT" : "FAILED",
                 invalidField.equals("code") ? "untrusted-value" : CODE.name(), "Stored summary",
-                invalidField.equals("group") ? "other" : GROUP, TOPIC, 1,
+                invalidField.equals("group") ? "other" : GROUP, TOPIC,
+                invalidField.equals("topicId") ? RECREATED_TOPIC_ID : TOPIC_ID, 1,
                 invalidField.equals("offset") ? 43L : 42L, 3));
         assertThatThrownBy(this::recover).isInstanceOf(IllegalStateException.class)
                 .hasMessageNotContaining("untrusted-value");
@@ -247,7 +253,7 @@ class TransferFailureRecoveryServiceTest {
         persistSuccessfully();
         byte[] raw = "malformed-message-with-secret".getBytes(StandardCharsets.UTF_8);
         ConsumerRecord<byte[], byte[]> record = new ConsumerRecord<>(TOPIC, 1, 42L, null, raw);
-        assertThat(service.recoverRaw(record, GROUP, TransferDltErrorCode.INVALID_MESSAGE, null, 1))
+        assertThat(service.recoverRaw(record, ID, TransferDltErrorCode.INVALID_MESSAGE, null, 1))
                 .isEqualTo(PUBLISHED_AND_RECORDED);
         verify(publisher).publishRaw(record, GROUP, TransferDltErrorCode.INVALID_MESSAGE, null);
         var rows = ArgumentCaptor.forClass(AuditLog.class);
@@ -263,7 +269,7 @@ class TransferFailureRecoveryServiceTest {
         stored(FINAL_FAILURE, failure());
         persistSuccessfully();
         ConsumerRecord<byte[], byte[]> record = new ConsumerRecord<>(TOPIC, 1, 42L, null, new byte[]{1});
-        service.recoverRaw(record, GROUP, TransferDltErrorCode.INVALID_MESSAGE, null, 1);
+        service.recoverRaw(record, ID, TransferDltErrorCode.INVALID_MESSAGE, null, 1);
         verify(publisher).publishRaw(record, GROUP, CODE, REQUEST_ID);
         verify(audit).saveMessage(argThat(row -> REQUEST_ID.equals(row.getRequestId())
                 && row.getAttemptCount() == 3));
@@ -272,9 +278,28 @@ class TransferFailureRecoveryServiceTest {
     @ParameterizedTest
     @ValueSource(ints = {0, -1})
     void invalidAttemptCountDoesNotAccessDependencies(int attempts) {
-        assertThatThrownBy(() -> service.recoverCommand(original, GROUP, CODE, attempts))
+        assertThatThrownBy(() -> service.recoverCommand(original, ID, CODE, attempts))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(audit, publisher);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"topic", "partition", "offset"})
+    void identityForAnotherRecordIsRejectedBeforeAnyLookup(String field) {
+        var other = new TransferMessageIdentity(GROUP, field.equals("topic") ? "other-topic" : TOPIC, TOPIC_ID,
+                field.equals("partition") ? 2 : 1, field.equals("offset") ? 43L : 42L);
+        assertThatThrownBy(() -> service.recoverCommand(original, other, CODE, 3))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(audit, publisher, transactions);
+    }
+
+    @Test
+    void auditsCarryTheTopicIdOfTheMessage() {
+        persistSuccessfully();
+        recover();
+        var rows = ArgumentCaptor.forClass(AuditLog.class);
+        verify(audit, times(2)).saveMessage(rows.capture());
+        assertThat(rows.getAllValues()).extracting(AuditLog::getSourceTopicId).containsOnly(TOPIC_ID);
     }
 
     @Test
@@ -305,7 +330,7 @@ class TransferFailureRecoveryServiceTest {
     }
 
     private TransferFailureRecoveryService.RecoveryResult recover() {
-        return service.recoverCommand(original, GROUP, CODE, 3);
+        return service.recoverCommand(original, ID, CODE, 3);
     }
 
     @Test
@@ -328,16 +353,16 @@ class TransferFailureRecoveryServiceTest {
 
     private AuditLog failure() {
         return AuditLog.recordMessage(null, REQUEST_ID, FINAL_FAILURE, "FAILED", CODE.name(),
-                "Previously persisted summary", GROUP, TOPIC, 1, 42L, 3);
+                "Previously persisted summary", GROUP, TOPIC, TOPIC_ID, 1, 42L, 3);
     }
 
     private AuditLog confirmation() {
         return AuditLog.recordMessage(null, REQUEST_ID, DLT_PUBLISHED, "SENT", CODE.name(),
-                null, GROUP, TOPIC, 1, 42L, 3);
+                null, GROUP, TOPIC, TOPIC_ID, 1, 42L, 3);
     }
 
     private void stored(String event, AuditLog record) {
-        when(audit.findMessage(GROUP, TOPIC, 1, 42L, event)).thenReturn(Optional.of(record));
+        when(audit.findMessage(GROUP, TOPIC, TOPIC_ID, 1, 42L, event)).thenReturn(Optional.of(record));
         if (FINAL_FAILURE.equals(event)) {
             org.mockito.Mockito.lenient().doReturn(Optional.of(record)).when(transactions)
                     .recordFailure(org.mockito.ArgumentMatchers.same(record));

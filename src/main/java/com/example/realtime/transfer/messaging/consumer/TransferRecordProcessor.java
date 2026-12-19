@@ -41,6 +41,7 @@ public class TransferRecordProcessor {
     private static final long ATTEMPT_RESERVE = Duration.ofSeconds(15).toNanos();
     private final TransferCommandHandler handler;
     private final TransferMessageTransactions transactions;
+    private final KafkaTopicIds topicIds;
     private final CompletedTransferLookup completed;
     private final AuditLogService audits;
     private final TransferFailureRecoveryService recovery;
@@ -57,32 +58,36 @@ public class TransferRecordProcessor {
 
     public TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
                                    AuditLogService audits, TransferFailureRecoveryService recovery,
-                                   JsonMapper mapper, String group, TransferMessageTransactions transactions) {
-        this(handler, completed, audits, recovery, mapper, group, transactions, ProcessingMetrics.noop());
+                                   JsonMapper mapper, String group, TransferMessageTransactions transactions,
+                                   KafkaTopicIds topicIds) {
+        this(handler, completed, audits, recovery, mapper, group, transactions, topicIds, ProcessingMetrics.noop());
     }
 
     @Autowired
     public TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
                                    AuditLogService audits, TransferFailureRecoveryService recovery,
                                    JsonMapper mapper, @Value("${spring.kafka.consumer.group-id}") String group,
-                                   TransferMessageTransactions transactions, ProcessingMetrics metrics) {
-        this(handler, completed, audits, recovery, mapper, group, transactions, System::nanoTime,
+                                   TransferMessageTransactions transactions, KafkaTopicIds topicIds,
+                                   ProcessingMetrics metrics) {
+        this(handler, completed, audits, recovery, mapper, group, transactions, topicIds, System::nanoTime,
                 duration -> TimeUnit.NANOSECONDS.sleep(duration.toNanos()), metrics);
     }
 
     TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
                             AuditLogService audits, TransferFailureRecoveryService recovery,
                             JsonMapper mapper, String group, TransferMessageTransactions transactions,
-                            LongSupplier clock, Pause pause) {
-        this(handler, completed, audits, recovery, mapper, group, transactions, clock, pause, ProcessingMetrics.noop());
+                            KafkaTopicIds topicIds, LongSupplier clock, Pause pause) {
+        this(handler, completed, audits, recovery, mapper, group, transactions, topicIds, clock, pause,
+                ProcessingMetrics.noop());
     }
 
     TransferRecordProcessor(TransferCommandHandler handler, CompletedTransferLookup completed,
                             AuditLogService audits, TransferFailureRecoveryService recovery,
                             JsonMapper mapper, String group, TransferMessageTransactions transactions,
-                            LongSupplier clock, Pause pause, ProcessingMetrics metrics) {
+                            KafkaTopicIds topicIds, LongSupplier clock, Pause pause, ProcessingMetrics metrics) {
         this.metrics = metrics;
         this.transactions = transactions;
+        this.topicIds = topicIds;
         this.handler = handler;
         this.completed = completed;
         this.audits = audits;
@@ -106,16 +111,17 @@ public class TransferRecordProcessor {
     private ProcessingMetrics.ConsumerOutcome processRecord(ConsumerRecord<byte[], byte[]> original) {
         long started = clock.getAsLong();
         checkInterruption();
-        var identity = new TransferMessageIdentity(group, original.topic(), original.partition(), original.offset());
-        transactions.prepare(identity);
-        var failure = audits.findMessage(group, original.topic(), original.partition(), original.offset(), FINAL_FAILURE);
-        var published = audits.findMessage(group, original.topic(), original.partition(), original.offset(), DLT_PUBLISHED);
+        var identity = identify(original);
+        var failure = audits.findMessage(group, original.topic(), identity.topicId(), original.partition(),
+                original.offset(), FINAL_FAILURE);
+        var published = audits.findMessage(group, original.topic(), identity.topicId(), original.partition(),
+                original.offset(), DLT_PUBLISHED);
         if (failure.isEmpty() && published.isPresent()) {
             throw new IllegalStateException("DLT confirmation exists without a final failure record");
         }
         if (failure.isPresent()) {
             // Recovery validates persisted records and freezes the original decision/count.
-            recovery.recoverRaw(original, group, TransferDltErrorCode.INVALID_MESSAGE, null, 1);
+            recovery.recoverRaw(original, identity, TransferDltErrorCode.INVALID_MESSAGE, null, 1);
             checkInterruption();
             return RECOVERY_RETURNED;
         }
@@ -130,11 +136,11 @@ public class TransferRecordProcessor {
         } catch (tools.jackson.databind.exc.InvalidDefinitionException configurationFailure) {
             throw new IllegalStateException("Transfer command decoder is misconfigured");
         } catch (JacksonException | CharacterCodingException invalid) {
-            recoverInvalid(original);
+            recoverInvalid(original, identity);
             return RECOVERY_RETURNED;
         }
         if (command == null) {
-            recoverInvalid(original);
+            recoverInvalid(original, identity);
             return RECOVERY_RETURNED;
         }
         var record = new ConsumerRecord<>(original.topic(), original.partition(), original.offset(), key, command);
@@ -160,12 +166,12 @@ public class TransferRecordProcessor {
                         }
                         continue;
                     }
-                    case RECOVER -> recovery.recoverCommand(record, group,
+                    case RECOVER -> recovery.recoverCommand(record, identity,
                             errorCode(exception), decision.failedAttempts());
                     case RECHECK_COMPLETED -> {
                         switch (completed.find(command)) {
                             case MATCH -> state = transactions.confirmCompleted(identity);
-                            case CONFLICT -> recovery.recoverCommand(record, group,
+                            case CONFLICT -> recovery.recoverCommand(record, identity,
                                     TransferDltErrorCode.REQUEST_CONFLICT, decision.failedAttempts());
                             case ABSENT -> throw new IllegalStateException("Settlement outcome remains uncertain");
                         }
@@ -178,19 +184,39 @@ public class TransferRecordProcessor {
                 }
             }
             if (state == TransferMessageStateStore.State.FAILED) {
-                if (audits.findMessage(group, original.topic(), original.partition(), original.offset(), FINAL_FAILURE).isEmpty()) {
+                if (audits.findMessage(group, original.topic(), identity.topicId(), original.partition(),
+                        original.offset(), FINAL_FAILURE).isEmpty()) {
                     throw new IllegalStateException("Failed message has no failure audit");
                 }
-                recovery.recoverRaw(original, group, TransferDltErrorCode.INVALID_MESSAGE, command.requestId(), 1);
+                recovery.recoverRaw(original, identity, TransferDltErrorCode.INVALID_MESSAGE, command.requestId(), 1);
             }
             checkInterruption();
             return state == TransferMessageStateStore.State.COMPLETED ? COMPLETED_STATE : RECOVERY_RETURNED;
         }
     }
 
-    private void recoverInvalid(ConsumerRecord<byte[], byte[]> original) {
-        recovery.recoverRaw(original, group, TransferDltErrorCode.INVALID_MESSAGE, null, 1);
+    private void recoverInvalid(ConsumerRecord<byte[], byte[]> original, TransferMessageIdentity identity) {
+        recovery.recoverRaw(original, identity, TransferDltErrorCode.INVALID_MESSAGE, null, 1);
         checkInterruption();
+    }
+
+    /**
+     * Builds the identity and makes sure the message has a state row.
+     * A row that already exists means a redelivery, or a recreated topic whose offsets match old rows.
+     * Only the broker can tell them apart, so the topic ID is asked again before the old row is trusted.
+     */
+    private TransferMessageIdentity identify(ConsumerRecord<byte[], byte[]> original) {
+        var identity = identity(original, topicIds.current(original.topic()));
+        if (transactions.prepare(identity)) return identity;
+        var latest = topicIds.refresh(original.topic());
+        if (latest.equals(identity.topicId())) return identity;
+        identity = identity(original, latest);
+        transactions.prepare(identity);
+        return identity;
+    }
+
+    private TransferMessageIdentity identity(ConsumerRecord<byte[], byte[]> original, String topicId) {
+        return new TransferMessageIdentity(group, original.topic(), topicId, original.partition(), original.offset());
     }
 
     private TransferDltErrorCode errorCode(Throwable exception) {

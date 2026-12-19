@@ -28,8 +28,9 @@ public class TransferMessageTransactions {
         this.auditRepository = auditRepository;
     }
 
+    /** Returns true when the message had no state row yet. */
     @Transactional(propagation = Propagation.REQUIRES_NEW, timeout = 10)
-    public void prepare(TransferMessageIdentity id) { states.prepare(id); }
+    public boolean prepare(TransferMessageIdentity id) { return states.prepare(id); }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED,
             timeoutString = "${app.settlement.transaction-timeout-seconds:10}")
@@ -61,8 +62,8 @@ public class TransferMessageTransactions {
         }
         var id = identity(proposed);
         var state = states.lock(id);
-        var existing = auditRepository.findByConsumerGroupAndSourceTopicAndSourcePartitionAndSourceOffsetAndEventType(
-                id.group(), id.topic(), id.partition(), id.offset(), FINAL_FAILURE);
+        var existing = auditRepository.findMessageEvent(
+                id.group(), id.topic(), id.topicId(), id.partition(), id.offset(), FINAL_FAILURE);
         if (state == COMPLETED) {
             if (existing.isPresent()) throw new IllegalStateException("Completed message has a failure audit");
             return Optional.empty();
@@ -75,6 +76,6 @@ public class TransferMessageTransactions {
 
     public static TransferMessageIdentity identity(AuditLog audit) {
         return new TransferMessageIdentity(audit.getConsumerGroup(), audit.getSourceTopic(),
-                audit.getSourcePartition(), audit.getSourceOffset());
+                audit.getSourceTopicId(), audit.getSourcePartition(), audit.getSourceOffset());
     }
 }

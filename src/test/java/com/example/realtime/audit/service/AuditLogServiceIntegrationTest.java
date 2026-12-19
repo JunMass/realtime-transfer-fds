@@ -38,6 +38,9 @@ import static org.awaitility.Awaitility.await;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class AuditLogServiceIntegrationTest {
 
+    private static final String TOPIC_ID = "Zn5tlfAjmGDui5eJn-Eb2g";
+    private static final String RECREATED_TOPIC_ID = "jZaovnNFmWr-jsXfRYg8Ig";
+
     @Autowired private AuditLogService service;
     @Autowired private AuditLogRepository repository;
     @Autowired private JdbcTemplate jdbc;
@@ -53,16 +56,16 @@ class AuditLogServiceIntegrationTest {
 
     @Test
     void storesAndFindsMessageWithoutBusinessReferences() {
-        assertThat(service.findMessage("settlement", "transfer-command", 0, 42L, "FINAL_FAILURE"))
+        assertThat(service.findMessage("settlement", "transfer-command", TOPIC_ID, 0, 42L, "FINAL_FAILURE"))
                 .isEmpty();
         AuditLog saved = service.saveMessage(message("FINAL_FAILURE", "BAD_MESSAGE", 1));
         assertThat(saved.getId()).isNotNull();
         assertThat(saved.getCreatedAt()).isNotNull();
         assertThat(saved.getRequestId()).isNull();
         assertThat(saved.getTransfer()).isNull();
-        assertThat(service.findMessage("settlement", "transfer-command", 0, 42L, "FINAL_FAILURE"))
+        assertThat(service.findMessage("settlement", "transfer-command", TOPIC_ID, 0, 42L, "FINAL_FAILURE"))
                 .get().extracting(AuditLog::getId).isEqualTo(saved.getId());
-        assertThat(service.findMessage("other-group", "transfer-command", 0, 42L, "FINAL_FAILURE"))
+        assertThat(service.findMessage("other-group", "transfer-command", TOPIC_ID, 0, 42L, "FINAL_FAILURE"))
                 .isEmpty();
     }
 
@@ -79,13 +82,13 @@ class AuditLogServiceIntegrationTest {
     void allowsFailureAndDltConfirmationForTheSameMessageAndRepeatedRequestId() {
         UUID requestId = UUID.randomUUID();
         service.saveMessage(AuditLog.recordMessage(null, requestId, "FINAL_FAILURE", "FAILED",
-                "BAD_MESSAGE", "Safe summary", "settlement", "transfer-command", 0, 42L, 1));
+                "BAD_MESSAGE", "Safe summary", "settlement", "transfer-command", TOPIC_ID, 0, 42L, 1));
         service.saveMessage(AuditLog.recordMessage(null, requestId, "DLT_PUBLISHED", "SENT",
-                null, null, "settlement", "transfer-command", 0, 42L, 1));
+                null, null, "settlement", "transfer-command", TOPIC_ID, 0, 42L, 1));
         service.saveMessage(AuditLog.recordMessage(null, requestId, "FINAL_FAILURE", "FAILED",
-                "BAD_MESSAGE", "Safe summary", "settlement", "transfer-command", 0, 43L, 1));
+                "BAD_MESSAGE", "Safe summary", "settlement", "transfer-command", TOPIC_ID, 0, 43L, 1));
         assertThat(repository.count()).isEqualTo(3);
-        assertThat(service.findMessage("settlement", "transfer-command", 0, 42L, "DLT_PUBLISHED"))
+        assertThat(service.findMessage("settlement", "transfer-command", TOPIC_ID, 0, 42L, "DLT_PUBLISHED"))
                 .get().extracting(AuditLog::getProcessingStatus).isEqualTo("SENT");
     }
 
@@ -98,7 +101,7 @@ class AuditLogServiceIntegrationTest {
                 "FINAL_FAILURE", field.equals("status") ? "OTHER" : "FAILED",
                 field.equals("code") ? "OTHER_CODE" : "BAD_MESSAGE",
                 field.equals("summary") ? "Different summary" : "Safe summary",
-                "settlement", "transfer-command", 0, 42L, field.equals("attempts") ? 2 : 1);
+                "settlement", "transfer-command", TOPIC_ID, 0, 42L, field.equals("attempts") ? 2 : 1);
         assertThatThrownBy(() -> service.saveMessage(conflict))
                 .isInstanceOf(AuditRecordConflictException.class);
         AuditLog stored = repository.findById(original.getId()).orElseThrow();
@@ -118,7 +121,7 @@ class AuditLogServiceIntegrationTest {
             status.setRollbackOnly();
         });
         assertThat(repository.count()).isEqualTo(1);
-        assertThat(service.findMessage("settlement", "transfer-command", 0, 42L, "FINAL_FAILURE"))
+        assertThat(service.findMessage("settlement", "transfer-command", TOPIC_ID, 0, 42L, "FINAL_FAILURE"))
                 .isPresent();
     }
 
@@ -126,7 +129,7 @@ class AuditLogServiceIntegrationTest {
     void foreignKeyFailureRollsBackAndIsNotMistakenForADuplicate() {
         AccountTransfer missing = entityManager.getReference(AccountTransfer.class, Long.MAX_VALUE);
         AuditLog invalid = AuditLog.recordMessage(missing, null, "FINAL_FAILURE", "FAILED", null, null,
-                "settlement", "transfer-command", 0, 42L, 1);
+                "settlement", "transfer-command", TOPIC_ID, 0, 42L, 1);
         assertThatThrownBy(() -> service.saveMessage(invalid))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(repository.count()).isZero();
@@ -216,14 +219,69 @@ class AuditLogServiceIntegrationTest {
                 """)).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update("""
                 insert into audit_log(event_type, processing_status, consumer_group, source_topic,
-                    source_partition, source_offset, attempt_count)
-                values ('FINAL_FAILURE', 'FAILED', 'settlement', 'transfer-command', 0, -1, 1)
-                """)).isInstanceOf(DataIntegrityViolationException.class);
+                    source_topic_id, source_partition, source_offset, attempt_count)
+                values ('FINAL_FAILURE', 'FAILED', 'settlement', 'transfer-command', ?, 0, -1, 1)
+                """, TOPIC_ID)).isInstanceOf(DataIntegrityViolationException.class);
         assertThat(repository.count()).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "short", "Zn5tlfAjmGDui5eJn+Eb2g"})
+    void databaseRequiresAKafkaTopicIdOnMessageAudits(String topicId) {
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into audit_log(event_type, processing_status, consumer_group, source_topic,
+                    source_partition, source_offset, attempt_count)
+                values ('FINAL_FAILURE', 'FAILED', 'settlement', 'transfer-command', 0, 42, 1)
+                """)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into audit_log(event_type, processing_status, consumer_group, source_topic,
+                    source_topic_id, source_partition, source_offset, attempt_count)
+                values ('FINAL_FAILURE', 'FAILED', 'settlement', 'transfer-command', ?, 0, 42, 1)
+                """, topicId)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into audit_log(event_type, processing_status, source_topic_id) values ('OTHER', 'FAILED', ?)
+                """, TOPIC_ID)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(repository.count()).isZero();
+    }
+
+    @Test
+    void recreatedTopicKeepsItsOwnAuditsForTheSameCoordinates() {
+        AuditLog old = service.saveMessage(message("FINAL_FAILURE", "BAD_MESSAGE", 1));
+        AuditLog recreated = service.saveMessage(AuditLog.recordMessage(null, null, "FINAL_FAILURE", "FAILED",
+                "OTHER_CODE", "Safe summary", "settlement", "transfer-command", RECREATED_TOPIC_ID, 0, 42L, 1));
+        assertThat(recreated.getId()).isNotEqualTo(old.getId());
+        assertThat(service.findMessage("settlement", "transfer-command", TOPIC_ID, 0, 42L, "FINAL_FAILURE"))
+                .get().extracting(AuditLog::getErrorCode).isEqualTo("BAD_MESSAGE");
+        assertThat(service.findMessage("settlement", "transfer-command", RECREATED_TOPIC_ID, 0, 42L, "FINAL_FAILURE"))
+                .get().extracting(AuditLog::getErrorCode).isEqualTo("OTHER_CODE");
+        assertThat(repository.count()).isEqualTo(2);
+    }
+
+    @Test
+    void v7GivesOldMessageAuditsTheReservedTopicIdAndLeavesOtherRowsAlone() {
+        // Isolated schema in the disposable Testcontainer, never the local development database.
+        String schema = "audit_v7_" + UUID.randomUUID().toString().replace("-", "");
+        Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)
+                .target("6").load().migrate();
+        jdbc.update("insert into " + schema + ".audit_log(event_type, processing_status) values ('LEGACY', 'FAILED')");
+        jdbc.update("insert into " + schema + ".audit_log(event_type, processing_status, consumer_group, source_topic,"
+                + " source_partition, source_offset, attempt_count)"
+                + " values ('FINAL_FAILURE', 'FAILED', 'settlement', 'transfer-command', 0, 42, 1)");
+        Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema).load().migrate();
+        assertThat(jdbc.queryForObject("select source_topic_id from " + schema
+                + ".audit_log where event_type='FINAL_FAILURE'", String.class)).isEqualTo("AAAAAAAAAAAAAAAAAAAAAA");
+        assertThat(jdbc.queryForObject("select count(*) from " + schema
+                + ".audit_log where event_type='LEGACY' and source_topic_id is null", Integer.class)).isEqualTo(1);
+        // A message from the live topic at the same coordinates is a different message.
+        jdbc.update("insert into " + schema + ".audit_log(event_type, processing_status, consumer_group, source_topic,"
+                + " source_topic_id, source_partition, source_offset, attempt_count)"
+                + " values ('FINAL_FAILURE', 'FAILED', 'settlement', 'transfer-command', ?, 0, 42, 1)", TOPIC_ID);
+        assertThat(jdbc.queryForObject("select count(*) from " + schema
+                + ".audit_log where source_offset = 42", Integer.class)).isEqualTo(2);
     }
 
     private AuditLog message(String event, String code, int attempts) {
         return AuditLog.recordMessage(null, null, event, "FAILED", code, "Safe summary",
-                "settlement", "transfer-command", 0, 42L, attempts);
+                "settlement", "transfer-command", TOPIC_ID, 0, 42L, attempts);
     }
 }
