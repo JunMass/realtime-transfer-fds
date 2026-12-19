@@ -200,14 +200,14 @@ text('Kafka 복원 디렉터리 root/700으로 UID 1000이 meta.properties를 �
      '격리 대상 경로·소유권을 확인하고 권한을 바로잡은 뒤 저장소와 기준 데이터를 확인했다.', 48, 675, 499, 9.5)
 footer(5, 'docs/STAGE_12_ACCEPTANCE.md · docs/BOOT_4_MIGRATION.md · docs/DEMO_UI.md · docs/STAGE_14_STATUS.md')
 
-# 6. Real local demo screens (2026-12-18 capture, synthetic data, token not on screen).
-page(6, 'DEMO SCREENS', '로컬 데모 화면', '2026-12-18 로컬 실행 캡처 · 합성 데이터 · 토큰은 연결 후 입력 칸에서 지워져 화면에 없다')
+# 6. Real local demo screens (2026-12-18 capture; 04 recaptured 2026-12-19 by lookup; token not on screen).
+page(6, 'DEMO SCREENS', '로컬 데모 화면', '2026-12-18 로컬 실행 캡처(③은 12-19에 같은 요청 다시 조회) · 합성 데이터 · 토큰은 화면에 없다')
 top = text('① 정상 이체 — 거래 13: 이체 완료 · FDS 평가 완료 · 탐지 경고 0건', 48, 156, 499, 9.5, NAVY, True)
 top = shot('02-transfer-completed.png', 48, top+5, 499, (262, 1236, 1408, 1580))
 top = text('② 같은 요청 재전송 — "중복 요청이 접수됐습니다". 결과는 같은 거래 ID 13, 잔액 A 98,000 / B 2,000 그대로', 48, top+12, 499, 9.5, NAVY, True)
 top = shot('03-duplicate-request.png', 48, top+5, 499, (262, 340, 1408, 516))
-top = text('③ 잔액 부족 — 거래 미확정, INSUFFICIENT_BALANCE. 자동 재시도 없이 실패 기록과 DLT로 처리', 48, top+12, 499, 9.5, NAVY, True)
-top = shot('04-insufficient-balance.png', 48, top+5, 499, (24, 140, 1132, 345))
+top = text('③ 잔액 부족 — 이체 안 됨 · 잔액 부족. 잔액은 그대로이고, 자동 재시도 없이 실패 기록과 DLT로 처리', 48, top+12, 499, 9.5, NAVY, True)
+top = shot('04-insufficient-balance.png', 48, top+5, 499, (24, 140, 1132, 368))
 top = text('④ FDS 경고 — 거래 6, 탐지 경고 1건. 결과 API에는 규칙 코드가 없어 HIGH_FREQUENCY는 DB로 확인', 48, top+12, 499, 9.5, NAVY, True)
 shot('05-fds-high-frequency.png', 48, top+5, 499, (24, 140, 1132, 345))
 footer(6, 'docs/STAGE_15_MANUAL_TEST.md (화면 캡처) · docs/images/stage15/ · docs/DEMO_UI.md')
