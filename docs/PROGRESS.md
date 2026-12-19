@@ -1,5 +1,36 @@
 # 진행 상태
 
+## 개발용 Kafka 데이터를 볼륨으로 옮김 — 2026-12-19
+
+사용자 요청("Kafka 문제 고치기")으로, [한 줄 실행](#한-줄-실행-추가--2026-12-19)을 확인하다 찾은 개발용 `docker-compose.yml`의 Kafka 문제를 고쳤다.
+
+**문제**
+- `KAFKA_LOG_DIRS`가 없어서 Kafka가 데이터를 컨테이너 안 `/tmp/kafka-logs`에 썼다.
+- 붙여 둔 `kafka-data` 볼륨(`/tmp/kraft-combined-logs`)은 2026-08-10에 만들어진 뒤 비어 있었다. 이미지에 없는 경로라 root 소유로 생겨서 Kafka가 쓸 수도 없었다.
+
+**선택:** 기존 데이터를 볼륨으로 옮겼다. 버리고 새로 시작하지 않은 이유는 이렇다. DB의 `transfer_message_state`에는 offset 0~9, 0~5의 처리 기록이 남아 있다. Kafka만 새로 시작하면 새 메시지가 같은 offset을 받아 처리되지 않는다. 빠른 시작 시험에서 실제로 확인한 현상이다. 이유는 [설계 결정](DECISIONS.md#개발용-kafka-데이터는-버리지-않고-볼륨으로-옮긴다--2026-12-19)에 있다.
+
+**바꾼 것:** `docker-compose.yml`의 kafka 서비스에 `KAFKA_LOG_DIRS=/var/lib/kafka/data`를 넣고, `kafka-data` 볼륨을 그 경로로 옮겼다. 이 경로는 이미지가 Kafka 사용자(uid 1000) 소유로 만들어 둔 곳이다.
+
+**옮긴 순서와 확인 (Docker Desktop 29.6.2)**
+1. **옮기기 전 상태 기록:** 정지해 있던 개발용 Kafka와 PostgreSQL만 켰다. 앱은 켜지 않았다. 읽기 전용 명령으로 다음을 기록했다.
+   - 클러스터 ID `5L6g3nShT-eMCtK--X86sw`, 두 토픽의 TopicId·파티션·보존 설정.
+   - 메시지 offset: `transfer-command` 파티션 0은 10, 파티션 2는 6이고, DLT 파티션 0은 1.
+   - `settlement` 그룹 커밋 offset 10·6(lag 0). DB 처리 기록의 최대 offset 9·5, 행 수 10·6.
+   - `Initialize-KafkaTopics.ps1 -CheckOnly`는 통과했다.
+2. **백업:** Kafka를 정상 종료한 뒤(`docker stop --timeout 60`) `docker cp`로 `/tmp/kafka-logs`를 받았다.
+   - 위치: `realtime-transfer-fds-cache/kafka-migration-20261219/kafka-logs.tar`. 4.4MB, 363개 항목, 모두 1000:1000 소유. SHA-256 파일과 옮기기 전 상태 기록을 같은 폴더에 두었다.
+3. **볼륨 채우기:** 일회용 컨테이너에서 백업 SHA-256을 확인했다. 대상 볼륨이 비어 있지 않으면 멈추도록 했다. 그 뒤 압축을 풀어 `cp -a`로 복사했다. 363개 모두 1000:1000이다.
+4. **Kafka만 재생성:** `docker compose up -d --wait kafka`. 새 컨테이너에는 `/tmp/kafka-logs`가 없고, Kafka는 "already formatted"로 기존 데이터를 그대로 열었다. 1의 기록과 `diff`가 완전히 같았다. 클러스터 ID, TopicId, 설정, offset, 그룹 offset, DB 처리 기록 모두 같다. `-CheckOnly`도 통과했다.
+5. **예전에 데이터가 사라지던 경우 재현:** `docker compose up -d --force-recreate --wait kafka`로 컨테이너를 새로 만들었다(ID `f676242333c2`→`6eaa642732bf`). 그 뒤에도 1의 기록과 같았다.
+6. **원래 상태로 되돌림:** Kafka와 PostgreSQL을 `docker compose stop`으로 다시 정지했다. `down`은 쓰지 않았다. 볼륨 목록은 오늘 아침 기준선과 같다. Docker Desktop은 다시 껐다.
+
+**남은 것**
+- 예전 Kafka 컨테이너가 `/var/lib/kafka/data`에 붙이던 익명 볼륨(`21843a2a7c1e…`)이 이제 어느 컨테이너에도 붙어 있지 않다. 비어 있음을 확인했다. 지우지 않았다.
+- 백업 tar는 확인용으로 남겼다.
+- 앱을 켜서 새 이체가 이어지는 offset으로 처리되는지는 이번에 확인하지 않았다. offset과 처리 기록이 그대로이므로, 다음 메시지는 파티션 0이면 offset 10, 파티션 2면 6을 받는다.
+- 코드 변경이 없어 컴파일·테스트는 실행하지 않았다.
+
 ## 한 줄 실행 추가 — 2026-12-19
 
 사용자 요청("한 줄 실행")으로, Docker만 있으면 웹 데모를 한 명령으로 띄우는 [빠른 시작](QUICKSTART.md)을 만들었다. 선택 이유와 대안은 [설계 결정](DECISIONS.md#한-줄-실행은-따로-떨어진-compose-프로젝트로--2026-12-19)에 있다.
@@ -75,7 +106,7 @@
   - 끝난 뒤 Docker Desktop은 다시 껐다.
 - 고친 설정(tmpfs 포함)으로 빈 볼륨에서 시작하는 첫 실행은 다시 돌리지 않았다. tmpfs를 넣은 뒤에는 기존 볼륨으로 재시작 한 바퀴만 확인했다.
 - 이미지 `realtime-transfer-fds:quickstart`(596MB)는 다음 실행의 캐시로 남겼다.
-- 개발용 `docker-compose.yml`의 Kafka에도 위 1과 같은 문제가 있다. 이번에는 바꾸지 않았다. [알려진 제약](#알려진-제약)에 적었다.
+- 개발용 `docker-compose.yml`의 Kafka에도 위 1과 같은 문제가 있었다. 같은 날 데이터를 옮겨 고쳤다([기록](#개발용-kafka-데이터를-볼륨으로-옮김--2026-12-19)).
 - 단위 테스트와 Gradle 빌드는 다시 실행하지 않았다. 앱 코드를 바꾸지 않았기 때문이다.
 
 ## 작은 정리: 오래된 개요 수치와 컴파일 경고 — 2026-12-19
@@ -2479,8 +2510,5 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 - Settlement 트랜잭션 timeout 기본값은 10초이며 배포 환경의 DB 지연 특성에 맞춘 조정과 관측 지표는 12단계에서 보완한다.
 - 120초는 처리 목표 예산이지 강제 취소 SLA가 아니다. 감사 표식만으로 이미 진행 중인 다른 실행을 취소하거나 DB/Kafka 원자성을 보장하지 않는다.
 - 10-5의 조회 HTTP 계약과 12-2의 READER/OPERATOR 역할 제어를 구현했다. 완료 거래와 메시지 단위 실패(UNKNOWN)를 구분하며 404를 이체 실패로 해석하지 않는다. 합성 데이터 전체 조회 권한이지 고객 계좌 소유권 보호가 아니다. 역할 토큰 만료/개인별 회수는 없으며 원격 TLS/접근 제한은 미검증이다.
-- 개발용 `docker-compose.yml`의 Kafka는 `KAFKA_LOG_DIRS`가 없어 데이터를 컨테이너 안 `/tmp/kafka-logs`에 쓴다(2026-12-19 `docker diff`로 확인).
-  - 붙여 둔 `kafka-data` 볼륨(`/tmp/kraft-combined-logs`)은 쓰이지 않는다.
-  - `stop`/`start`로는 데이터가 남는다. 그러나 `docker compose down`이나 컨테이너 재생성 때는 토픽·DLT 메시지·consumer offset이 사라진다. 그러면 DB의 메시지 처리 기록과 offset이 겹쳐서, 새 이체가 처리되지 않을 수 있다.
-  - 고치려면 기존 컨테이너 안의 데이터를 옮기는 절차가 필요하다. 그래서 사용자가 결정하기 전까지 바꾸지 않는다. [빠른 시작](QUICKSTART.md)은 고친 설정을 쓴다.
+- 메시지 처리 기록(`transfer_message_state`)은 Kafka 위치(그룹·토픽·파티션·offset)를 키로 쓴다. 그래서 DB를 두고 Kafka 데이터만 지우거나 토픽을 다시 만들면 offset이 겹쳐 새 메시지가 처리되지 않는다. 개발용·빠른 시작 Compose는 2026-12-19부터 Kafka 데이터를 볼륨(`/var/lib/kafka/data`)에 둔다. [옮긴 기록](#개발용-kafka-데이터를-볼륨으로-옮김--2026-12-19)
 - Testcontainers Kafka는 현재 Confluent Platform 7.6.1 이미지를, 로컬 Compose는 Apache Kafka 3.9.0 KRaft 이미지를 사용하므로 배포 이미지 자체의 완전한 동등성은 보장하지 않는다.
