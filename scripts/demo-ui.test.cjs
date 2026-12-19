@@ -125,3 +125,20 @@ test('the newest lookup still updates the screen when responses arrive in order'
   await lookups.done;
   assert.deepEqual(shownAccount(ui), { balance: '900', stale: false });
 });
+
+test('an insufficient balance result shows the reason, not an unconfirmed transfer', async () => {
+  const ui = await connected();
+  const id = 'fd500015-0021-4000-8000-000000000009';
+  ui.byId('request-id').value = id;
+  ui.submit('result-form');
+  await settle();
+  reply(ui.take('/api/transfers/requests/' + id), 200, { requestId: id, transferId: null, transferStatus: 'UNKNOWN',
+    fds: null, alertCount: null, messageFailure: { scope: 'MESSAGE', code: 'INSUFFICIENT_BALANCE' } });
+  await settle();
+  assert.equal(ui.byId('transfer-status').textContent, '이체 안 됨 · 잔액 부족');
+  assert.equal(ui.byId('flow-transfer-text').textContent, '이체 안 됨 · 잔액 부족');
+  assert.equal(ui.byId('flow-transfer').className, 'warn');
+  assert.equal(ui.byId('transfer-id').textContent, '—');
+  assert.match(ui.byId('result-explanation').textContent, /^출금 계좌의 잔액이 부족해 이체하지 않았습니다\./);
+  assert.equal(ui.byId('poll-label').textContent, '현재 결과 확인');
+});

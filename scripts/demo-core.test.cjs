@@ -68,10 +68,33 @@ test('per-key request order lets only the most recently started request update t
   assert.ok(fresh > newer, 'tickets must not repeat after a reset');
   assert.equal(order.isLatest('1', newer), false);
 });
-test('message failure stays request-unknown and mismatched responses are rejected', () => {
+test('insufficient balance reads as not transferred while the request stays unknown', () => {
   const view = core.result({ requestId: uuid, transferStatus: 'UNKNOWN',
     messageFailure: { scope: 'MESSAGE', code: 'INSUFFICIENT_BALANCE' } }, uuid);
-  assert.equal(view.transfer, '거래 미확정');
-  assert.match(view.explanation, /영구 실패를 확정하는 응답은 아닙니다/);
+  assert.equal(view.transfer, '이체 안 됨 · 잔액 부족');
+  assert.equal(view.done, true);
+  assert.equal(view.fdsState, 'UNKNOWN');
+  assert.match(view.explanation, /^출금 계좌의 잔액이 부족해 이체하지 않았습니다\./);
+  assert.match(view.explanation, /잔액은 바뀌지 않았고/);
+  assert.match(view.explanation, /더 이상 자동으로 재시도하지 않습니다/);
+  assert.match(view.explanation, /\(INSUFFICIENT_BALANCE\)/);
+  assert.match(view.explanation, /같은 requestId로 다시 보낸 요청의 결과까지 정하지는 않습니다/);
+});
+test('every allow-listed message failure code has its own reason', () => {
+  const reasons = { INSUFFICIENT_BALANCE: '잔액 부족', ACCOUNT_NOT_FOUND: '계좌 없음',
+    BALANCE_LIMIT_EXCEEDED: '잔액 한도 초과', REQUEST_CONFLICT: '요청 충돌', INVALID_MESSAGE: '잘못된 요청',
+    RETRIES_EXHAUSTED: '재시도 소진' };
+  for (const [code, reason] of Object.entries(reasons)) {
+    const view = core.result({ requestId: uuid, transferStatus: 'UNKNOWN', messageFailure: { scope: 'MESSAGE', code } }, uuid);
+    assert.equal(view.transfer, `이체 안 됨 · ${reason}`, code);
+    assert.ok(view.explanation.includes(`(${code})`), code);
+  }
+});
+test('generic or unexpected failure codes keep the cautious wording and mismatched responses are rejected', () => {
+  for (const code of ['MESSAGE_PROCESSING_FAILED', undefined, 'constructor', '__proto__', 'toString']) {
+    const view = core.result({ requestId: uuid, transferStatus: 'UNKNOWN', messageFailure: { scope: 'MESSAGE', code } }, uuid);
+    assert.equal(view.transfer, '처리 실패 기록', String(code));
+    assert.match(view.explanation, /영구 실패를 확정하는 응답은 아닙니다/);
+  }
   assert.throws(() => core.result({ requestId: uuid.replace(/1$/, '2') }, uuid));
 });
