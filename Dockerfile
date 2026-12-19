@@ -30,7 +30,8 @@ LABEL org.opencontainers.image.title="realtime-transfer-fds" \
       org.opencontainers.image.revision="${VCS_REF}"
 
 WORKDIR /app
-# Keep this path aligned with settings.gradle and build.gradle version.
+# Keep this path aligned with settings.gradle, build.gradle version and APP_JAR in .github/workflows/ci.yml.
+# CI replaces the builder stage with the tested JAR (docker build --build-context builder=...).
 COPY --from=builder --chmod=0444 /workspace/build/libs/realtime-transfer-fds-0.0.1-SNAPSHOT.jar /app/app.jar
 
 # Connection details and credentials must be provided at runtime.

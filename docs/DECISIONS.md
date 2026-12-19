@@ -1,6 +1,25 @@
 # 설계 결정
 
+## 이미지 job은 build job이 테스트한 JAR를 쓴다 — 2026-12-19
+
+같은 날 넣은 [재시도](#이미지-빌드는-일시적-다운로드-오류만-재시도--2026-12-19)가 PR 18에서 통하지 않았다. Docker 빌드 안의 Gradle이 Maven Central에서 429를 받았고, 한도가 3분 넘게 이어져 60초·120초 쉬고 다시 해도 세 번 모두 실패했다. 2026-12-19(UTC) 이미지 job 13회 중 2회가 이렇게 실패했다. build job은 setup-gradle 캐시를 써서 같은 문제를 겪지 않았다.
+
+**선택:** build job이 `clean build`로 만든 실행 JAR를 artifact로 넘기고, image job은 `docker build --build-context builder=<JAR가 든 폴더>`로 Dockerfile의 builder 단계를 대신한다. CI의 Docker 빌드에서 Gradle이 돌지 않으므로 Maven Central에 접속하지 않는다. 이미지 안 `/app/app.jar`의 SHA-256이 받은 JAR와 다르면 실패한다. 재시도는 지웠다. 세부 계약은 [이미지 CI](IMAGE_CI.md#테스트한-jar-사용--2026-12-19-변경)에 있다.
+
+앞서 이 방법을 택하지 않은 이유는 "Dockerfile은 배포 묶음과 로컬 빌드에도 쓰여 함께 바꿔야 한다"였다. `--build-context`로 단계만 바꾸면 Dockerfile의 단계 구성은 그대로 둘 수 있어 이 이유가 사라졌다. 이미지에 테스트를 통과한 바로 그 JAR가 들어가는 장점도 생겼다. 전에는 이미지 안에서 JAR를 다시 빌드해 바이트 단위 동일성을 보증하지 못했다.
+
+검토한 대안:
+
+- **재시도 시간을 늘리기:** 한도가 얼마나 이어질지 알 수 없고, 실패할 때 job만 길어진다.
+- **BuildKit 캐시(GitHub Actions cache):** 새 외부 Action이 필요하다. 의존성 캐시 마운트는 GitHub cache로 내보내지지 않고, 코드가 바뀌면 Gradle 단계 레이어도 다시 만들어진다.
+- **Maven Central 미러:** Gradle 저장소와 Plugin Portal 경로 설정을 바꾸고 새 신뢰 대상을 더한다.
+- **image job에서 setup-gradle로 JAR 다시 빌드:** Gradle 캐시를 job별로 따로 관리하게 되고, 캐시가 없을 때는 여전히 Maven Central에서 받는다.
+
+한계: job 사이에 약 99MB의 업로드·다운로드가 더해진다(보관 1일). 기반 이미지 pull과 runtime의 `apt-get`은 여전히 네트워크를 쓴다. 단계 바꾸기는 BuildKit 기능이다. 로컬 `docker build`와 배포 묶음은 이전처럼 소스에서 빌드하므로 CI 이미지와 만드는 경로가 다르다.
+
 ## 이미지 빌드는 일시적 다운로드 오류만 재시도 — 2026-12-19
+
+> 같은 날 [이미지 job은 build job이 테스트한 JAR를 쓴다](#이미지-job은-build-job이-테스트한-jar를-쓴다--2026-12-19)로 대체했다. 아래는 당시 결정 기록이다.
 
 2026-12-19 주간 점검의 첫 수동 실행에서, Docker 빌드 안의 `./gradlew bootJar`가 Maven Central의 `429 Too Many Requests`로 33초 만에 실패했다. 같은 job을 다시 돌리자 통과했다. 코드 문제가 없어도 예약 실행이 실패 알림을 보낼 수 있다.
 

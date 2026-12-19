@@ -61,7 +61,7 @@ Consumer/FDS/알림/운영 CLI의 기본 비활성화를 그대로 둔다. 인�
 
 ## 13-2 작성 결과와 확인 범위
 
-- [Dockerfile](../Dockerfile): JDK builder의 `bootJar --no-daemon` → JRE runtime. 정확한 현재 executable JAR 경로를 사용하며 버전/프로젝트 이름 변경 때 COPY 경로도 갱신해야 한다. root 소유 JAR는 0444, 실행 UID/GID는 10001:10001이다. exec ENTRYPOINT로 Java를 시작한다.
+- [Dockerfile](../Dockerfile): JDK builder의 `bootJar --no-daemon` → JRE runtime. 정확한 현재 executable JAR 경로를 사용하며 버전/프로젝트 이름 변경 때 COPY 경로도 갱신해야 한다. 2026-12-19부터 CI는 builder 단계를 테스트한 JAR로 바꿔 쓴다([이미지 CI](IMAGE_CI.md#테스트한-jar-사용--2026-12-19-변경)). 이때는 `.github/workflows/ci.yml`의 `APP_JAR`도 함께 갱신한다. root 소유 JAR는 0444, 실행 UID/GID는 10001:10001이다. exec ENTRYPOINT로 Java를 시작한다.
 - [.dockerignore](../.dockerignore): 기본 전체 제외 후 Wrapper·Gradle 설정·`src/main/java`·`src/main/resources`만 허용한다. 허용 디렉터리 안의 `.env`/인증서 개인키/로그·덤프도 추가 제외한다. 파일에 하드코딩한 비밀까지 탐지하는 기능은 아니므로 소스 리뷰는 필요하다.
 - runtime 기본 프로필은 `prod`, revision label 기본값은 `local-dirty`다. 실제 접속 정보/해시는 runtime에서 주입해야 한다. `EXPOSE 8080`은 호스트 포트 공개 명령이 아니다. 실행 설정은 13-3에서 제공한다.
 - 공식 registry의 manifest/config만 읽어 아래 index digest와 Linux amd64 지원을 확인했다. 두 이미지의 config 메타데이터는 `JAVA_VERSION=jdk-21.0.12.1+1`이다. 이미지를 pull하거나 실행해서 확인한 결과는 아니다. [공식 Temurin 이미지 목록](https://raw.githubusercontent.com/docker-library/official-images/master/library/eclipse-temurin)을 참고했다.
