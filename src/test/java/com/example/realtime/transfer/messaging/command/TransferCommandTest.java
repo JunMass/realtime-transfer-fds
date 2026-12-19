@@ -8,7 +8,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
 import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
-import org.springframework.kafka.support.serializer.SerializationUtils;
+import org.springframework.kafka.support.KafkaUtils;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import java.nio.charset.StandardCharsets;
 
@@ -184,7 +184,7 @@ class TransferCommandTest {
                 var headers = new RecordHeaders();
                 assertThat(deserializer.deserialize("transfer-command", headers, json.getBytes(StandardCharsets.UTF_8)))
                         .isNull();
-                assertThat(headers.lastHeader(SerializationUtils.VALUE_DESERIALIZER_EXCEPTION_HEADER)).isNotNull();
+                assertThat(headers.lastHeader(KafkaUtils.VALUE_DESERIALIZER_EXCEPTION_HEADER)).isNotNull();
             }
         }
     }
