@@ -127,18 +127,19 @@ DB는 계좌 11개·잔액 합계 10,300,000원·거래 12건·경고 3건·메�
 - **토큰:** OPERATOR 토큰은 스크립트가 로컬 토큰 파일에서 읽어 페이지에 넘겼다. 연결하면 화면이 입력 칸을 비우므로 캡처에는 토큰이 보이지 않는다. 저장한 이미지는 모두 열어 비밀값이 없는지 확인했다.
 - **새로 만든 데이터:** 중복 방어 화면을 찍으려고 A(1)→B(2) 1,000원을 새로 보냈다. 거래 13(`6078d155-ca5f-4c47-ad32-705471e7632f`)이 이체·FDS `COMPLETED`, 경고 0으로 끝났다. 같은 요청을 한 번 더 보내 같은 거래 ID 13과 A 98,000 / B 2,000 유지를 확인했다. 캡처 뒤 DB는 거래 13건·경고 3건·메시지 처리 기록 16건, 계좌 잔액 합계 10,300,000원이다.
 - **기존 요청:** 잔액 부족과 FDS 경고는 위 테스트의 요청을 requestId로 다시 조회한 화면이다.
+- **2026-12-19 다시 찍은 화면:** 잔액 부족 화면은 화면 문구를 바꾼 뒤(main `f2b3adc`) 같은 요청 `684c97b6…`을 다시 조회해 찍었다. 새 이체는 보내지 않았다. 예전 화면("거래 미확정")은 `realtime-transfer-fds-evidence/demo-ui-20261218`에, 새 화면은 `demo-ui-20261219`에 있다([진행 기록](PROGRESS.md#잔액-부족-캡처와-pdf-갱신--2026-12-19)).
 
 | 화면 | 내용 |
 | --- | --- |
 | [정상 이체](images/stage15/02-transfer-completed.png) | 거래 13. 이체 완료, FDS 평가 완료, 탐지 경고 0건. A 98,000 / B 2,000 |
 | [같은 요청 재전송](images/stage15/03-duplicate-request.png) | "중복 요청이 접수됐습니다" 안내, 같은 거래 ID 13, 잔액 변화 없음 |
-| [잔액 부족](images/stage15/04-insufficient-balance.png) | `684c97b6…`. 거래 미확정, 메시지 처리 실패 `INSUFFICIENT_BALANCE` |
+| [잔액 부족](images/stage15/04-insufficient-balance.png) | `684c97b6…`. 이체 안 됨 · 잔액 부족, 잔액 그대로, `INSUFFICIENT_BALANCE`(2026-12-19 다시 찍음) |
 | [FDS 경고](images/stage15/05-fds-high-frequency.png) | 거래 6. 이체·FDS 완료, 탐지 경고 1건 |
 | [모바일 폭 390px](images/stage15/08-mobile.png) | 같은 상태의 좁은 화면 배치 |
 
 ![정상 이체: 거래 13, 이체 완료, FDS 평가 완료, 경고 0건](images/stage15/02-transfer-completed.png)
 
-![잔액 부족: 거래 미확정, INSUFFICIENT_BALANCE](images/stage15/04-insufficient-balance.png)
+![잔액 부족: 이체 안 됨 · 잔액 부족, INSUFFICIENT_BALANCE](images/stage15/04-insufficient-balance.png)
 
 ![FDS 경고: 거래 6, 탐지 경고 1건](images/stage15/05-fds-high-frequency.png)
 
