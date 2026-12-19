@@ -8,6 +8,10 @@ import java.util.List;
 
 /** A bounded observation, not a claim. Recovery rechecks under the transfer row lock. */
 public class FdsRecoveryCandidates {
+    /**
+     * Served by the partial index idx_account_transfer_fds_unfinished (V8). Each OR arm here must keep
+     * implying an arm of that index's WHERE clause, or PostgreSQL falls back to reading finished rows.
+     */
     static final String SQL = """
             SELECT id FROM account_transfer
             WHERE status = 'COMPLETED' AND completed_at IS NOT NULL
