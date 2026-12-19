@@ -19,6 +19,14 @@ import java.util.Objects;
  * Any unobserved transfer, including one whose FDS has not run yet, keeps WARMING_UP.
  */
 public class FdsHistoryVerifier {
+    /** Served by idx_account_transfer_source_completed_at (V8): source account, then a completed_at range. */
+    static final String SQL = """
+            SELECT id FROM account_transfer
+            WHERE source_account_id = ? AND status = 'COMPLETED'
+              AND completed_at >= ? AND completed_at < ?
+            ORDER BY id
+            LIMIT ?
+            """;
     private final JdbcTemplate jdbc;
     private final int maxEntries;
 
@@ -36,13 +44,8 @@ public class FdsHistoryVerifier {
         long start = end - snapshot.largestWindow().toMillis();
         // Redis keeps millisecond scores and uses (start, end]; floor(completed_at) in that range is
         // completed_at >= start + 1ms and completed_at < end + 1ms.
-        List<Long> ids = jdbc.queryForList("""
-                SELECT id FROM account_transfer
-                WHERE source_account_id = ? AND status = 'COMPLETED'
-                  AND completed_at >= ? AND completed_at < ?
-                ORDER BY id
-                LIMIT ?
-                """, Long.class, snapshot.sourceAccountId(), utc(start + 1), utc(end + 1), maxEntries + 1);
+        List<Long> ids = jdbc.queryForList(SQL, Long.class, snapshot.sourceAccountId(), utc(start + 1), utc(end + 1),
+                maxEntries + 1);
         boolean complete = ids.size() <= maxEntries
                 && ids.contains(snapshot.transferId())
                 && snapshot.windowTransferIds().containsAll(ids);

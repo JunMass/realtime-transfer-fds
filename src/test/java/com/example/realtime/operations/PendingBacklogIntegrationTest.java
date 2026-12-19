@@ -97,6 +97,9 @@ class PendingBacklogIntegrationTest {
                 FROM account_transfer
                 """);
         setup.execute("ANALYZE account_transfer"); setup.execute("ANALYZE fraud_alert");
+        // V8: only rows with FDS work left are in this partial index, so finished history is not read.
+        assertThat(String.join("\n", setup.queryForList("EXPLAIN " + PendingBacklogObservation.FDS_SQL, String.class)))
+                .contains("idx_account_transfer_fds_unfinished").doesNotContain("Seq Scan");
         var directory = Path.of("build", "stage12-evidence");
         Files.createDirectories(directory);
         Files.write(directory.resolve("pending-query-plans.txt"), java.util.List.of(
