@@ -1,5 +1,23 @@
 # 진행 상태
 
+## CI 수동 실행 확인 — 2026-12-19
+
+[PR 15](https://github.com/JunMass/realtime-transfer-fds/pull/15)를 main에 병합(`c76eabf`)한 뒤, 사용자 요청("커밋하고 확인")으로 `gh workflow run ci.yml --ref main`을 실행해 [주간 점검](IMAGE_CI.md#주간-점검--2026-12-19-추가) 경로를 확인했다.
+
+- **YAML:** PR 15의 CI가 새 workflow를 정상으로 읽고 3개 job을 통과했다. 그 실행의 build는 `:test FROM-CACHE`(28초)여서, push/PR 실행이 계속 캐시를 쓰는 것도 확인했다.
+- **수동 실행 [50420673915](https://github.com/JunMass/realtime-transfer-fds/actions/runs/50420673915):**
+  - **build:** `--no-build-cache`로 `:compileJava`·`:compileTestJava`·`:test`가 실제로 실행됐다. `BUILD SUCCESSFUL in 5m 54s`, "9 actionable tasks: 8 executed, 1 up-to-date"다.
+  - **Demo JavaScript tests:** 통과.
+  - **Build and scan image, 1회차:** Docker 안의 `./gradlew bootJar`가 Maven Central에서 `429 Too Many Requests`를 받아 33초 만에 실패했다. 검사 단계는 건너뛰었다.
+  - **Build and scan image, 2회차:** `gh run rerun --failed`로 이 job만 다시 돌렸고, 이미지 빌드와 Grype HIGH/CRITICAL 검사를 통과했다(약 2분). 검사 증거 artifact `image-scan-c76eabf…-2`가 남았다.
+  - **비교:** 같은 커밋으로 거의 같은 시각에 돈 push 실행은 이미지 job까지 한 번에 통과했다. 2026-12-16~18의 이전 실패 4건은 모두 취약점 검사 실패였고, 429로 실패한 것은 이번이 처음이다.
+- **남은 위험:**
+  - Docker 빌드가 의존성을 매번 Maven Central에서 새로 받는다. 같은 429가 주간 실행에서 나면 코드 문제가 없어도 실패 알림이 갈 수 있다.
+  - BuildKit 캐시를 붙이거나 build job의 JAR를 다시 쓰면 줄일 수 있다. 아직 하지 않았다.
+  - [이미지 CI](IMAGE_CI.md#주간-점검--2026-12-19-추가)의 한계에도 적었다.
+- **아직 보지 못한 것:** 첫 예약 실행(2026-12-21 월요일 03:00 KST)이 실제로 시작되는지는 그때 확인한다. 수동 실행 로그에는 테스트 개수가 나오지 않아 개수는 확인하지 않았다.
+- **이 기록의 확인:** `git diff --check` 통과, 이 문서와 IMAGE_CI의 상대 링크·anchor 168개 누락 0. 문서만 바꿨으므로 컴파일·테스트는 실행하지 않았다.
+
 ## CI 주간 점검 추가 — 2026-12-19
 
 사용자 요청("CI 주간 점검 추가")으로 [CI](../.github/workflows/ci.yml)에 주간 예약 실행과 수동 실행을 추가했다. 프로젝트 전체 점검에서 나온 두 문제의 후속이다.
@@ -17,7 +35,7 @@
   - 표현식 `(event == schedule || event == workflow_dispatch) && '--no-build-cache' || ''`을 직접 검토했다. 조건이 거짓이면 빈 문자열이 되고, 따옴표 없는 `$BUILD_CACHE_FLAG`는 인자를 남기지 않는다.
 - **확인하지 못한 것:**
   - 로컬에 YAML 파서와 actionlint가 없어 정적 검사는 하지 못했다. 새로 내려받지도 않았다.
-  - 예약·수동 실행이 실제로 캐시 없이 테스트를 돌리는지는 GitHub에서 실행해야 확인할 수 있다. 아직 실행하지 않았다.
+  - 예약·수동 실행이 실제로 캐시 없이 테스트를 돌리는지는 병합 전에는 확인하지 않았다. 병합 후 수동 실행 결과는 [CI 수동 실행 확인](#ci-수동-실행-확인--2026-12-19)에 있다.
 - 컴파일·로컬 테스트는 실행하지 않았다. 앱 코드와 빌드 설정은 바꾸지 않았다.
 
 ## README 첫인상 정리 — 2026-12-19
