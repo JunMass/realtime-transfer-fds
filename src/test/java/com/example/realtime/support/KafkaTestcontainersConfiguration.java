@@ -9,11 +9,12 @@ import org.testcontainers.utility.DockerImageName;
 @TestConfiguration(proxyBeanMethods = false)
 public class KafkaTestcontainersConfiguration {
 
+    /** The one Kafka image tag for tests, also used by tests that share a container across contexts. */
+    public static final DockerImageName IMAGE = DockerImageName.parse("confluentinc/cp-kafka:7.6.1");
+
     @Bean
     @ServiceConnection
     ConfluentKafkaContainer kafkaContainer() {
-        return new ConfluentKafkaContainer(
-                DockerImageName.parse("confluentinc/cp-kafka:7.6.1")
-        );
+        return new ConfluentKafkaContainer(IMAGE);
     }
 }
