@@ -146,7 +146,7 @@ class Stage12LoadIntegrationTest {
             assertThat(request("GET", "/actuator/health/readiness", credential, null).statusCode()).isEqualTo(200);
             var info = request("GET", "/actuator/info", credential, null);
             assertThat(info.statusCode()).isEqualTo(200);
-            assertThat(json.readTree(info.body()).at("/backlog/snapshot/fds/status").asText()).isEqualTo("AVAILABLE");
+            assertThat(json.readTree(info.body()).at("/backlog/snapshot/fds/status").asString()).isEqualTo("AVAILABLE");
             assertThat(request("GET", "/actuator/metrics", credential, null).statusCode()).isEqualTo(403);
         }
         var jdbc = testJdbc();
@@ -158,7 +158,7 @@ class Stage12LoadIntegrationTest {
                         Integer.class, command.requestId())).isEqualTo(1));
         var result = request("GET", "/api/transfers/requests/" + command.requestId(), READER, null);
         assertThat(result.statusCode()).isEqualTo(200);
-        assertThat(json.readTree(result.body()).path("transferStatus").asText()).isEqualTo("COMPLETED");
+        assertThat(json.readTree(result.body()).path("transferStatus").asString()).isEqualTo("COMPLETED");
         assertThat(request("GET", "/actuator/metrics/fds.transfer.request", READER, null).statusCode()).isEqualTo(200);
         for (var metric : List.of("fds.transfer.request", "fds.transfer.consume", "fds.processing", "fds.transfer.retry")) {
             for (var credential : List.of(READER, OPERATOR)) {
@@ -200,7 +200,7 @@ class Stage12LoadIntegrationTest {
             assertThat(request("GET", "/actuator/health/readiness", READER, null).statusCode()).isEqualTo(503);
             assertThat(request("GET", "/api/transfers/requests/" + command.requestId(), READER, null).statusCode()).isEqualTo(503);
             var info = json.readTree(request("GET", "/actuator/info", READER, null).body());
-            assertThat(info.at("/backlog/snapshot/fds/status").asText()).isEqualTo("UNKNOWN");
+            assertThat(info.at("/backlog/snapshot/fds/status").asString()).isEqualTo("UNKNOWN");
             assertThat(info.at("/backlog/snapshot/fds/count").isNull()).isTrue();
         });
         await().atMost(Duration.ofSeconds(60)).untilAsserted(() ->

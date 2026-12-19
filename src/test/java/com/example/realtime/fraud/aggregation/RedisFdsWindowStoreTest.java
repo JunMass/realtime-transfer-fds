@@ -17,14 +17,18 @@ class RedisFdsWindowStoreTest {
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
     private final RedisFdsWindowStore store = new RedisFdsWindowStore(redis, FdsWindowCalculatorTest.policy());
 
+    // Typed matcher: any(RedisScript.class) is a raw type and makes the stubbed call unchecked.
+    // The script returns List<?>, so replies are stubbed with doReturn rather than thenReturn(List<String>).
+    private static RedisScript<List<?>> anyScript() { return any(); }
+
     @Test void oneScriptUsesSameAccountKeysAndStringMoneyAndIds() {
-        when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenReturn(
-                List.of("900000", "0", "9007199254740993", "900000", "10.00", "201"));
+        doReturn(List.of("900000", "0", "9007199254740993", "900000", "10.00", "201"))
+                .when(redis).execute(anyScript(), anyList(), any(Object[].class));
         var snapshot = store.recordAndSnapshot(event(new BigDecimal("10.0")));
         assertThat(snapshot.transferId()).isEqualTo(9007199254740993L);
         assertThat(snapshot.amountSum()).isEqualByComparingTo("10");
         var args = ArgumentCaptor.forClass(Object[].class);
-        verify(redis).execute(any(RedisScript.class), eq(List.of("fds:{100}:transfers", "fds:{100}:amounts",
+        verify(redis).execute(anyScript(), eq(List.of("fds:{100}:transfers", "fds:{100}:amounts",
                 "fds:{100}:recipients", "fds:{100}:meta")), args.capture());
         assertThat(args.getValue()).startsWith("9007199254740993", "900000", "10.00", "201");
         verifyNoMoreInteractions(redis);
@@ -32,13 +36,13 @@ class RedisFdsWindowStoreTest {
 
     @Test void redisFailurePropagatesWithoutEmptyFallback() {
         var failure = new org.springframework.dao.DataAccessResourceFailureException("unavailable");
-        when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenThrow(failure);
+        when(redis.execute(anyScript(), anyList(), any(Object[].class))).thenThrow(failure);
         assertThatThrownBy(() -> store.recordAndSnapshot(event(BigDecimal.TEN))).isSameAs(failure);
     }
 
     @Test void nullAndMalformedRepliesAreRejected() {
-        when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
-                .thenReturn(null, List.of("900000", "0", "incomplete"));
+        doReturn(null, List.of("900000", "0", "incomplete"))
+                .when(redis).execute(anyScript(), anyList(), any(Object[].class));
         assertThatThrownBy(() -> store.recordAndSnapshot(event(BigDecimal.TEN))).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> store.recordAndSnapshot(event(BigDecimal.TEN))).isInstanceOf(IllegalStateException.class);
     }

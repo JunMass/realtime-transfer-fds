@@ -84,7 +84,7 @@ class TransferDltPublisherTest {
         assertThat(sent.key()).isEqualTo("1".getBytes(StandardCharsets.UTF_8));
         var json = mapper.readTree(sent.value());
         assertThat(json.size()).isEqualTo(4);
-        assertThat(json.get("requestId").asText()).isEqualTo(original.value().requestId().toString());
+        assertThat(json.get("requestId").asString()).isEqualTo(original.value().requestId().toString());
         assertThat(json.get("sourceAccountId").asLong()).isEqualTo(1L);
         assertThat(json.get("targetAccountId").asLong()).isEqualTo(2L);
         assertThat(json.get("amount").decimalValue()).isEqualByComparingTo("100.00");

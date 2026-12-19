@@ -93,7 +93,7 @@ class PendingBacklogInfoContributorTest {
                         com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL))
                 .build();
         var json = mapper.readTree(mapper.writeValueAsString(details(contributor)));
-        assertThat(json.at("/snapshot/fds/status").asText()).isEqualTo("UNKNOWN");
+        assertThat(json.at("/snapshot/fds/status").asString()).isEqualTo("UNKNOWN");
         assertThat(json.at("/snapshot/fds/count").isNull()).isTrue();
         assertThat(json.at("/snapshot/notification/count").asLong()).isEqualTo(1);
     }

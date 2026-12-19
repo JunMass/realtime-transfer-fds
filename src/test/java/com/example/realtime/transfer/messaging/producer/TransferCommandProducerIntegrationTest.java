@@ -78,7 +78,7 @@ class TransferCommandProducerIntegrationTest {
 
             JsonNode payload = objectMapper.readTree(record.value());
             assertThat(payload.size()).isEqualTo(4);
-            assertThat(payload.get("requestId").asText()).isEqualTo(requestId.toString());
+            assertThat(payload.get("requestId").asString()).isEqualTo(requestId.toString());
             assertThat(payload.get("sourceAccountId").asLong()).isEqualTo(1L);
             assertThat(payload.get("targetAccountId").asLong()).isEqualTo(2L);
             assertThat(payload.get("amount").decimalValue())

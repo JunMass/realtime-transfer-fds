@@ -43,7 +43,7 @@ class TransferCommandTest {
         JsonNode json = objectMapper.readTree(objectMapper.writeValueAsBytes(command));
 
         assertThat(json.size()).isEqualTo(4);
-        assertThat(json.get("requestId").textValue()).isEqualTo(REQUEST_ID.toString());
+        assertThat(json.get("requestId").stringValue()).isEqualTo(REQUEST_ID.toString());
         assertThat(json.get("sourceAccountId").longValue()).isEqualTo(1L);
         assertThat(json.get("targetAccountId").longValue()).isEqualTo(2L);
         assertThat(json.get("amount").decimalValue()).isEqualByComparingTo("50000.00");

@@ -61,7 +61,7 @@ class SlackHttpIntegrationTest {
         assertThat(client.send("합성 알림").delivered()).isTrue();
         assertThat(method.get()).isEqualTo("POST");
         var json = JsonMapper.builder().build().readTree(body.get());
-        assertThat(json.path("text").asText()).isEqualTo("합성 알림");
+        assertThat(json.path("text").asString()).isEqualTo("합성 알림");
         assertThat(json.path("mrkdwn").asBoolean()).isFalse();
         assertThat(calls.get()).isEqualTo(1);
     }

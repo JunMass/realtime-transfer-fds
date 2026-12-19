@@ -100,8 +100,8 @@ class SettlementTimeoutIntegrationTest {
             });
 
             ExecutionException failure = catchThrowableOfType(
-                    () -> settlement.get(10, TimeUnit.SECONDS),
-                    ExecutionException.class
+                    ExecutionException.class,
+                    () -> settlement.get(10, TimeUnit.SECONDS)
             );
 
             assertThat(failure).isNotNull();
