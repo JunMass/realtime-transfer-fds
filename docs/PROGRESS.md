@@ -1,5 +1,83 @@
 # 진행 상태
 
+## 한 줄 실행 추가 — 2026-12-19
+
+사용자 요청("한 줄 실행")으로, Docker만 있으면 웹 데모를 한 명령으로 띄우는 [빠른 시작](QUICKSTART.md)을 만들었다. 선택 이유와 대안은 [설계 결정](DECISIONS.md#한-줄-실행은-따로-떨어진-compose-프로젝트로--2026-12-19)에 있다.
+
+**새 파일과 바꾼 파일**
+- `compose.quickstart.yml`: 단독 프로젝트 `fds-quickstart`.
+  - 한 번 실행 서비스: `credentials`(토큰·DB 비밀번호), `kafka-topics`(토픽 두 개).
+  - 저장소: `postgres`, `redis`, `kafka`. 호스트 포트는 열지 않는다.
+  - `app`: 소스에서 빌드, prod 프로필. 이체 Consumer·FDS 집계·FDS 자동 복구를 켜고, Slack과 수동 복구는 끈다. `127.0.0.1:8080`만 연다.
+- `scripts/quickstart-credentials.sh`: 토큰과 DB 비밀번호를 처음 한 번 만들고, 앱과 PostgreSQL이 읽을 파일을 만든다. 값을 출력하지 않는다.
+- `scripts/Initialize-KafkaTopics.ps1`: 주석 한 줄. 파티션·보존 설정을 빠른 시작과 맞추라는 내용이다.
+- README의 실행 절, 문서 목록, 설계 결정.
+
+**확인한 것**
+- **Compose 설정:** `docker compose -f compose.quickstart.yml config --quiet` 통과(Docker Compose v5.3.1, 데몬 없이 해석만).
+  - 해석 결과에서 서비스 6개를 확인했다.
+  - 호스트 포트는 app의 `127.0.0.1:8080` 하나다.
+  - 볼륨 5개는 모두 이 프로젝트 안에 있다.
+  - 원래 토큰이 든 볼륨은 `credentials`만 붙이고, app과 postgres는 해시·비밀번호 볼륨을 읽기 전용으로 붙인다.
+- **자격 증명 스크립트 (Git Bash `sh`, 임시 폴더):** 아래를 모두 확인했다.
+  - 첫 실행에서 64자리 16진수 값 3개를 만들고, 공개 파일 3개를 줄바꿈 없이 쓴다.
+  - 해시가 토큰의 SHA-256과 같고, DB 비밀번호가 원래 값과 같다.
+  - 두 번째 실행은 기존 값을 재사용한다.
+  - 형식이 잘못된 토큰은 덮어쓰지 않고 종료 코드 1로 실패한다. 두 토큰이 같아도 실패한다.
+  - 출력에 토큰·해시·비밀번호가 없다.
+- **토픽 생성 스크립트:** Compose가 해석한 명령을 가짜 `kafka-topics.sh`로 돌렸다.
+  - 토픽 두 개를 파티션 3개, 보존 7일·14일로 만든다. 이 값은 `Initialize-KafkaTopics.ps1`과 같다.
+  - 파티션 6개를 확인하면 통과한다. 5개면 실패하고, 생성 명령이 실패해도 실패한다.
+- `sh -n` 통과. `git diff --check` 통과. 상대 링크·anchor 누락 0.
+
+**실제 기동 확인 (사용자 동의 후, 같은 날)**
+- **환경:** Docker Desktop 29.6.2(데이터 `D:\DockerData`), Compose v5.3.1. Docker Desktop은 꺼져 있어서 켜고 시작했고, 끝난 뒤 다시 껐다. 개발용 컨테이너 4개와 기존 볼륨은 시험 전후 그대로였다.
+- **첫 실행:** `docker compose -f compose.quickstart.yml up -d --wait`가 109초 만에 종료 코드 0으로 끝났다.
+  - 그중 Docker 안 Gradle `bootJar`가 69초였다. 기반 이미지와 runtime `apt-get` 레이어는 이전 로컬 빌드 캐시를 썼다.
+  - `up --wait`는 정상 종료한 한 번 실행 서비스 두 개(`Exited (0)`)를 실패로 보지 않았다.
+  - 앱은 healthy가 됐다. bash `/dev/tcp` 헬스체크가 동작했다.
+- **비밀 파일:** 앱(uid 10001)과 PostgreSQL에서 `/run/quickstart-secrets`의 파일 3개가 `0444 root`이고 64바이트였다. 앱에는 `/credentials`가 보이지 않는다.
+- **API (모두 기대값):**
+  - 인증: 익명 health 200 `UP`. 익명과 잘못된 토큰은 401. READER readiness는 200, READER 계좌 생성은 403. 데모 화면은 200.
+  - 이체: OPERATOR가 계좌 2개를 만들고(201) 1,000원을 보냈다(202). 1초 안에 COMPLETED가 됐고 FDS도 COMPLETED였다. 잔액은 99,000원과 1,000원이 됐다.
+  - 중복 요청: 같은 requestId로 다시 보내면 202를 주지만 잔액은 그대로였다.
+  - FDS 경고: 같은 계좌에서 4건을 더 보내자 5번째 거래에 `HIGH_FREQUENCY` 경고가 생겼다(observed 5, threshold 5, `DATABASE_VERIFIED`, 알림 PENDING).
+  - README의 PowerShell 토큰 명령은 클립보드 대신 변수로 받아 확인했다. 종료 코드 0, 64자리 16진수 문자열 하나였다.
+- **비밀값 노출:** Compose 로그 전체에서 토큰·해시·DB 비밀번호가 0건이었다. 앱 컨테이너 환경변수에도 해당 항목이 0건이었다.
+- **재시작:** `down` 뒤 다시 `up`하면 35초 안팎에 끝났다.
+  - 토큰은 재사용됐고 계좌 잔액도 남았다.
+  - 고친 뒤(아래 1)에는 토픽을 다시 만들지 않았다.
+  - Kafka offset이 이어졌다(6→7→8). 재시작 뒤 보낸 이체도 COMPLETED가 됐다.
+  - 마지막에 consumer lag 0, 거래 7건, 메시지 상태 8건(중복 요청 포함)이 Kafka offset 8과 맞았다.
+
+**기동하며 찾아서 고친 것**
+1. **Kafka 데이터가 볼륨에 저장되지 않았다.**
+   - 원인: `apache/kafka` 이미지는 환경변수로 설정할 때 `KAFKA_LOG_DIRS`가 없으면 컨테이너 안 `/tmp/kafka-logs`에 쓴다. 그래서 `down` 뒤 토픽이 다시 만들어졌다.
+   - 첫 수정: `KAFKA_LOG_DIRS=/tmp/kraft-combined-logs`를 넣었더니 Kafka가 `AccessDeniedException`으로 시작하지 못했다. 그 경로는 이미지에 없어서, Docker가 root 소유로 만들었기 때문이다.
+   - 최종 수정: 이미지가 Kafka 사용자(uid 1000) 소유로 만들어 둔 데이터 경로 `/var/lib/kafka/data`를 로그 위치로 정하고, 볼륨도 그곳에 붙였다.
+2. **Kafka 데이터만 사라지면 새 이체가 조용히 처리되지 않았다.**
+   - 고치기 전의 재시작 때문에 Kafka offset은 0부터 다시 시작했다. 그런데 DB의 `transfer_message_state`에는 예전 offset 0~5가 COMPLETED로 남아 있었다.
+   - `TransferMessageTransactions.settle()`은 OPEN이 아닌 상태를 이미 처리한 것으로 보고 넘어간다. 그래서 새 메시지 2건이 202로 접수됐지만 거래가 생기지 않았다(consumer lag 0, 감사·DLT 0건).
+   - 이 상태가 된 `fds-quickstart` 시험 볼륨은 지우지 않고 그대로 두었다. 검증은 새 프로젝트 이름 `fds-qs-verify`로 처음부터 다시 했고, 위 결과는 모두 그쪽 결과다.
+   - 빠른 시작 문서와 설계 결정에 "Kafka 볼륨만 지우지 말 것"을 적었다.
+3. **`up`/`down`마다 익명 볼륨이 남았다.**
+   - 원인: Redis(`/data`)와 Kafka(`/etc/kafka/secrets`, `/mnt/shared/config`, `/var/lib/kafka/data`) 이미지의 `VOLUME` 선언 때문이다. 시험 중 58개가 쌓였다.
+   - 수정: 쓰지 않는 경로에 tmpfs를 붙였다.
+   - 확인: 고친 뒤 기동, 토큰 읽기, API 확인, 종료를 한 바퀴 돌아도 익명 볼륨 수가 69에서 69로 그대로였다.
+4. **Git Bash에서 토큰 읽기 명령이 실패했다.** Git Bash가 `/credentials/...`를 `C:/Program Files/Git/credentials/...`로 바꾸기 때문이다. PowerShell 명령은 영향이 없다. 빠른 시작 문서에 `MSYS_NO_PATHCONV=1`을 안내했다.
+
+**남은 것**
+- 시험 볼륨 68개는 사용자 확인("볼륨 지우기") 뒤 지웠다.
+  - 대상: 이름 있는 볼륨 10개(`fds-quickstart_*` 5개는 위 2의 어긋난 상태, `fds-qs-verify_*` 5개)와 수정 전에 생긴 익명 볼륨 58개.
+  - 지우기 전에 확인한 것: 68개 모두 시험 시작 기준선(02:49:05Z) 뒤에 생겼고, 이 볼륨을 쓰는 컨테이너는 없었다.
+  - 방법: `prune` 대신 목록의 이름을 지정해 `docker volume rm`으로 지웠다. 오류 0.
+  - 결과: 남은 볼륨 16개가 시험 전 기준선 목록과 정확히 같다. 개발용 볼륨 3개와 컨테이너 4개도 그대로다.
+  - 끝난 뒤 Docker Desktop은 다시 껐다.
+- 고친 설정(tmpfs 포함)으로 빈 볼륨에서 시작하는 첫 실행은 다시 돌리지 않았다. tmpfs를 넣은 뒤에는 기존 볼륨으로 재시작 한 바퀴만 확인했다.
+- 이미지 `realtime-transfer-fds:quickstart`(596MB)는 다음 실행의 캐시로 남겼다.
+- 개발용 `docker-compose.yml`의 Kafka에도 위 1과 같은 문제가 있다. 이번에는 바꾸지 않았다. [알려진 제약](#알려진-제약)에 적었다.
+- 단위 테스트와 Gradle 빌드는 다시 실행하지 않았다. 앱 코드를 바꾸지 않았기 때문이다.
+
 ## 작은 정리: 오래된 개요 수치와 컴파일 경고 — 2026-12-19
 
 사용자 요청("작은 정리부터")으로 프로젝트 전체 점검에서 나온 작은 항목 두 가지를 고쳤다.
@@ -2401,4 +2479,8 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 - Settlement 트랜잭션 timeout 기본값은 10초이며 배포 환경의 DB 지연 특성에 맞춘 조정과 관측 지표는 12단계에서 보완한다.
 - 120초는 처리 목표 예산이지 강제 취소 SLA가 아니다. 감사 표식만으로 이미 진행 중인 다른 실행을 취소하거나 DB/Kafka 원자성을 보장하지 않는다.
 - 10-5의 조회 HTTP 계약과 12-2의 READER/OPERATOR 역할 제어를 구현했다. 완료 거래와 메시지 단위 실패(UNKNOWN)를 구분하며 404를 이체 실패로 해석하지 않는다. 합성 데이터 전체 조회 권한이지 고객 계좌 소유권 보호가 아니다. 역할 토큰 만료/개인별 회수는 없으며 원격 TLS/접근 제한은 미검증이다.
+- 개발용 `docker-compose.yml`의 Kafka는 `KAFKA_LOG_DIRS`가 없어 데이터를 컨테이너 안 `/tmp/kafka-logs`에 쓴다(2026-12-19 `docker diff`로 확인).
+  - 붙여 둔 `kafka-data` 볼륨(`/tmp/kraft-combined-logs`)은 쓰이지 않는다.
+  - `stop`/`start`로는 데이터가 남는다. 그러나 `docker compose down`이나 컨테이너 재생성 때는 토픽·DLT 메시지·consumer offset이 사라진다. 그러면 DB의 메시지 처리 기록과 offset이 겹쳐서, 새 이체가 처리되지 않을 수 있다.
+  - 고치려면 기존 컨테이너 안의 데이터를 옮기는 절차가 필요하다. 그래서 사용자가 결정하기 전까지 바꾸지 않는다. [빠른 시작](QUICKSTART.md)은 고친 설정을 쓴다.
 - Testcontainers Kafka는 현재 Confluent Platform 7.6.1 이미지를, 로컬 Compose는 Apache Kafka 3.9.0 KRaft 이미지를 사용하므로 배포 이미지 자체의 완전한 동등성은 보장하지 않는다.

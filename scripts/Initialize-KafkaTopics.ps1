@@ -5,6 +5,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repositoryPath = Split-Path -Parent $PSScriptRoot
 $composePath = Join-Path $repositoryPath 'docker-compose.yml'
+# Keep partitions and retention aligned with the kafka-topics service in compose.quickstart.yml.
 $topicPlans = @(
     @{ Name = 'transfer-command'; Retention = '604800000' },
     @{ Name = 'transfer-command-dlt'; Retention = '1209600000' }
