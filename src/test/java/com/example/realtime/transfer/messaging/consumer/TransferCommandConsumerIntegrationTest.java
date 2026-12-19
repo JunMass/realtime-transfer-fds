@@ -62,6 +62,9 @@ import static org.mockito.Mockito.verify;
         properties = "app.kafka.consumer.transfer-command.enabled=true"
 )
 class TransferCommandConsumerIntegrationTest {
+    // Typed matcher; any(ConsumerRecord.class) is a raw type.
+    private static ConsumerRecord<byte[], byte[]> anyRecord() { return any(); }
+
 
     private static final String TOPIC_NAME = "transfer-command";
     private static final String GROUP_ID = "settlement";
@@ -163,7 +166,7 @@ class TransferCommandConsumerIntegrationTest {
                 invocation.callRealMethod();
             }
             return null;
-        }).when(consumer).consume(any(ConsumerRecord.class), any());
+        }).when(consumer).consume(anyRecord(), any());
 
         producer.publish(replay);
         var container = listenerRegistry.getListenerContainer(TransferCommandConsumer.LISTENER_ID);

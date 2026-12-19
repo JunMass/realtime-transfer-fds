@@ -53,11 +53,11 @@ class FraudAlertServiceTest {
         ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
         verify(alerts).insertIfAbsent(eq(1L), eq(2L), eq("HIGH_AMOUNT_SUM"), eq(60), json.capture());
         var evidence = mapper.readTree(json.getValue());
-        assertThat(evidence.path("observedValue").asText()).isEqualTo("999999999999999999.99");
-        assertThat(evidence.path("threshold").asText()).isEqualTo("5000000.00");
-        assertThat(evidence.path("window").asText()).isEqualTo("PT10M");
-        assertThat(evidence.path("historyStatus").asText()).isEqualTo("AVAILABLE");
-        assertThat(evidence.path("evaluatedAt").asText()).isEqualTo(time.toString());
+        assertThat(evidence.path("observedValue").asString()).isEqualTo("999999999999999999.99");
+        assertThat(evidence.path("threshold").asString()).isEqualTo("5000000.00");
+        assertThat(evidence.path("window").asString()).isEqualTo("PT10M");
+        assertThat(evidence.path("historyStatus").asString()).isEqualTo("AVAILABLE");
+        assertThat(evidence.path("evaluatedAt").asString()).isEqualTo(time.toString());
         assertThat(evidence.path("schemaVersion").asInt()).isEqualTo(1);
         verify(alerts).insertIfAbsent(eq(1L), eq(2L), eq("HIGH_FREQUENCY"), eq(40), anyString());
         verify(alerts).insertIfAbsent(eq(1L), eq(2L), eq("MANY_DISTINCT_RECIPIENTS"), eq(50), anyString());
@@ -78,7 +78,7 @@ class FraudAlertServiceTest {
         assertThat(service.saveMatches(snapshot(5, "10", 1, true))).hasSize(1);
         ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
         verify(alerts).insertIfAbsent(eq(1L), eq(2L), eq("HIGH_FREQUENCY"), eq(40), json.capture());
-        assertThat(mapper.readTree(json.getValue()).path("historyStatus").asText()).isEqualTo("WARMING_UP");
+        assertThat(mapper.readTree(json.getValue()).path("historyStatus").asString()).isEqualTo("WARMING_UP");
         verify(transfers, never()).save(any());
         verify(transfer, never()).complete();
     }

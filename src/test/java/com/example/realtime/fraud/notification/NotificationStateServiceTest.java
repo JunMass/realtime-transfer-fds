@@ -20,6 +20,9 @@ class NotificationStateServiceTest {
     final NotificationDestinationRepository destinations = mock(NotificationDestinationRepository.class);
     final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     final NotificationDestination destination = NotificationDestination.slack();
+
+    // Typed matcher for the clock_timestamp() row mapper; any(RowMapper.class) is a raw type.
+    static RowMapper<Instant> anyRowMapper() { return any(); }
     FraudAlert alert;
     NotificationStateService states;
 
@@ -37,7 +40,7 @@ class NotificationStateServiceTest {
         when(destinations.lockSlack()).thenReturn(Optional.of(destination));
         when(alerts.findForNotificationClaim(7)).thenReturn(Optional.of(alert));
         when(alerts.findForNotificationResult(7)).thenReturn(Optional.of(alert));
-        doReturn(now).when(jdbc).queryForObject(eq("SELECT clock_timestamp()"), any(RowMapper.class));
+        doReturn(now).when(jdbc).queryForObject(eq("SELECT clock_timestamp()"), anyRowMapper());
         when(jdbc.queryForObject(anyString(), eq(Boolean.class))).thenReturn(false);
         states = new NotificationStateService(alerts, destinations, jdbc, policy(true), new SlackMessageFormatter());
     }
@@ -83,7 +86,7 @@ class NotificationStateServiceTest {
     }
     @Test void successMarksSentAndDefersNextStartAfterResponse() {
         var attempt = states.begin(7).orElseThrow();
-        doReturn(now.plusSeconds(2)).when(jdbc).queryForObject(eq("SELECT clock_timestamp()"), any(RowMapper.class));
+        doReturn(now.plusSeconds(2)).when(jdbc).queryForObject(eq("SELECT clock_timestamp()"), anyRowMapper());
         assertThat(states.finish(attempt, SlackDeliveryResult.sent())).isTrue();
         assertThat(alert.getNotificationStatus()).isEqualTo(NotificationStatus.SENT);
         assertThat(destination.getNextAllowedAt()).isEqualTo(now.plusSeconds(3));
@@ -110,7 +113,7 @@ class NotificationStateServiceTest {
     }
     @Test void staleResultCannotOverwriteAlertButCanExtendGlobalCooldown() {
         var attempt = states.begin(7).orElseThrow();
-        doReturn(now.plusSeconds(30)).when(jdbc).queryForObject(eq("SELECT clock_timestamp()"), any(RowMapper.class));
+        doReturn(now.plusSeconds(30)).when(jdbc).queryForObject(eq("SELECT clock_timestamp()"), anyRowMapper());
         assertThat(states.finish(attempt, SlackDeliveryResult.limited(Duration.ofSeconds(90)))).isFalse();
         assertThat(alert.getNotificationStatus()).isEqualTo(NotificationStatus.PROCESSING);
         assertThat(destination.getNextAllowedAt()).isEqualTo(now.plusSeconds(120));

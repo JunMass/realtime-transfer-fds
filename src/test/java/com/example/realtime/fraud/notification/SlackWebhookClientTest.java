@@ -25,16 +25,18 @@ class SlackWebhookClientTest {
     final SlackWebhookClient client = new SlackWebhookClient(SlackWebhookEndpoint.parse(SlackWebhookEndpointTest.URL),
             mapper, Duration.ofMillis(100), http);
     static HttpHeaders headers(Map<String, List<String>> values) { return HttpHeaders.of(values, (a, b) -> true); }
+    // Typed matcher; any(HttpResponse.BodyHandler.class) is a raw type.
+    static HttpResponse.BodyHandler<String> anyBodyHandler() { return any(); }
 
     @Test void sendsOneJsonPostWithBoundedTimeoutAndNoStateAccess() throws Exception {
         @SuppressWarnings("unchecked") var response = (HttpResponse<String>) mock(HttpResponse.class);
         when(response.statusCode()).thenReturn(200);
         when(response.body()).thenReturn("ok\n");
         when(response.headers()).thenReturn(headers(Map.of()));
-        doReturn(CompletableFuture.completedFuture(response)).when(http).sendAsync(any(), any(HttpResponse.BodyHandler.class));
+        doReturn(CompletableFuture.completedFuture(response)).when(http).sendAsync(any(), anyBodyHandler());
         assertThat(client.send("알림 \"quoted\"\nline")).isEqualTo(SlackDeliveryResult.sent());
         var request = ArgumentCaptor.forClass(HttpRequest.class);
-        verify(http, times(1)).sendAsync(request.capture(), any(HttpResponse.BodyHandler.class));
+        verify(http, times(1)).sendAsync(request.capture(), anyBodyHandler());
         assertThat(request.getValue().method()).isEqualTo("POST");
         assertThat(request.getValue().timeout()).contains(Duration.ofMillis(100));
         assertThat(request.getValue().headers().firstValue("Content-Type")).contains("application/json; charset=utf-8");
@@ -46,7 +48,7 @@ class SlackWebhookClientTest {
             public void onComplete() { subscriber.onComplete(); }
         });
         var json = mapper.readTree(subscriber.getBody().toCompletableFuture().get(1, TimeUnit.SECONDS));
-        assertThat(json.path("text").asText()).isEqualTo("알림 \"quoted\"\nline");
+        assertThat(json.path("text").asString()).isEqualTo("알림 \"quoted\"\nline");
         assertThat(json.path("mrkdwn").asBoolean()).isFalse();
         assertThat(json.path("unfurl_links").asBoolean()).isFalse();
     }
@@ -90,17 +92,17 @@ class SlackWebhookClientTest {
         for (var failure : List.of(new ConnectException("secret-url"), new HttpConnectTimeoutException("secret-url"),
                 new HttpTimeoutException("secret-url"), new IOException("secret-url"))) {
             reset(http);
-            doReturn(CompletableFuture.failedFuture(failure)).when(http).sendAsync(any(), any(HttpResponse.BodyHandler.class));
+            doReturn(CompletableFuture.failedFuture(failure)).when(http).sendAsync(any(), anyBodyHandler());
             var result = client.send("fixed message");
             assertThat(result.failure()).isEqualTo(failure instanceof ConnectException || failure instanceof HttpConnectTimeoutException
                     ? TRANSPORT_UNAVAILABLE : OUTCOME_UNKNOWN);
             assertThat(result.toString()).doesNotContain("secret-url");
-            verify(http, times(1)).sendAsync(any(), any(HttpResponse.BodyHandler.class));
+            verify(http, times(1)).sendAsync(any(), anyBodyHandler());
         }
     }
     @Test void stalledResponseIsCancelled() {
         var pending = new CompletableFuture<HttpResponse<String>>();
-        doReturn(pending).when(http).sendAsync(any(), any(HttpResponse.BodyHandler.class));
+        doReturn(pending).when(http).sendAsync(any(), anyBodyHandler());
         assertThat(client.send("fixed message").failure()).isEqualTo(OUTCOME_UNKNOWN);
         assertThat(pending.isCancelled()).isTrue();
     }
@@ -116,7 +118,7 @@ class SlackWebhookClientTest {
         assertThat(client.send("").failure()).isEqualTo(INVALID_REQUEST);
         assertThat(client.send("x".repeat(4001)).failure()).isEqualTo(INVALID_REQUEST);
         verifyNoInteractions(http);
-        doThrow(new IllegalArgumentException("secret-url")).when(http).sendAsync(any(), any(HttpResponse.BodyHandler.class));
+        doThrow(new IllegalArgumentException("secret-url")).when(http).sendAsync(any(), anyBodyHandler());
         assertThatThrownBy(() -> client.send("message")).hasMessage("Slack transport execution failed").hasNoCause();
     }
     @Test void bodyLimitCancelsAndDoesNotRetainUnboundedData() {

@@ -1,5 +1,31 @@
 # 진행 상태
 
+## 테스트 코드 경고 정리 — 2026-12-19
+
+사용자 요청("테스트 경고 정리")으로, [작은 정리](#작은-정리-오래된-개요-수치와-컴파일-경고--2026-12-19) 때 범위 밖으로 남긴 테스트 코드 경고 56개를 모두 없앴다. 테스트의 검사 내용은 바꾸지 않았다.
+
+**왜 정리했나:** 경고가 쌓여 있으면 새로 생긴 경고가 묻힌다. deprecated API는 다음 라이브러리 업그레이드에서 사라질 수 있다.
+
+**바꾼 것 (테스트 코드 14개 파일)**
+- **Mockito raw 타입 matcher (unchecked 38개, 19곳):** `any(RedisScript.class)`, `any(RowMapper.class)`, `any(HttpResponse.BodyHandler.class)`, `any(ConsumerRecord.class)`를 타입 있는 helper로 바꿨다.
+  - helper 4개: `anyScript()`, `anyRowMapper()`, `anyBodyHandler()`, `anyRecord()`. 각각 `return any();` 한 줄이고, 타입은 운영 코드와 같다(`RedisScript<List<?>>`, `RowMapper<Instant>`, `ConsumerRecord<byte[], byte[]>` 등).
+  - `RedisFdsWindowStoreTest`의 응답 stub 두 곳은 `doReturn(...).when(redis)`로 바꿨다. 스크립트 결과 타입이 `List<?>`라 `thenReturn(List<String>)`이 컴파일되지 않기 때문이다.
+  - 차이: `any(Class)`는 null 인자와 맞지 않지만 `any()`는 맞는다. 바꾼 곳은 모두 null이 오지 않는 인자다.
+- **Jackson 3 (deprecation 15개):** `asText()` → `asString()`, `textValue()` → `stringValue()`. `javap -c`로 보면 jackson-databind 3.1.8에서 예전 메서드는 새 메서드를 그대로 부른다.
+- **Kafka (deprecation 2개):** `close(Duration)` → `close(CloseOptions.timeout(...))`. kafka-clients 4.1.2의 두 consumer 구현 모두 예전 메서드가 새 메서드를 그대로 부르는 것을 `javap -c`로 확인했다.
+- **AssertJ (deprecation 1개):** `catchThrowableOfType(callable, 타입)` → `catchThrowableOfType(타입, callable)`. 3.27.7에서 인자 순서만 바뀐 메서드다.
+
+**검증 (Windows 로컬, `Invoke-LocalGradle.ps1`)**
+- 경고 진단: scratchpad init 스크립트로 `-Xlint:deprecation,removal,unchecked,rawtypes`를 켜고 `compileJava compileTestJava --rerun-tasks --no-daemon`을 실행했다. BUILD SUCCESSFUL. 경고는 운영 코드 0개, 테스트 코드 56 → 0개다.
+  - 첫 시도는 위 `thenReturn` 문제로 컴파일 오류 2개가 났고, `doReturn`으로 고친 뒤 통과했다.
+- 기본 빌드: lint 없이 `compileTestJava --rerun`을 실행했다. deprecation·unchecked 안내(Note) 줄도 사라졌다.
+- 단위 테스트: 바꾼 단위 테스트 9개 클래스를 `test --tests`로 실행했다. 132개 통과, 실패 0, 건너뜀 0(XML 결과 집계).
+  - 대상: `RedisFdsWindowStoreTest`, `NotificationStateServiceTest`, `NotificationRecoveryTest`, `SlackWebhookClientTest`, `SlackHttpIntegrationTest`(JDK 내장 HTTP 서버, Docker 없음), `FraudAlertServiceTest`, `PendingBacklogInfoContributorTest`, `TransferCommandTest`, `TransferDltPublisherTest`.
+- 통합 테스트: Testcontainers 테스트 5개 클래스는 로컬에서 컴파일만 했다. 대상은 `TransferCommandConsumerFailureIntegrationTest`, `TransferCommandConsumerIntegrationTest`, `TransferCommandProducerIntegrationTest`, `SettlementTimeoutIntegrationTest`, `Stage12LoadIntegrationTest`.
+  - 앞의 4개는 PR CI의 전체 `test`에서 실행된다.
+  - `Stage12LoadIntegrationTest`는 `stage12-load` 태그라 기본 `test`와 CI에서 빠진다. 이번에 바꾼 곳은 `asText()` 세 줄뿐이다.
+- 처음 고칠 때 Python이 Windows 줄바꿈(CRLF)으로 파일을 썼다. 커밋 전에 LF로 되돌렸다(`.gitattributes`의 `eol=lf`).
+
 ## 잔액 부족 캡처와 PDF 갱신 — 2026-12-19
 
 사용자 요청("캡처·PDF 갱신")으로, 저장소의 잔액 부족 화면 캡처와 포트폴리오 PDF 6쪽 ③을 [새 화면 문구](#잔액-부족-화면-표시-개선--2026-12-19)로 바꿨다.
@@ -239,7 +265,7 @@
 - **실행하지 않은 것:**
   - 소단계 규칙에 따라 Redis Testcontainers 통합 테스트와 전체 `clean build`는 로컬에서 실행하지 않았다. 바뀐 것은 타입 선언뿐이다.
   - PR을 만들면 테스트 입력이 바뀌었으므로 CI가 전체 테스트를 다시 실행한다.
-- **남은 경고 (이번 범위 밖, 모두 테스트 코드 56개):**
+- **남은 경고 (이번 범위 밖, 모두 테스트 코드 56개):** → 같은 날 모두 정리했다([기록](#테스트-코드-경고-정리--2026-12-19)).
   - unchecked 38개: Mockito `any(Class)` stub 등.
   - deprecation 18개: Jackson 3 `JsonNode.asText()`·`textValue()`, `KafkaConsumer.close(Duration)`, AssertJ `catchThrowableOfType`.
 

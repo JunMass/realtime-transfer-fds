@@ -2,7 +2,6 @@ package com.example.realtime.fraud.notification;
 
 import com.example.realtime.fraud.domain.*;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.RowMapper;
 import java.time.Duration;
 import java.util.*;
 import static org.assertj.core.api.Assertions.*;
@@ -58,7 +57,7 @@ class NotificationRecoveryTest extends NotificationStateServiceTest {
     @Test void manualExpiryNeverRefundsOrSchedules() {
         failed();
         states.beginManual(request).orElseThrow();
-        doReturn(now.plusSeconds(60)).when(jdbc).queryForObject(eq("SELECT clock_timestamp()"), any(RowMapper.class));
+        doReturn(now.plusSeconds(60)).when(jdbc).queryForObject(eq("SELECT clock_timestamp()"), anyRowMapper());
         assertThat(states.recoverManually(request)).isTrue();
         assertThat(alert.isNotificationManualUsed()).isTrue();
         assertThat(alert.getNotificationNextRetryAt()).isNull();
@@ -75,7 +74,7 @@ class NotificationRecoveryTest extends NotificationStateServiceTest {
         failed();
         destination.deferUntil(now.plusSeconds(10));
         assertThat(states.beginManual(request)).isEmpty();
-        doReturn(now.plusSeconds(20)).when(jdbc).queryForObject(eq("SELECT clock_timestamp()"), any(RowMapper.class));
+        doReturn(now.plusSeconds(20)).when(jdbc).queryForObject(eq("SELECT clock_timestamp()"), anyRowMapper());
         when(jdbc.queryForObject(anyString(), eq(Boolean.class))).thenReturn(true);
         assertThat(states.beginManual(request)).isEmpty();
     }

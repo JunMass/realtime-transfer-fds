@@ -35,6 +35,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.apache.kafka.clients.consumer.CloseOptions;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -99,6 +100,9 @@ import static org.awaitility.Awaitility.await;
 // offsets start at 0 and no record, commit or DLT entry from another test is visible.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class TransferCommandConsumerFailureIntegrationTest {
+    // Typed matcher; any(ConsumerRecord.class) is a raw type.
+    private static ConsumerRecord<byte[], byte[]> anyRecord() { return any(); }
+
 
     // Started once for the class. In a local run, a broker per test took about 8.8 of each test's 12.6 s startup.
     @Container
@@ -293,7 +297,7 @@ class TransferCommandConsumerFailureIntegrationTest {
                             .isInstanceOfAny(CommitFailedException.class, RebalanceInProgressException.class);
                     return record.offset();
                 } finally {
-                    client.close(Duration.ofSeconds(3));
+                    client.close(CloseOptions.timeout(Duration.ofSeconds(3)));
                 }
             });
             assertThat(committedBeforeAck.await(20, TimeUnit.SECONDS)).isTrue();
@@ -308,7 +312,7 @@ class TransferCommandConsumerFailureIntegrationTest {
                             new OffsetAndMetadata(record.offset() + 1)), Duration.ofSeconds(5));
                     return record.offset();
                 } finally {
-                    client.close(Duration.ofSeconds(3));
+                    client.close(CloseOptions.timeout(Duration.ofSeconds(3)));
                 }
             });
             assertThat(newDelivery.get(30, TimeUnit.SECONDS)).isZero();
@@ -338,7 +342,7 @@ class TransferCommandConsumerFailureIntegrationTest {
             Acknowledgment acknowledgment = invocation.getArgument(1);
             new TransferCommandConsumer(testProcessor).consume(record, acknowledgment);
             return null;
-        }).when(consumer).consume(any(ConsumerRecord.class), any());
+        }).when(consumer).consume(anyRecord(), any());
     }
 
     private KafkaConsumer<byte[], byte[]> newSettlementClient(String clientId, int pollInterval) {
@@ -489,7 +493,7 @@ class TransferCommandConsumerFailureIntegrationTest {
                 invocation.callRealMethod();
             }
             return null;
-        }).when(consumer).consume(any(ConsumerRecord.class), any());
+        }).when(consumer).consume(anyRecord(), any());
         var command = new TransferCommand(UUID.randomUUID(), 999999L, 1000000L, new BigDecimal("1000.00"));
         producer.publish(command);
         awaitConsumerStopped();
@@ -502,7 +506,7 @@ class TransferCommandConsumerFailureIntegrationTest {
         verify(settlement).handle(command);
         verify(dltPublisher).publishCommand(any(), anyString(), any());
         verify(dltPublisher, never()).publishRaw(any(), anyString(), any(), any());
-        verify(consumer, times(2)).consume(any(ConsumerRecord.class), any());
+        verify(consumer, times(2)).consume(anyRecord(), any());
     }
 
     @Test
