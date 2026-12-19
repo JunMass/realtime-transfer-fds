@@ -100,7 +100,7 @@ import static org.awaitility.Awaitility.await;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class TransferCommandConsumerFailureIntegrationTest {
 
-    // Started once for the class. A broker per test spent about 8.8 of each test's 12.6 s startup.
+    // Started once for the class. In a local run, a broker per test took about 8.8 of each test's 12.6 s startup.
     @Container
     @ServiceConnection
     static final ConfluentKafkaContainer KAFKA = new ConfluentKafkaContainer(KafkaTestcontainersConfiguration.IMAGE);
