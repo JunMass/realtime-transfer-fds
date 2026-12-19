@@ -64,6 +64,14 @@ import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.kafka.ConfluentKafkaContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.ApplicationContextInitializer;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.test.context.ContextConfiguration;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -75,21 +83,31 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+@Testcontainers
 @ActiveProfiles("test")
 @Import({
         PostgreSqlTestcontainersConfiguration.class,
-        KafkaTestcontainersConfiguration.class,
         TransferCommandConsumerFailureIntegrationTest.ConsumerTestConfiguration.class
 })
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
         properties = "app.kafka.consumer.transfer-command.enabled=true"
 )
+@ContextConfiguration(initializers = TransferCommandConsumerFailureIntegrationTest.IsolatedKafkaNames.class)
+// Every test still gets a fresh Spring context and PostgreSQL container. Only the Kafka broker
+// is shared, and IsolatedKafkaNames gives each context its own topics and consumer group, so
+// offsets start at 0 and no record, commit or DLT entry from another test is visible.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class TransferCommandConsumerFailureIntegrationTest {
 
-    private static final String TOPIC_NAME = "transfer-command";
-    private static final String GROUP_ID = "settlement";
+    // Started once for the class. A broker per test spent about 8.8 of each test's 12.6 s startup.
+    @Container
+    @ServiceConnection
+    static final ConfluentKafkaContainer KAFKA = new ConfluentKafkaContainer(KafkaTestcontainersConfiguration.IMAGE);
+
+    @Value("${app.kafka.topics.transfer-command}") private String topicName;
+    @Value("${app.kafka.topics.transfer-command-dlt}") private String dltTopicName;
+    @Value("${spring.kafka.consumer.group-id}") private String groupId;
 
     @Autowired
     private TransferCommandProducer producer;
@@ -99,9 +117,6 @@ class TransferCommandConsumerFailureIntegrationTest {
 
     @Autowired
     private KafkaListenerEndpointRegistry listenerRegistry;
-
-    @Autowired
-    private ConfluentKafkaContainer kafkaContainer;
 
     @Autowired private AuditLogRepository audits;
     @MockitoSpyBean private TransferDltPublisher dltPublisher;
@@ -164,7 +179,7 @@ class TransferCommandConsumerFailureIntegrationTest {
             throw new TransactionSystemException("simulated lost commit response");
         });
         useProcessorAtConsumerBoundary(new TransferRecordProcessor(settlement, completedLookup, auditService,
-                recovery, mapper, GROUP_ID, boundary));
+                recovery, mapper, groupId, boundary));
         producer.publish(command);
         await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));
         verify(completedLookup).find(command);
@@ -227,15 +242,15 @@ class TransferCommandConsumerFailureIntegrationTest {
         var pauseCount = new AtomicInteger();
         var publicationNanos = new java.util.concurrent.atomic.AtomicLong();
         doAnswer(invocation -> {
-            var docker = kafkaContainer.getDockerClient();
-            docker.pauseContainerCmd(kafkaContainer.getContainerId()).exec();
+            var docker = KAFKA.getDockerClient();
+            docker.pauseContainerCmd(KAFKA.getContainerId()).exec();
             pauseCount.incrementAndGet();
             long started = System.nanoTime();
             try {
                 return invocation.callRealMethod();
             } finally {
                 publicationNanos.set(System.nanoTime() - started);
-                docker.unpauseContainerCmd(kafkaContainer.getContainerId()).exec();
+                docker.unpauseContainerCmd(KAFKA.getContainerId()).exec();
             }
         }).when(dltPublisher).publishCommand(any(), anyString(), any());
         var command = new TransferCommand(UUID.randomUUID(), 999999L, 1000000L, new BigDecimal("10.00"));
@@ -267,7 +282,7 @@ class TransferCommandConsumerFailureIntegrationTest {
             var oldDelivery = workers.submit(() -> {
                 var client = newSettlementClient("old-owner", 1000);
                 try {
-                    client.subscribe(List.of(TOPIC_NAME));
+                    client.subscribe(List.of(topicName));
                     var record = pollOne(client);
                     processor.process(record);
                     committedBeforeAck.countDown();
@@ -286,7 +301,7 @@ class TransferCommandConsumerFailureIntegrationTest {
             var newDelivery = workers.submit(() -> {
                 var client = newSettlementClient("new-owner", 10000);
                 try {
-                    client.subscribe(List.of(TOPIC_NAME));
+                    client.subscribe(List.of(topicName));
                     var record = pollOne(client);
                     processor.process(record);
                     client.commitSync(Map.of(new TopicPartition(record.topic(), record.partition()),
@@ -314,7 +329,7 @@ class TransferCommandConsumerFailureIntegrationTest {
 
     private void useHandlerAtConsumerBoundary(TransferCommandHandler handler) {
         useProcessorAtConsumerBoundary(new TransferRecordProcessor(handler, completedLookup, auditService,
-                recovery, mapper, GROUP_ID, messageTransactions));
+                recovery, mapper, groupId, messageTransactions));
     }
 
     private void useProcessorAtConsumerBoundary(TransferRecordProcessor testProcessor) {
@@ -328,8 +343,8 @@ class TransferCommandConsumerFailureIntegrationTest {
 
     private KafkaConsumer<byte[], byte[]> newSettlementClient(String clientId, int pollInterval) {
         var properties = new HashMap<String, Object>();
-        properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafkaContainer.getBootstrapServers());
-        properties.put(ConsumerConfig.GROUP_ID_CONFIG, GROUP_ID);
+        properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers());
+        properties.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
         properties.put(ConsumerConfig.CLIENT_ID_CONFIG, clientId);
         properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
@@ -355,11 +370,11 @@ class TransferCommandConsumerFailureIntegrationTest {
 
     private void publishBytes(byte[] key, byte[] value) throws Exception {
         var properties = new HashMap<String, Object>();
-        properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, kafkaContainer.getBootstrapServers());
+        properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers());
         properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class);
         properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class);
         try (var client = new KafkaProducer<byte[], byte[]>(properties)) {
-            var record = new ProducerRecord<byte[], byte[]>(TOPIC_NAME, 0, key, value);
+            var record = new ProducerRecord<byte[], byte[]>(topicName, 0, key, value);
             record.headers().add("Authorization", new byte[]{1});
             record.headers().add("__TypeId__", new byte[]{1});
             record.headers().add(TransferDltPublisher.ORIGINAL_OFFSET, new byte[]{99});
@@ -608,13 +623,13 @@ class TransferCommandConsumerFailureIntegrationTest {
 
     private List<ConsumerRecord<byte[], byte[]>> readDlt(int expected) {
         Map<String, Object> props = new HashMap<>();
-        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafkaContainer.getBootstrapServers());
+        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers());
         props.put(ConsumerConfig.GROUP_ID_CONFIG, "dlt-test-" + UUID.randomUUID());
         props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class);
         props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class);
         try (var consumer = new KafkaConsumer<byte[], byte[]>(props)) {
-            var partition = new TopicPartition("transfer-command-dlt", 0);
+            var partition = new TopicPartition(dltTopicName, 0);
             consumer.assign(List.of(partition));
             consumer.seekToBeginning(List.of(partition));
             var records = new java.util.ArrayList<ConsumerRecord<byte[], byte[]>>();
@@ -656,13 +671,13 @@ class TransferCommandConsumerFailureIntegrationTest {
         Map<String, Object> properties = new HashMap<>();
         properties.put(
                 ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
-                kafkaContainer.getBootstrapServers()
+                KAFKA.getBootstrapServers()
         );
         properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
 
         try (KafkaProducer<String, String> rawProducer = new KafkaProducer<>(properties)) {
-            rawProducer.send(new ProducerRecord<>(TOPIC_NAME, key, payload))
+            rawProducer.send(new ProducerRecord<>(topicName, key, payload))
                     .get(5, TimeUnit.SECONDS);
         }
     }
@@ -670,15 +685,15 @@ class TransferCommandConsumerFailureIntegrationTest {
     private long committedOffset() throws Exception {
         Map<String, Object> properties = Map.of(
                 AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG,
-                kafkaContainer.getBootstrapServers()
+                KAFKA.getBootstrapServers()
         );
 
         try (AdminClient adminClient = AdminClient.create(properties)) {
             Map<TopicPartition, OffsetAndMetadata> offsets = adminClient
-                    .listConsumerGroupOffsets(GROUP_ID)
+                    .listConsumerGroupOffsets(groupId)
                     .partitionsToOffsetAndMetadata()
                     .get(5, TimeUnit.SECONDS);
-            OffsetAndMetadata offset = offsets.get(new TopicPartition(TOPIC_NAME, 0));
+            OffsetAndMetadata offset = offsets.get(new TopicPartition(topicName, 0));
             return offset == null ? -1L : offset.offset();
         }
     }
@@ -690,16 +705,28 @@ class TransferCommandConsumerFailureIntegrationTest {
             return new TransactionFailureProbe(jdbc);
         }
 
-        @Bean NewTopic transferDltTopic() {
-            return TopicBuilder.name("transfer-command-dlt").partitions(1).replicas(1).build();
+        @Bean NewTopic transferDltTopic(@Value("${app.kafka.topics.transfer-command-dlt}") String name) {
+            return TopicBuilder.name(name).partitions(1).replicas(1).build();
         }
 
         @Bean
-        NewTopic transferCommandTopic() {
-            return TopicBuilder.name(TOPIC_NAME)
+        NewTopic transferCommandTopic(@Value("${app.kafka.topics.transfer-command}") String name) {
+            return TopicBuilder.name(name)
                     .partitions(1)
                     .replicas(1)
                     .build();
+        }
+    }
+
+    /** Gives each test context its own topic, DLT topic and consumer group on the shared broker. */
+    static class IsolatedKafkaNames implements ApplicationContextInitializer<ConfigurableApplicationContext> {
+        @Override
+        public void initialize(ConfigurableApplicationContext context) {
+            String suffix = UUID.randomUUID().toString().substring(0, 8);
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("isolatedKafkaNames", Map.of(
+                    "app.kafka.topics.transfer-command", "transfer-command-" + suffix,
+                    "app.kafka.topics.transfer-command-dlt", "transfer-command-dlt-" + suffix,
+                    "spring.kafka.consumer.group-id", "settlement-" + suffix)));
         }
     }
 
