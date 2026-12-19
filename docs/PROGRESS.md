@@ -1,5 +1,41 @@
 # 진행 상태
 
+## FDS 조회 인덱스 정비 — 2026-12-19
+
+사용자 요청("FDS 복구 인덱스")으로, FDS 이력 대조와 복구 후보 조회가 쌓인 이력에 비례해 느려지던 인덱스를 바꿨다. 설계와 대안은 [설계 결정](DECISIONS.md#fds-이력-대조와-복구-조회의-인덱스를-쿼리-모양에-맞춘다--2026-12-19)에 있다.
+
+**바꾼 것**
+- **V8 마이그레이션:** `V8__index_fds_lookups.sql`.
+  - `idx_account_transfer_source_account (source_account_id)` → `idx_account_transfer_source_completed_at (source_account_id, completed_at)`
+  - `idx_account_transfer_fds_recovery (status, fds_status, fds_attempt_count)` → `idx_account_transfer_fds_unfinished (completed_at, id)`, FDS 작업이 남은 행만 담는 부분 인덱스
+- **`FdsHistoryVerifier`:** 이력 대조 SQL을 `SQL` 상수로 뺐다. 테스트가 같은 문장의 실행 계획을 검사하기 위해서이고, 동작은 같다.
+- **`FdsRecoveryCandidates`:** SQL 위에 부분 인덱스와의 관계를 주석으로 남겼다.
+- **테스트:** 새 `FdsLookupIndexIntegrationTest`(Testcontainers PostgreSQL). `PendingBacklogIntegrationTest`의 10만 건 테스트에 미처리 수 조회의 실행 계획 검사를 추가했다.
+
+**검증**
+- **실행 계획 측정 (Docker Desktop 29.6.2):** 일회용 `postgres:16.4-alpine` 컨테이너(호스트 포트 없음)에 V1~V7을 적용하고 합성 데이터를 넣었다.
+  - 데이터: 계좌 10,000개, 90일에 걸친 완료 이체 2,000,000건. 계좌 1이 200,000건을 보낸다. 재시도가 끝난 FDS 실패 5,049건, 미처리 행 370건(유예가 지난 PENDING 200, 방금 된 PENDING 100, 재시도 FAILED 50, PROCESSING 20).
+  - 애플리케이션과 같은 파라미터 타입의 prepared statement를 한 번 실행해 캐시를 데운 뒤 `EXPLAIN (ANALYZE, BUFFERS)`로 쟀다. V8을 적용하고(3초) `ANALYZE` 뒤 같은 쿼리를 다시 쟀다.
+
+| 쿼리 | V7까지 | V8 |
+| --- | --- | --- |
+| 이력 대조, 이체 20만 건 계좌, 10분 창(15건) | Parallel Bitmap Heap Scan, 85.3 ms, 버퍼 34,660 (66,662행 걸러냄) | `source_completed_at` 범위 검색, 0.21 ms, 버퍼 7 |
+| 이력 대조, 일반 계좌(이체 180건) | 0.57 ms, 버퍼 183 | 0.11 ms, 버퍼 3 |
+| 복구 후보 20건 | BitmapOr + 정렬, 4.6 ms, 버퍼 135 (5,134행 걸러냄) | `fds_unfinished` 순서대로 읽기, 0.08 ms, 버퍼 6 |
+| FDS 미처리 수(최대 1,001행) | 0.32 ms, 버퍼 11 | 0.23 ms, 버퍼 19 |
+
+  - 인덱스 크기: 이력용 16 MB → 60 MB, 복구용 13 MB → 32 kB.
+  - 같은 데이터에서 인덱스 사용을 끄고(`enable_indexscan`·`enable_bitmapscan`·`enable_indexonlyscan` off) 돌린 결과와, 켜고 돌린 결과의 정렬된 id 목록 md5가 같았다(복구 335행, 이력 15행).
+  - 재사용되는 prepared statement의 generic plan(`plan_cache_mode = force_generic_plan`)에서도 복구 조회는 부분 인덱스를 썼다.
+  - 새 통합 테스트와 같은 데이터(끝난 이체 50,000건)를 같은 컨테이너의 별도 DB에 넣고 계획과 결과(복구 3건, 이력 54건)를 미리 확인했다. 끝난 뒤 컨테이너와 익명 볼륨을 지웠다.
+  - 숫자는 이 합성 데이터에서 한 번 잰 값이다. 쓰기 쪽 비용은 재지 않았다.
+- **로컬 컴파일 (`Invoke-LocalGradle.ps1`):** scratchpad init 스크립트로 `-Xlint:deprecation,removal,unchecked,rawtypes`를 켜고 `compileJava compileTestJava`. BUILD SUCCESSFUL, 경고 0.
+- **로컬 단위 테스트:** `FdsHistoryVerifierTest`, `FdsRecoverySchedulerTest`, `PendingBacklogObservationTest`, `FdsProcessingServiceTest` 4개 클래스 36개 통과, 실패 0.
+- **통합 테스트 (Testcontainers):** 로컬에서는 실행하지 않았다. [PR 29](https://github.com/JunMass/realtime-transfer-fds/pull/29) CI(`77e901c`)의 `./gradlew clean build`에서 `test` 작업이 캐시 없이 돌아 통과했다(build job 6분, 그중 `test` 약 4분 46초). `test`는 `stage12-load` 태그만 빼고 모두 실행한다. 이미지 빌드·검사 job도 통과했다.
+  - `FdsLookupIndexIntegrationTest`: V8이 두 인덱스를 바꿨는지, 복구 조회가 부분 인덱스로 기한이 된 3건만 오래된 순으로 돌려주는지, 이력 대조가 새 인덱스로 10분 창만 읽어 54건을 돌려주는지.
+  - 기존 FDS·미처리 집계 통합 테스트가 V8 위에서 그대로 통과하는지.
+- 문서 확인: `git diff --check` 통과. 바꾼 문서 3개(PROGRESS, DECISIONS, PENDING_BACKLOG)의 상대 링크·anchor 302개 중 누락 0.
+
 ## 정산 리스너 자동 재시작 추가 — 2026-12-19
 
 사용자 요청("리스너 정지 정책")으로, 알 수 없는 오류로 멈춘 정산 리스너가 짧은 장애 뒤에도 앱을 재시작해야만 다시 돌던 문제를 고쳤다. 정지 원칙(ACK하지 않고 멈춤)은 그대로이고, 정지 뒤 정해진 간격으로 몇 번만 다시 켠다. 설계와 대안은 [설계 결정](DECISIONS.md#알-수-없는-오류로-멈춘-정산-리스너를-몇-번만-자동으로-다시-켠다--2026-12-19)에 있다.
@@ -2719,4 +2755,5 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
   - 남은 한계: 앱이 도는 중에 리밸런스 없이 토픽이 다시 만들어지는 경우는 일부만 막는다. DLT 헤더에는 TopicId가 없다. 사라진 Kafka 데이터 속 처리 전 메시지는 되살리지 못한다.
   - V7은 이전 Consumer를 lag 0으로 멈춘 뒤 적용한다.
   - 개발용·빠른 시작 Compose는 2026-12-19부터 Kafka 데이터를 볼륨(`/var/lib/kafka/data`)에 둔다. [옮긴 기록](#개발용-kafka-데이터를-볼륨으로-옮김--2026-12-19)
+- FDS 이력 대조와 복구 후보 조회는 2026-12-19 V8부터 쿼리 모양에 맞춘 인덱스를 쓴다. 측정은 합성 데이터 한 번이고 쓰기 비용은 재지 않았다. V8의 `CREATE INDEX`는 생성 중 `account_transfer` 쓰기를 막으므로 큰 테이블에서는 `CONCURRENTLY`로 먼저 만들어야 한다. [기록](#fds-조회-인덱스-정비--2026-12-19)
 - Testcontainers Kafka는 현재 Confluent Platform 7.6.1 이미지를, 로컬 Compose는 Apache Kafka 3.9.0 KRaft 이미지를 사용하므로 배포 이미지 자체의 완전한 동등성은 보장하지 않는다.

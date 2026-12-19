@@ -32,7 +32,7 @@ UNKNOWN이면 count·하한 여부·대기 시간·observedAt이 모두 null이�
 - 최초 info 요청에서 조회하고 완료 후 10초 동안 성공/실패 snapshot 모두 재사용한다. JVM별 캐시이며 재시작 시 사라진다. 서버 기동·non-web CLI Bean 생성만으로 조회하거나 새 스케줄러를 시작하지 않는다.
 - TTL은 단조 증가 clock으로 계산한다. 같은 JVM의 동시 조회는 하나의 갱신을 공유한다. 갱신 중 요청은 기다릴 수 있다. 캐시된 대기 시간은 관측 당시 값으로 고정되므로 `observedAt`과 함께 읽는다. 실시간 증가 카운터가 아니다.
 - 대상별 전용 JdbcTemplate에 SQL timeout 2초를 설정한다. 공용 template은 바꾸지 않는다. connection 획득(기본 Hikari 5초), 두 순차 조회, 기존 operations 목적지 조회, 캐시 갱신 대기는 별도이므로 **HTTP 전체 2초 deadline이 아니다.**
-- LIMIT는 집계에 넘기는 행 수를 제한하지만 조건 검색/정렬을 포함한 DB 작업량을 보장하지 않는다. 12단계 종료에 배경 10만 건 + PENDING 1,001건의 실행 계획/비용을 확인했다. 해당 조건에서는 기존 인덱스를 사용해 새 migration은 추가하지 않았다. 더 큰 적체/다른 선택도까지의 보장은 아니며 [인수 기록](STAGE_12_ACCEPTANCE.md)을 따른다.
+- LIMIT는 집계에 넘기는 행 수를 제한하지만 조건 검색/정렬을 포함한 DB 작업량을 보장하지 않는다. 12단계 종료에 배경 10만 건 + PENDING 1,001건의 실행 계획/비용을 확인했다. 해당 조건에서는 기존 인덱스를 사용해 새 migration은 추가하지 않았다. 더 큰 적체/다른 선택도까지의 보장은 아니며 [인수 기록](STAGE_12_ACCEPTANCE.md)을 따른다. 2026-12-19 V8부터 FDS 조회는 FDS 작업이 남은 행만 담은 부분 인덱스 `idx_account_transfer_fds_unfinished`를 쓴다([결정](DECISIONS.md#fds-이력-대조와-복구-조회의-인덱스를-쿼리-모양에-맞춘다--2026-12-19)).
 - 전체 count 재조회·개별 원장 데이터 반환·Prometheus/Grafana 설치·자동 장애 판정은 추가하지 않는다.
 
 ## 직접 확인과 검증 한계
