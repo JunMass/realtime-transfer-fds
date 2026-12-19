@@ -1,5 +1,34 @@
 # 진행 상태
 
+## 느린 통합 테스트의 Kafka 컨테이너 공유 — 2026-12-19
+
+사용자 요청("느린 테스트 개선")으로 가장 느린 `TransferCommandConsumerFailureIntegrationTest`를 고쳤다. 프로젝트 전체 점검에서 이 클래스가 전체 테스트 시간의 대부분(306.7초)을 쓴다고 본 항목의 후속이다.
+
+- **원인:** 테스트마다 `@DirtiesContext(AFTER_EACH_TEST_METHOD)`로 Spring 컨텍스트를 새로 띄우고, Kafka·PostgreSQL 컨테이너도 컨텍스트 bean이었다. 마지막 로컬 실행(2026-12-18) 로그를 집계하면 다음과 같다.
+  - 컨텍스트 시작이 테스트당 평균 12.6초였다. 그중 Kafka가 8.8초, PostgreSQL이 1.9초다.
+  - 클래스 전체는 306.7초, 테스트 본문 합계는 약 97초였다.
+- **변경:**
+  - Kafka를 `@Container @ServiceConnection static` 필드로 옮겨 클래스에서 한 번만 띄운다.
+  - `ApplicationContextInitializer`가 컨텍스트마다 명령 토픽·DLT 토픽·컨슈머 그룹 이름에 무작위 8자리 접미사를 붙인다. 각 테스트는 새 브로커처럼 offset 0부터 시작하고, 다른 테스트의 레코드·커밋·DLT를 보지 않는다. 검사 코드는 바꾸지 않았다.
+  - Spring 컨텍스트와 PostgreSQL은 테스트마다 새로 띄운다. bean 상태와 DB 행은 공유하지 않는다.
+  - `KafkaTestcontainersConfiguration.IMAGE`로 Kafka 이미지 태그를 한 곳에 둔다.
+  - 컨텍스트 하나를 공유하는 안은 택하지 않았다. 멈춘 리스너, probe bean, DB 행을 테스트마다 되돌려야 하기 때문이다.
+- **로컬 확인:**
+  - `compileTestJava` 통과.
+  - 통합 테스트는 로컬에서 실행하지 않았다. 그때 Docker Desktop이 꺼져 있었고, 사용자가 "PR CI로 확인"을 골랐다.
+- **CI 결과 ([PR 18](https://github.com/JunMass/realtime-transfer-fds/pull/18), [실행 50426054580](https://github.com/JunMass/realtime-transfer-fds/actions/runs/50426054580)):**
+  - **build:** `:compileTestJava`와 `:test`가 실제로 실행됐다(`FROM-CACHE` 아님). `BUILD SUCCESSFUL in 4m 43s`로 전체 테스트가 통과했다. CI 로그에는 테스트 개수가 나오지 않아 개수는 확인하지 않았다.
+  - **비교:** 캐시 없이 돈 [주간 점검 수동 실행](https://github.com/JunMass/realtime-transfer-fds/actions/runs/50420673915)과 로그 시각으로 비교했다.
+    - test 작업 구간(`testClasses`→`check`)이 5분 29초에서 4분 26초로 63초(약 19%) 줄었다.
+    - `BUILD` 시간은 5분 54초에서 4분 43초가 됐다.
+    - 두 실행은 runner가 다르고 표본이 하나씩이다. PR 실행은 `compileJava`를 캐시에서 가져왔지만, 수동 실행에서도 이 작업은 3초 안팎이었다.
+  - **예상과의 차이:** 로컬 측정으로는 약 150초 단축을 예상했지만 CI에서는 63초였다. Linux runner에서 Kafka가 로컬 Windows Docker Desktop보다 빨리 뜨기 때문이라고 추정한다. CI는 클래스별 테스트 보고서를 남기지 않아 직접 확인하지는 않았다.
+- **이미지 job 실패:**
+  - 같은 실행의 이미지 job은 테스트 변경과 무관하게 실패했다. Docker 빌드 안의 Gradle이 Maven Central에서 세 번 모두 `429 Too Many Requests`를 받았다.
+  - 직전에 넣은 재시도가 GitHub runner에서 처음 동작했다. 60초·120초 경고 뒤 마지막 오류가 설계대로 나왔지만, 요청 한도가 3분 넘게 이어져 통과하지 못했다. [이미지 CI](IMAGE_CI.md#일시적-다운로드-오류-재시도--2026-12-19-추가)의 한계에 적었다.
+  - 2026-12-19(UTC) 이미지 job 13회(재실행 포함) 중 2회가 429로 실패했다. 둘 다 오늘 처음 나온 실패다. Docker 빌드가 Maven Central에서 의존성을 받지 않게 하는 근본 대책이 필요하다. 아직 하지 않았다.
+- **이 기록의 확인:** `git diff --check` 통과, 이 문서와 IMAGE_CI의 상대 링크·anchor 175개 누락 0. 테스트 주석만 함께 고쳤으며, 이 커밋의 PR CI가 테스트를 다시 실행한다.
+
 ## 이미지 빌드 429 대비 — 2026-12-19
 
 사용자 요청("429 대비부터")으로, [CI 수동 실행 확인](#ci-수동-실행-확인--2026-12-19)에서 본 Maven Central 429 실패에 대비했다. 결정 근거는 [설계 결정](DECISIONS.md#이미지-빌드는-일시적-다운로드-오류만-재시도--2026-12-19), 동작 계약은 [이미지 CI](IMAGE_CI.md#일시적-다운로드-오류-재시도--2026-12-19-추가)에 있다.
