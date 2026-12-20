@@ -1,5 +1,21 @@
 # 진행 상태
 
+## 개발용 DB에 V7·V8 적용 — 2026-12-20
+
+사용자 요청("남은거하자"에서 "개발 DB에 V7·V8 적용" 선택)으로, 로컬 데모용 개발 스택(`realtime-transfer-fds-*` 컨테이너 3개)을 최신 main(`82bd1a1`)으로 한 번 띄워 마이그레이션을 적용했다. 데이터는 지우지 않았다.
+
+1. **적용 전 확인 (조회만):** Flyway 이력은 V6까지였다. `settlement` 그룹 lag은 모든 파티션에서 0이었다(파티션 0: 10/10, 2: 6/6, 1: 메시지 없음). 남은 FDS 작업(PENDING·PROCESSING·재시도 대기 FAILED)은 0건이었다. 기존 기록은 메시지 처리 16건, 메시지 감사 2건, FDS 경보 3건이었다.
+2. **기동:** [로컬 데모 가이드](LOCAL_DEMO_TEST_GUIDE.md#1-4-로컬-이체fds-활성-서버-실행)의 1-4 절차 그대로 처리 활성 서버를 띄웠다. Flyway가 V7·V8을 적용했고(`now at version v8`), 서버는 7.8초 만에 떴다.
+3. **적용 결과:** 기존 처리 기록 16건과 감사 2건에는 예약 ID `AAAAAAAAAAAAAAAAAAAAAA`가 들어갔다. `account_transfer` 인덱스는 `idx_account_transfer_source_completed_at`과 `idx_account_transfer_fds_unfinished`로 바뀌었다.
+4. **정상 이체 1건:** 검증용 계좌 2개(`V8-CHECK-SRC-20261220` 잔액 10000.00, `V8-CHECK-DST-20261220` 잔액 0)를 만들고 1000.00을 보냈다. 202 접수 뒤 결과 조회는 거래 COMPLETED, FDS COMPLETED(시도 1회, 경보 0)였다. 잔액은 9000.00/1000.00이 됐다.
+   - 새 처리 기록에는 `kafka-topics --describe`가 보여 주는 `transfer-command`의 실제 TopicId가 들어갔다.
+   - 처리 뒤 lag은 모든 파티션에서 0이었다. readiness는 200, info의 `transferConsumer`는 RUNNING, 자동 재시작은 IDLE 0/3이었다.
+   - 새 계좌의 첫 거래라 FDS가 이력 대조 경로를 탔을 것으로 보지만, 그 경로를 탔는지는 따로 확인하지 않았다.
+5. **로그:** 앱 로그에 ERROR 0줄. 토큰 원문과 그 해시는 0건이었다("bearer"는 Kafka 클라이언트 설정 이름 `sasl.oauthbearer.*`뿐이었다).
+6. **정리:** 직접 띄운 앱 프로세스를 종료했다(bootRun은 그 때문에 실패 코드로 끝났다). 컨테이너 3개는 원래대로 멈췄고, 직접 켠 Docker Desktop도 껐다. 검증용 계좌 2개와 이체 1건은 개발 DB에 남아 있다.
+
+문서만 바꿨으므로 로컬 컴파일·단위 테스트·컨테이너 빌드는 실행하지 않았다. 문서 확인은 `git diff --check`와 상대 링크·anchor 검사로 했다.
+
 ## README 한계 절 보강 — 2026-12-19
 
 사용자 요청("README에 추가")으로, 단계 종료 뒤 더한 개선 세 가지의 한계를 README "보장하지 않는 것" 절에 짧게 적었다. 대상은 [정산 리스너 자동 재시작](#정산-리스너-자동-재시작-추가--2026-12-19), [처리 기록 키의 TopicId](#처리-기록-키에-kafka-topicid-추가--2026-12-19), [FDS 조회 인덱스](#fds-조회-인덱스-정비--2026-12-19)다. 설계 결정 문서의 "보장하지 않는 범위"를 줄인 것이고 새 주장은 없다.
@@ -2736,7 +2752,7 @@ $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle/verification-gradle-home'
 - [데모 보안 계약](DEMO_SECURITY.md)의 역할 제어·헤더 Bearer·로컬 바인딩을 구현했다. 웹 실행에는 두 역할 토큰의 해시가 필요하며 실제 `.env`나 토큰은 에이전트가 변경하지 않았다. 소단계 검증은 컴파일·빠른 테스트로 제한했다.
 - 12단계 [인수 기록](STAGE_12_ACCEPTANCE.md)·[면접 복습](STAGE_12_REVIEW.md)을 완료했다. 13단계 [이미지 계획](CONTAINER_IMAGE.md)·[격리 실행](CONTAINER_RUN.md)·[CI build/scan](IMAGE_CI.md)을 작성하고 [로컬 인수](STAGE_13_ACCEPTANCE.md)/[면접 복습](STAGE_13_REVIEW.md)을 완료했다. 보안 패치 후 전체 회귀 819개·이미지 실행·Linux HIGH/CRITICAL gate를 통과했다. 코드 커밋 5851f2b의 원격 CI/SHA 산출물도 확인했고, 공개 배포는 별도 14단계다. 소단계는 정적/빠른 검증만 하고 전체 회귀는 단계 종료에 모아서 한다. 외부 TLS/방화벽·백업/복구는 14단계에서 결정·검증하며 기존 MDC/외부 대시보드 장기 목표를 이번 완료로 취급하지 않는다.
 - 로컬 이체 데모가 필요하면 V3 적용 전 모든 구버전 Consumer/진행 중 트랜잭션을 종료하고 Topic·기존 offset을 확인한 뒤 명시적으로 Consumer를 활성화한다. 혼합 rolling 배포는 지원하지 않는다.
-- V7(2026-12-19, 처리 기록 키에 TopicId 추가)도 같다. 이전 Consumer를 consumer lag 0으로 멈춘 뒤 적용한다. 개발용 DB와 남아 있는 `fds-quickstart` 볼륨은 다음 기동 때 V7이 적용된다. [기록](#처리-기록-키에-kafka-topicid-추가--2026-12-19)
+- V7(2026-12-19, 처리 기록 키에 TopicId 추가)도 같다. 이전 Consumer를 consumer lag 0으로 멈춘 뒤 적용한다. 개발용 DB에는 2026-12-20에 V7·V8을 적용했다([기록](#개발용-db에-v7v8-적용--2026-12-20)). 남아 있는 `fds-quickstart` 볼륨은 다음 기동 때 적용된다. [V7 기록](#처리-기록-키에-kafka-topicid-추가--2026-12-19)
 - 커밋·원격 반영 여부는 `git status -sb`와 `git log -1 --oneline`으로 확인한다.
 
 8-1 설계 완료는 Retry·DLT 구현 완료나 새 조회 API 제공을 뜻하지 않는다. 9~15단계의 결정 항목은 [프로젝트 개요](PROJECT_OVERVIEW.md)에 보존하며 지금 선행 구현하지 않는다.
