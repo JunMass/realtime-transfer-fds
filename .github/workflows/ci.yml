@@ -8,7 +8,7 @@ on:
   # Weekly full check even when no commit lands: every test runs again without the Gradle
   # build cache, and the image is rescanned against the latest vulnerability DB.
   schedule:
-    - cron: '0 18 * * 0' # Sundays 18:00 UTC = Mondays 03:00 KST
+    - cron: '0 10 * * 0' # Sundays 10:00 UTC = Sundays 19:00 KST
   workflow_dispatch:
 
 permissions:
