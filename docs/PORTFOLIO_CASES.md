@@ -1,6 +1,6 @@
 # 포트폴리오 대표 사례
 
-2026-10-26 설명 자료. 사례 5는 2026-12-18에 추가했다. 아래 수치는 기존 기록에서 가져왔으며 이번 문서 작업으로 다시 테스트하지 않았다. 구조는 [ARCHITECTURE](ARCHITECTURE.md), 현재 미완료 항목은 [PROGRESS](PROGRESS.md)를 따른다.
+2026-12-27 갱신. [처리 구조](ARCHITECTURE.md), [부하·장애 측정표](FDS_SOAK_RESULTS.md), [단계별 검증 기록](PROGRESS.md)을 함께 보면 각 사례의 구현 시점과 검증 범위를 확인할 수 있다.
 
 ## 사례 1. 중복 요청과 잔액 정합성
 
@@ -78,7 +78,9 @@
 
 **검토할 대안**: DB로 집계를 다시 계산하면 정확하지만 집계 경로가 Redis와 DB 두 개가 된다. Redis의 관측 시작 시각을 DB 최초 거래 시각으로 앞당기면 키 유실을 충분한 이력(AVAILABLE)으로 숨길 수 있다. 현행 유지는 안전하지만 정상적인 첫 거래도 평가 실패로 보인다.
 
-**선택** 매 평가에서 같은 출금 계좌의 최대 시간 창을 PostgreSQL과 대조한다. 완료 시각 경계는 Redis와 동일하게 밀리초로 맞춘다. 거래 ID가 일치하면 기존 집계를 유지하며 관측 기간이 짧은 경우 DATABASE_VERIFIED로 표시한다. ID가 다르면 해당 창을 DB 거래로 다시 계산해 DATABASE_REBUILT로 기록한다. 이전 집계에 금액을 더하지 않으므로 중복 집계하지 않는다.
+**선택** PostgreSQL이 이체 INSERT 시점에 완료 시각을 만들고 `RETURNING`으로 돌려준다. 이 시각을 기준으로 두 저장소의 창 경계를 밀리초 단위로 맞춘다. 일반 경로에서는 거래 ID 집합과 빈도·금액 합계·수취인 수를 모두 대조한다. 일치하면 관측 기간에 따라 `AVAILABLE` 또는 `DATABASE_VERIFIED`로 기록한다. 하나라도 다르면 해당 구간을 DB 이력으로 다시 계산하고 `DATABASE_REBUILT`로 기록한다.
+
+**ID가 일치해도 놓칠 수 있는 경고** [통합 테스트](../src/test/java/com/example/realtime/fraud/service/FdsIntegrationTest.java)의 `historicalAmountMismatch`는 3.00 이체 후 Redis의 금액만 1.00으로 바꾸고 다시 3.00을 이체한다. Redis 합계 4.00은 임계값 5.00에 못 미친다. DB로 재집계한 결과 금액 합계 경고에 관측값 6.00과 `DATABASE_REBUILT`가 남는지 확인한다.
 
 **근거**:
 
@@ -86,15 +88,19 @@
 - [검증기 단위 테스트](../src/test/java/com/example/realtime/fraud/service/FdsHistoryVerifierTest.java) 7개를 포함한 단위 89개와, [FDS 통합 테스트](../src/test/java/com/example/realtime/fraud/service/FdsIntegrationTest.java)의 첫 거래·미관측 거래·창 경계 시나리오를 포함한 FDS 통합 33개가 로컬에서 통과했다(2026-12-16).
 - 병합 전 PR CI(커밋 22634fb)에서 전체 `clean build`와 이미지 검사가 통과했다. 기록은 [진행 상태](PROGRESS.md)에 있다.
 
-**트레이드오프·한계** 긴 이력에도 DB 조회가 한 번 필요해졌다. 조회 시점에 커밋되지 않은 거래와 ID가 같은 값 변조는 확인하지 못한다. 조회가 한도를 넘으면 INCOMPLETE로 처리한다. 부하가 클 때 추가 조회 비용은 아직 측정하지 않았다.
+**한계** 대조 시점에 커밋되지 않은 거래나 ID 집합과 세 집계값을 바꾸지 않는 변조는 검출하지 못한다. 평가 창이 10,000건을 넘거나 현재 거래의 ID·완료 밀리초를 확인하지 못하면 `INCOMPLETE`로 남긴다. 이미 확인한 경고는 보존하고 이체 완료와 FDS 실패를 구분한다.
 
 **화면 재현**: 새 계좌의 첫 이체 결과에서 FDS `COMPLETED`, `failureCode=null`을 확인한다([수동 가이드](LOCAL_DEMO_TEST_GUIDE.md)). 이력 상태 `DATABASE_VERIFIED`는 결과 API와 화면에 없고, DB의 evidence와 Slack 문구에서 확인한다. 2026-12-18의 [시연 결과](STAGE_15_MANUAL_TEST.md)는 중간 누락 보완 전 기록이다.
 
-## 성능 결과를 말하는 방식
+## 사례 6. 20분 뒤에 급증한 이력 조회
 
-“12단계에서 본 측정 12회, 총 2,400건의 완료와 계좌별 잔액을 대조했다”까지는 근거가 있다. “금융권 운영 트래픽을 감당한다”, “Boot 4가 이전보다 빠르다”, “최대 처리량을 증명했다”는 결론은 없다.
+**문제** 한 계좌의 Redis 이력이 1,000건에 도달하면 새 거래 저장을 생략하고 DB에서 집계했다. 20분 뒤 오래된 이력이 만료되자 빈자리에 새 거래가 기록됐다. 이때 평가 창에는 여전히 빠진 거래가 있었지만 일반 대조 경로로 돌아가 매번 수천 행을 앱으로 가져왔다.
 
-당시 공유 JVM/DB/브로커, 회차별 새 계좌, warm-up, Consumer concurrency 1/partition 3, HTTP 동시성 1 또는 8 등의 조건은 [원본 측정 표](STAGE_12_ACCEPTANCE.md)를 함께 제시한다. 현재 Boot 4 환경을 같은 조건으로 새로 측정하지 않았다.
+**선택** [Redis 스크립트](../src/main/resources/redis/fds-window.lua)가 생략한 완료 시각의 최댓값을 `skippedThrough`에 남긴다. 이 값이 평가 창의 시작보다 뒤에 있으면 [검증기](../src/main/java/com/example/realtime/fraud/service/FdsHistoryVerifier.java)는 계속 DB에서 집계한다. 시작 시각과 같으면 그 시각은 창에서 제외된다. 늦게 도착한 이벤트에 대비해 표식은 남긴다.
+
+**결과** 같은 20개 계좌로 31분씩 측정했다. 20~25분의 거래당 DB 반환량은 1,982.97행에서 1행으로, 이력 SQL 실행 시간은 2.529ms에서 1.931ms로 줄었다. 전체 평균 SQL 시간은 1.703ms에서 1.781ms로 늘었다. 반환량을 줄여도 DB는 여전히 창 안의 거래를 읽고 집계한다.
+
+[측정표와 복합 장애 결과](FDS_SOAK_RESULTS.md)에 부하 조건과 해석 범위를 정리했다. [12단계 2,400건](STAGE_12_ACCEPTANCE.md)은 매 회차 새 계좌를 사용한 별도 실험이다.
 
 ## 시연과 제출 전 확인
 
