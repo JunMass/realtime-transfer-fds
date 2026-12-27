@@ -20,6 +20,9 @@ ext['jackson-bom.version'] = '3.1.8'
 // Flyway also uses Jackson 2 internally; do not rely on that incidental dependency for JPA.
 ext['jackson-2-bom.version'] = '2.21.7'
 
+// PR 34 image scan: align Kafka modules with the patched client until Boot manages it.
+ext['kafka.version'] = '4.2.2'
+
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)
