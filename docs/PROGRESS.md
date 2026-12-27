@@ -1,5 +1,12 @@
 # 진행 상태
 
+## 15단계 이후 검증과 포트폴리오 갱신 — 2026-12-27
+
+- `de4475c`에 반영한 애플리케이션 코드로 Java 21에서 `.\scripts\Invoke-LocalGradle.ps1 clean build --no-build-cache --console=plain`을 실행했다. 5분 23초에 성공했고 97개 클래스 948건의 실패·오류·건너뜀이 모두 0이었다.
+- 이후 Kafka 의존성을 4.2.2로 맞춘 `62f0f66`의 [PR #34 CI](https://github.com/JunMass/realtime-transfer-fds/actions/runs/52055417330)에서 빌드·테스트, 데모 JavaScript, 이미지 빌드·검사를 통과했다. 로컬 948건은 의존성 변경 전 결과다.
+- README, [설계 사례](PORTFOLIO_CASES.md), [아키텍처](ARCHITECTURE.md), [면접 복습](STAGE_15_REVIEW.md), [포트폴리오 PDF](../output/pdf/Realtime_Transfer_FDS_Portfolio.pdf)와 생성 원본을 갱신했다. [장시간 부하와 복합 장애](FDS_SOAK_RESULTS.md)에 측정 조건과 결과를 정리했다. 유입률을 고정한 비교는 후속 검증으로 남긴다.
+- 문서 검증은 `python scripts/build_portfolio_pdf.py`의 7쪽 생성·본문 추출 검사, `pdftoppm -png` 렌더링과 전 페이지 육안 확인, Markdown 상대 경로와 변경한 문서 링크 검사, `git diff --check`를 통과했다. 문서 갱신 중 로컬 컴파일·단위/통합 테스트·컨테이너 빌드·부하 시험은 재실행하지 않았다.
+
 ## 장시간 부하 및 PostgreSQL·Kafka·Redis 동시 장애 검증 — 2026-12-27
 
 기존 이력이 포화된 뒤 20분 보관 기한이 지나면 DB 행 전송이 급증했다. Redis meta에 생략된 최신 완료 밀리초를 기록하고 재충전 중에도 DB 집계를 유지했다. 늦은 중복 이벤트와 창 시작 경계, Redis 관측 하한 보존을 회귀 테스트에 추가했다. 관련 8개 클래스 107건이 통과했다.
