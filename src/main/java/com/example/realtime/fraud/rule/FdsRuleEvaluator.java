@@ -15,7 +15,6 @@ public final class FdsRuleEvaluator {
 
     public FdsRuleEvaluation evaluate(FdsWindowSnapshot snapshot) {
         validate(snapshot);
-        // AVAILABLE (long Redis history) and DATABASE_VERIFIED (short history confirmed by PostgreSQL) are both complete.
         boolean complete = snapshot.historyStatus().complete();
         return new FdsRuleEvaluation(snapshot, List.of(
                 result(RuleCode.HIGH_FREQUENCY, BigDecimal.valueOf(snapshot.frequencyCount()),
@@ -48,11 +47,15 @@ public final class FdsRuleEvaluator {
             }
             if (window.compareTo(largest) > 0) largest = window;
         }
-        // AVAILABLE must match the Redis history length; WARMING_UP and DATABASE_VERIFIED both mean a short history.
+        // A DB rebuild or a truncated check can happen at any Redis history age.
         boolean available = !snapshot.evaluatedAt().minus(largest).isBefore(snapshot.historyStartedAt());
         if (snapshot.evaluatedAt().isAfter(snapshot.observedAt())
                 || snapshot.historyStartedAt().isAfter(snapshot.observedAt())
-                || available != (snapshot.historyStatus() == FdsWindowSnapshot.HistoryStatus.AVAILABLE)) {
+                || switch (snapshot.historyStatus()) {
+                    case AVAILABLE -> !available;
+                    case WARMING_UP, DATABASE_VERIFIED -> available;
+                    case DATABASE_REBUILT, INCOMPLETE -> false;
+                }) {
             throw new IllegalArgumentException("Inconsistent snapshot history");
         }
     }

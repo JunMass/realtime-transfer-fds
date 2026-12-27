@@ -37,8 +37,7 @@ class FdsStateServiceTest {
         ReflectionTestUtils.setField(target, "id", 3L);
         transfer = AccountTransfer.request(UUID.randomUUID(), source, target, BigDecimal.TEN);
         ReflectionTestUtils.setField(transfer, "id", 1L);
-        transfer.complete();
-        ReflectionTestUtils.setField(transfer, "completedAt", time);
+        transfer.complete(time);
         event = new TransferCompletedEvent(UUID.randomUUID(), 1, 1, transfer.getRequestId(), 2, 3,
                 BigDecimal.TEN, time.minusSeconds(1));
         when(transfers.findForFdsUpdate(1L)).thenReturn(Optional.of(transfer));
@@ -173,6 +172,18 @@ class FdsStateServiceTest {
         assertThat(transfer.getFdsNextRetryAt()).isEqualTo(time.plusSeconds(30));
         service.fail(attempt, FdsFailure.FDS_DB_TRANSIENT);
         assertThat(transfer.getFdsFailureReason()).isEqualTo("FDS_REDIS_UNAVAILABLE");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {269, 270, 271, 281})
+    void retryMustFitInsideInclusiveWindow(int seconds) {
+        Instant failed = time.plusSeconds(seconds);
+        when(jdbc.queryForObject(eq("SELECT clock_timestamp()"), org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<Instant>>any()))
+                .thenReturn(failed.minusSeconds(1), failed);
+        var attempt = service.begin(event).orElseThrow();
+        service.fail(attempt, FdsFailure.FDS_REDIS_UNAVAILABLE);
+        assertThat(transfer.getFdsFailureReason()).isEqualTo("FDS_REDIS_UNAVAILABLE");
+        assertThat(transfer.getFdsNextRetryAt()).isEqualTo(seconds <= 270 ? failed.plusSeconds(30) : null);
     }
 
     @Test void lastAttemptFailureHasNoRetryAndWarmupIsTerminal() {

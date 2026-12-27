@@ -18,8 +18,12 @@ public class TransferCompletedEventListener {
     private final TransferPostCommitService postCommitService;
     private final ObjectProvider<FdsProcessingService> fds;
 
+    private final FdsEventDispatcher dispatcher;
+
     public TransferCompletedEventListener(TransferPostCommitService postCommitService,
-                                         ObjectProvider<FdsProcessingService> fds) {
+                                         ObjectProvider<FdsProcessingService> fds,
+                                         @org.jspecify.annotations.Nullable FdsEventDispatcher dispatcher) {
+        this.dispatcher = dispatcher;
         this.postCommitService = postCommitService;
         this.fds = fds;
     }
@@ -28,14 +32,18 @@ public class TransferCompletedEventListener {
     public void onTransferCompleted(TransferCompletedEvent event) {
         try {
             postCommitService.process(event);
+            if (dispatcher != null) {
+                dispatcher.submit(event);
+                return;
+            }
             var processing = fds.getIfAvailable();
             if (processing != null) processing.process(event);
         } catch (RuntimeException exception) {
             log.error(
-                    "Post-commit transfer processing failed: eventId={}, transferId={}",
+                    "Post-commit transfer processing failed: eventId={}, transferId={}, errorType={}",
                     event.eventId(),
                     event.transferId(),
-                    exception
+                    exception.getClass().getSimpleName()
             );
         }
     }

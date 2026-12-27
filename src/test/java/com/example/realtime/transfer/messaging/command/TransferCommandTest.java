@@ -27,6 +27,16 @@ class TransferCommandTest {
     private final JsonMapper objectMapper = JsonMapper.builder().build();
 
     @Test
+    void rejectsStringMoneyAndAbbreviatedUuidOnTheWire() {
+        String json = objectMapper.writeValueAsString(command(1L, 2L, new BigDecimal("123.45")));
+        for (String invalid : new String[] {json.replace("123.45", "\"123.45\""),
+                json.replace(REQUEST_ID.toString(), "1-2-3-4-5")}) {
+            assertThatThrownBy(() -> objectMapper.readValue(invalid, TransferCommand.class))
+                    .isInstanceOf(tools.jackson.core.JacksonException.class);
+        }
+    }
+
+    @Test
     void createsValidCommand() {
         TransferCommand command = command(1L, 2L, new BigDecimal("50000.00"));
 

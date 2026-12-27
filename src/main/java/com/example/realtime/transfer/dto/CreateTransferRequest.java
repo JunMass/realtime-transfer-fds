@@ -1,5 +1,6 @@
 package com.example.realtime.transfer.dto;
 
+import com.example.realtime.common.json.StrictJson;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import com.example.realtime.common.json.StrictLongDeserializer;
@@ -14,6 +15,7 @@ import java.util.UUID;
 
 public record CreateTransferRequest(
         @NotNull(message = "요청 ID는 필수입니다.")
+        @JsonDeserialize(using = StrictJson.RequestId.class)
         UUID requestId,
 
         @NotNull(message = "출금 계좌 ID는 필수입니다.")
@@ -37,6 +39,7 @@ public record CreateTransferRequest(
                 fraction = 2,
                 message = "이체 금액은 정수부 최대 17자리, 소수부 최대 2자리여야 합니다."
         )
+        @JsonDeserialize(using = StrictJson.Money.class)
         BigDecimal amount
 ) {
 

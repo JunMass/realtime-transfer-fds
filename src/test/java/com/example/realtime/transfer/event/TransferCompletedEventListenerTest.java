@@ -27,7 +27,8 @@ class TransferCompletedEventListenerTest {
     private ObjectProvider<FdsProcessingService> fds;
 
     @Test
-    void invokesFdsAfterVerificationAndIsolatesItsFailure() {
+    @ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+    void invokesFdsAfterVerificationAndIsolatesItsFailure(org.springframework.boot.test.system.CapturedOutput logs) {
         var event = completedEvent();
         var processing = org.mockito.Mockito.mock(FdsProcessingService.class);
         org.mockito.Mockito.when(fds.getIfAvailable()).thenReturn(processing);
@@ -36,6 +37,7 @@ class TransferCompletedEventListenerTest {
         var order = org.mockito.Mockito.inOrder(postCommitService, processing);
         order.verify(postCommitService).process(event);
         order.verify(processing).process(event);
+        org.assertj.core.api.Assertions.assertThat(logs.getAll()).doesNotContain("FDS failed");
     }
 
     @InjectMocks
@@ -61,6 +63,22 @@ class TransferCompletedEventListenerTest {
                 .doesNotThrowAnyException();
 
         verify(postCommitService).process(event);
+    }
+
+    @Test void asyncDispatchOnlyAfterSuccessfulVerification() {
+        var dispatcher = org.mockito.Mockito.mock(FdsEventDispatcher.class);
+        var async = new TransferCompletedEventListener(postCommitService, fds, dispatcher);
+        var ok = completedEvent();
+        var bad = completedEvent();
+        org.mockito.Mockito.doNothing().when(postCommitService).process(ok);
+        doThrow(new IllegalStateException()).when(postCommitService).process(bad);
+        async.onTransferCompleted(ok);
+        async.onTransferCompleted(bad);
+        var order = org.mockito.Mockito.inOrder(postCommitService, dispatcher);
+        order.verify(postCommitService).process(ok);
+        order.verify(dispatcher).submit(ok);
+        org.mockito.Mockito.verifyNoMoreInteractions(dispatcher);
+        org.mockito.Mockito.verifyNoInteractions(fds);
     }
 
     private TransferCompletedEvent completedEvent() {

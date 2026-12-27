@@ -1,6 +1,7 @@
 package com.example.realtime.transfer.messaging.consumer;
 
 import org.junit.jupiter.api.Test;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
@@ -43,6 +44,57 @@ class TransferConsumerRestartsTest {
                 Clock.fixed(NOW, ZoneOffset.UTC), () -> shutDown.set(true));
     }
 
+    private ConsumerRecord<String, String> record(int partition, long offset) {
+        return new ConsumerRecord<>("transfer-command", partition, offset, "key", "test");
+    }
+
+    private void progress(org.apache.kafka.clients.consumer.ConsumerRecord<?, ?> record) {
+        restarts.processed(record, restarts.generation());
+    }
+
+    @Test void lateAckDuringRecordlessStop() {
+        long before = restarts.generation();
+        restarts.stopping(new IllegalStateException("recordless"));
+        long waiting = restarts.generation();
+        restarts.processed(record(1, 12), before);
+        restarts.processed(record(1, 13), waiting);
+        assertThat(scheduler.waiting()).isOne();
+        scheduler.runNext();
+        verify(container).start();
+        restarts.processed(record(1, 12), before);
+        restarts.processed(record(1, 13), waiting);
+        assertThat(restarts.observe().used()).isOne();
+        progress(record(1, 14));
+        assertThat(restarts.observe().used()).isZero();
+    }
+
+    @Test
+    void otherPartitionAndEarlierOffsetCannotKeepRestartingAPermanentlyFailedRecord() {
+        for (Duration delay : DELAYS) {
+            restarts.stopping(new IllegalStateException(), record(0, 7));
+            assertThat(scheduler.lastDelay()).isEqualTo(delay);
+            scheduler.runNext();
+            progress(record(1, 7));
+            progress(record(0, 6));
+        }
+        restarts.stopping(new IllegalStateException(), record(0, 7));
+        assertThat(restarts.observe().status()).isEqualTo(TransferConsumerRestarts.Status.EXHAUSTED);
+        progress(record(0, 7));
+        assertThat(restarts.observe().used()).isZero();
+    }
+
+    @Test
+    void everyBlockedPartitionMustProgress() {
+        restarts.stopping(new IllegalStateException(), record(0, 7));
+        scheduler.runNext();
+        restarts.stopping(new IllegalStateException(), record(1, 8));
+        scheduler.runNext();
+        progress(record(1, 8));
+        assertThat(restarts.observe().used()).isEqualTo(2);
+        progress(record(0, 9));
+        assertThat(restarts.observe().used()).isZero();
+    }
+
     @Test
     void eachStopWaitsForTheNextDelayThenTheContainerStaysStopped() {
         for (Duration delay : DELAYS) {
@@ -69,7 +121,7 @@ class TransferConsumerRestartsTest {
         scheduler.runNext();
         assertThat(restarts.observe().used()).isEqualTo(2);
 
-        restarts.processed();
+        progress(record(0, 1));
 
         assertThat(restarts.observe()).isEqualTo(new TransferConsumerRestarts.Observation(
                 TransferConsumerRestarts.Status.IDLE, 0, 3, null));
@@ -86,7 +138,7 @@ class TransferConsumerRestartsTest {
         restarts.stopping(new IllegalStateException("stuck"));
         assertThat(restarts.observe().status()).isEqualTo(TransferConsumerRestarts.Status.EXHAUSTED);
 
-        restarts.processed();
+        progress(record(0, 1));
 
         assertThat(restarts.observe().status()).isEqualTo(TransferConsumerRestarts.Status.IDLE);
     }
@@ -179,7 +231,7 @@ class TransferConsumerRestartsTest {
         var off = TransferConsumerRestarts.off();
 
         off.stopping(new RuntimeException(new SQLException("schema mismatch", "42P01")));
-        off.processed();
+        off.processed(record(0, 1), off.generation());
 
         assertThat(off.observe()).isEqualTo(new TransferConsumerRestarts.Observation(
                 TransferConsumerRestarts.Status.DISABLED, 0, 0, null));

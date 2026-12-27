@@ -72,15 +72,8 @@ public class SettlementService implements TransferCommandHandler {
         sourceAccount.withdraw(command.amount());
         targetAccount.deposit(command.amount());
 
-        AccountTransfer transfer = AccountTransfer.request(
-                command.requestId(),
-                sourceAccount,
-                targetAccount,
-                command.amount()
-        );
-        transfer.complete();
-
-        AccountTransfer savedTransfer = accountTransferRepository.saveAndFlush(transfer);
+        AccountTransfer savedTransfer = accountTransferRepository.insertCompleted(
+                command.requestId(), command.sourceAccountId(), command.targetAccountId(), command.amount());
         eventPublisher.publishEvent(toCompletedEvent(savedTransfer));
     }
 

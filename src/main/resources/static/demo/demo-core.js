@@ -75,7 +75,8 @@
       if (state === 'COMPLETED') explanation = '이체와 FDS 평가가 완료됐습니다. FDS 완료는 안전한 거래 판정과는 다릅니다.';
       if (state === 'FAILED') explanation = fds.failureCode === 'FDS_INSUFFICIENT_HISTORY'
         ? '이체는 완료됐지만 FDS 관측 이력이 부족합니다. 이 거래의 자동 재평가를 뜻하지 않습니다.'
-        : '이체는 완료됐고 FDS 평가에 실패했습니다. 실패 코드와 다음 재시도 시각을 확인하세요.';
+        : '이체는 완료됐고 FDS 평가에 실패했습니다. ' +
+          (fds.nextRetryAt ? '자동 복구가 활성화된 경우 재시도할 수 있습니다.' : '예약된 재시도가 없습니다.');
       return { transfer: '이체 완료', fds: { PENDING: '평가 대기', PROCESSING: '평가 중', COMPLETED: '평가 완료', FAILED: '평가 실패', UNKNOWN: '미확인' }[state],
         fdsState: state, done: state === 'COMPLETED' || state === 'FAILED', explanation };
     }

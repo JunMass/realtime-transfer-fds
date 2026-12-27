@@ -7,7 +7,8 @@
   const controllers = new Set();
   let token = '', connected = false, writing = false, epoch = 0;
   let lastCommand = null, pollVersion = 0, pollTimer = null, polling = false;
-  let connectionBusy = false;
+  let connectionBusy = false, consumerRunning = false;
+  const resubmitted = new Set();
   const errorNames = {
     UNAUTHORIZED: '인증되지 않았습니다. 토큰을 확인하고 다시 연결하세요.',
     FORBIDDEN: '이 작업의 권한이 없습니다. 생성·이체에는 OPERATOR 토큰이 필요합니다.',
@@ -29,7 +30,8 @@
   function notice(message, type = '') { $('notice').textContent = message; $('notice').className = 'notice ' + type; }
   function controls() {
     document.querySelectorAll('[data-auth]').forEach(button => { button.disabled = !connected || writing; });
-    $('duplicate-button').disabled = !connected || writing || !lastCommand;
+    $('transfer-submit').disabled = !connected || writing || !consumerRunning;
+    $('duplicate-button').disabled = $('transfer-submit').disabled || !lastCommand;
     $('refresh-button').disabled = !connected;
     $('disconnect-button').disabled = !connected && !connectionBusy;
     $('connect-button').disabled = connectionBusy || writing;
@@ -44,7 +46,7 @@
     controls();
   }
   function clearResult() {
-    ['transfer-id', 'transfer-status', 'fds-status', 'alert-count'].forEach(id => { $(id).textContent = '—'; });
+    ['result-request-id', 'transfer-id', 'transfer-status', 'fds-status', 'alert-count'].forEach(id => { $(id).textContent = '—'; });
     phase('flow-request', '응답 대기'); phase('flow-transfer', '결과 미확인'); phase('flow-fds', '결과 미확인');
     $('response-json').textContent = '아직 응답이 없습니다.';
     $('result-explanation').textContent = '아직 조회한 요청이 없습니다.';
@@ -55,7 +57,10 @@
     controllers.clear(); token = ''; connected = false; connectionBusy = false;
     writing = false; lastCommand = null; stopPoll('조회 대기');
     $('token').value = ''; accounts.clear(); accountOrder.clear(); renderAccounts(); clearResult();
-    $('request-id').value = '';
+    consumerRunning = false; resubmitted.clear();
+    ['request-id', 'source-id', 'target-id', 'account-id', 'account-number'].forEach(id => { $(id).value = ''; });
+    ['amount', 'initial-balance'].forEach(id => { $(id).value = $(id).defaultValue || ''; });
+    $('duplicate-help').textContent = '이체 요청 후 사용할 수 있습니다. 잔액과 거래 ID를 비교해 보세요.';
     ['readiness', 'consumer', 'fds-enabled'].forEach(id => { $(id).textContent = '미확인'; $(id).className = ''; });
     $('backlog').textContent = '—'; $('connection-status').textContent = '토큰을 입력해 시작하세요.';
     controls();
@@ -126,13 +131,14 @@
     const currentEpoch = epoch, ticket = accountOrder.begin(key);
     try {
       const response = await api('/api/accounts/' + key);
+      if (!accountOrder.isLatest(key, ticket)) return;
       if (core.id(response.data.id) !== key) throw new Error('조회한 ID와 계좌 응답이 일치하지 않습니다.');
-      // A slower answer to an older lookup must not replace a newer balance on screen.
-      if (accountOrder.isLatest(key, ticket)) rememberAccount(response.data);
+      rememberAccount(response.data);
       return response.data;
     }
     catch (error) {
-      if (currentEpoch === epoch && accountOrder.isLatest(key, ticket) && accounts.has(key)) { accounts.get(key).stale = true; renderAccounts(); }
+      if (currentEpoch !== epoch || !accountOrder.isLatest(key, ticket)) return;
+      if (accounts.has(key)) { accounts.get(key).stale = true; renderAccounts(); }
       throw error;
     }
   }
@@ -147,6 +153,7 @@
     const currentEpoch = epoch;
     const [info, readiness] = await Promise.allSettled([api('/actuator/info'), api('/actuator/health/readiness')]);
     if (currentEpoch !== epoch) return;
+    consumerRunning = false;
     if (info.status !== 'fulfilled') {
       ['readiness', 'consumer', 'fds-enabled'].forEach(id => { $(id).textContent = '미확인'; $(id).className = ''; });
       $('backlog').textContent = '—';
@@ -170,10 +177,18 @@
       $('readiness').textContent = readiness.reason.status === 503 ? '준비 안 됨' : '조회 실패';
       $('readiness').className = 'warn';
     }
+    consumerRunning = consumer === 'RUNNING';
     return consumer;
   }
   function displayResult(response, id) {
     const data = response.data, view = core.result(data, id);
+    // A failure audit has no submission ID. It can belong to an earlier send.
+    if (resubmitted.has(id) && data.transferStatus === 'UNKNOWN' && data.messageFailure?.scope === 'MESSAGE') {
+      view.transfer = '재전송 결과 미확정';
+      view.explanation = '실패 기록이 있지만 이번 재전송의 결과인지 구분할 수 없습니다. 같은 요청 ID로 완료 여부를 확인하세요.';
+      view.done = false;
+    }
+    if (data.transferStatus === 'COMPLETED') resubmitted.delete(id);
     $('response-json').textContent = response.raw;
     $('transfer-id').textContent = data.transferId ?? '—';
     $('transfer-status').textContent = view.transfer;
@@ -182,11 +197,12 @@
     phase('flow-request', '처리 기록 확인', 'done');
     phase('flow-transfer', view.transfer, data.transferStatus === 'COMPLETED' ? 'done' : 'warn');
     phase('flow-fds', view.fds, view.fdsState === 'COMPLETED' ? 'done' : view.fdsState === 'FAILED' ? 'warn' : '');
-    $('result-explanation').textContent = view.explanation + (data.fds?.nextRetryAt ? ` 다음 재시도: ${data.fds.nextRetryAt}` : '');
+    $('result-explanation').textContent = view.explanation + (data.fds?.nextRetryAt ? ` 재시도 가능 시각: ${data.fds.nextRetryAt}` : '');
     return view.done;
   }
   async function observe(id) {
     stopPoll();
+    $('result-request-id').textContent = id;
     const version = pollVersion, currentEpoch = epoch, deadline = Date.now() + 60000;
     polling = true; $('poll-label').textContent = '결과 확인 중 · 최대 60초'; controls();
     const tick = async () => {
@@ -214,10 +230,11 @@
   }
   async function send(command, duplicate) {
     if (!connected || writing) return;
+    if (!consumerRunning) { notice('Consumer 실행 상태를 새로고침한 뒤 전송하세요.', 'error'); return; }
     const currentEpoch = epoch;
     writing = true; lastCommand = command; stopPoll(); controls(); clearResult();
     $('request-id').value = command.requestId;
-    $('duplicate-help').textContent = `고정 요청: ${command.sourceAccountId} → ${command.targetAccountId} · ${core.formatMoney(command.amount)}원`;
+    $('duplicate-help').textContent = `고정 요청 ${command.requestId} · ${command.sourceAccountId} → ${command.targetAccountId} · ${core.formatMoney(command.amount)}원`;
     notice(duplicate ? '동일 requestId·계좌·금액으로 한 번 더 전송하고 있습니다.' : '이체 요청을 전송하고 있습니다.');
     try {
       const response = await api('/api/transfers', { method: 'POST', body: command.body });
@@ -232,7 +249,9 @@
       if (error.status && error.status < 500) { $('result-explanation').textContent = error.message; return; }
       $('result-explanation').textContent = error.message;
     } finally { if (currentEpoch === epoch) { writing = false; controls(); } }
-    if (currentEpoch === epoch) await observe(command.requestId);
+    if (currentEpoch !== epoch) return;
+    if (duplicate) resubmitted.add(command.requestId);
+    await observe(command.requestId);
   }
   $('connect-form').addEventListener('submit', async event => {
     event.preventDefault(); if (connectionBusy || writing) return;
@@ -254,7 +273,7 @@
   $('disconnect-button').addEventListener('click', () => { clearSession(); notice('연결을 해제하고 토큰과 조회 기록을 지웠습니다. 이미 전송한 요청은 취소되지 않습니다.'); });
   $('lookup-form').addEventListener('submit', async event => {
     event.preventDefault(); if (!connected) return; const currentEpoch = epoch;
-    try { const account = await loadAccount($('account-id').value); if (currentEpoch === epoch) notice(`계좌 ${account.id}의 잔액을 조회했습니다.`, 'success'); }
+    try { const account = await loadAccount($('account-id').value); if (currentEpoch === epoch && account) notice(`계좌 ${account.id}의 잔액을 조회했습니다.`, 'success'); }
     catch (error) { if (currentEpoch === epoch) report(error); }
   });
   $('create-form').addEventListener('submit', async event => {

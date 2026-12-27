@@ -68,6 +68,62 @@ class FdsIntegrationTest {
         target = accounts.saveAndFlush(Account.create(UUID.randomUUID().toString(), BigDecimal.ZERO));
     }
 
+    @Test void historicalAmountMismatch() {
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        settlement.handle(new TransferCommand(first, source.getId(), target.getId(), new BigDecimal("3.00")));
+        var row = transfers.findByRequestId(first).orElseThrow();
+        assertThat(row.getFdsStatus()).isEqualTo(FdsStatus.COMPLETED);
+        String key = "fds:{" + source.getId() + "}:amounts";
+        assertThat(redis.opsForHash().get(key, row.getId().toString())).isEqualTo("3.00");
+        redis.opsForHash().put(key, row.getId().toString(), "1.00");
+        settlement.handle(new TransferCommand(second, source.getId(), target.getId(), new BigDecimal("3.00")));
+        var result = transfers.findByRequestId(second).orElseThrow();
+        var sum = jdbc.queryForObject("SELECT sum(amount) FROM account_transfer WHERE source_account_id=? AND status='COMPLETED'", BigDecimal.class, source.getId());
+        assertThat(sum).isEqualByComparingTo("6.00");
+        assertThat(alerts.findByTransfer_IdAndRuleCode(result.getId(), "HIGH_AMOUNT_SUM").orElseThrow().getEvidence())
+                .containsEntry("observedValue", "6.00").containsEntry("historyStatus", "DATABASE_REBUILT");
+    }
+
+    @Test void sameAmountUntouched() {
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        settlement.handle(new TransferCommand(first, source.getId(), target.getId(), new BigDecimal("3.00")));
+        settlement.handle(new TransferCommand(second, source.getId(), target.getId(), new BigDecimal("3.00")));
+        var result = transfers.findByRequestId(second).orElseThrow();
+        assertThat(alerts.findByTransfer_IdAndRuleCode(result.getId(), "HIGH_AMOUNT_SUM").orElseThrow().getEvidence())
+                .containsEntry("observedValue", "6.00").containsEntry("historyStatus", "DATABASE_VERIFIED");
+    }
+
+
+    @Test void applicationClockAheadDoesNotTurnFreshSettlementIntoFutureEvent() {
+        var request = UUID.randomUUID();
+        var ahead = databaseTime().plusSeconds(30);
+        // Thread-local only. Never change the host, PostgreSQL or Redis clocks.
+        try (var clock = mockStatic(Instant.class, CALLS_REAL_METHODS)) {
+            clock.when(Instant::now).thenReturn(ahead);
+            settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));
+        }
+        var transfer = transfers.findByRequestId(request).orElseThrow();
+        assertThat(transfer.getFdsFailureReason()).isNull();
+        assertThat(transfer.getFdsStatus()).isEqualTo(FdsStatus.COMPLETED);
+        assertThat(transfer.getCompletedAt()).isBeforeOrEqualTo(databaseTime());
+        assertThat(transfer.getFdsAttemptCount()).isOne();
+        assertThat(accounts.findById(source.getId()).orElseThrow().getBalance()).isEqualByComparingTo("90");
+    }
+
+    @Test void genuinelyFutureDatabaseRowStillFailsBeforeRedis() {
+        var transfer = completed();
+        moveCompletedAt(transfer, databaseTime().plusSeconds(60));
+        processing.process(event(transfer));
+        var row = transfers.findById(transfer.getId()).orElseThrow();
+        assertThat(row.getFdsFailureReason()).isEqualTo("FDS_EVENT_IN_FUTURE");
+        assertThat(row.getFdsAttemptCount()).isZero();
+        assertThat(redis.hasKey("fds:{" + source.getId() + "}:transfers")).isFalse();
+    }
+
+    private Instant databaseTime() {
+        return jdbc.queryForObject("SELECT clock_timestamp()", (rs, n) -> rs.getTimestamp(1).toInstant());
+    }
+
     @Test void settlementAfterCommitDatabaseVerifiesFirstTransferOfAccount() {
         var request = UUID.randomUUID();
         settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));
@@ -86,17 +142,17 @@ class FdsIntegrationTest {
         assertThat(redis.opsForZSet().zCard("fds:{" + source.getId() + "}:transfers")).isEqualTo(1);
     }
 
-    @Test void unobservedCompletedTransferInWindowKeepsWarmupAlertAndInsufficientHistory() {
+    @Test void unobservedCompletedTransferIsIncludedInRebuiltWindow() {
         var unobserved = completed(); // COMPLETED in PostgreSQL, but its FDS never reached Redis.
         var request = UUID.randomUUID();
         settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));
         var transfer = transfers.findByRequestId(request).orElseThrow();
         assertThat(transfer.getCompletedAt()).isAfter(unobserved.getCompletedAt());
-        assertThat(transfer.getFdsStatus()).isEqualTo(FdsStatus.FAILED);
-        assertThat(transfer.getFdsFailureReason()).isEqualTo("FDS_INSUFFICIENT_HISTORY");
+        assertThat(transfer.getFdsStatus()).isEqualTo(FdsStatus.COMPLETED);
         var alert = alerts.findByTransfer_IdAndRuleCode(transfer.getId(), "HIGH_AMOUNT_SUM").orElseThrow();
-        assertThat(alert.getEvidence()).containsEntry("observedValue", "10.00").containsEntry("historyStatus", "WARMING_UP");
-        assertThat(alerts.countByTransfer_Id(transfer.getId())).isEqualTo(1);
+        assertThat(alert.getEvidence()).containsEntry("observedValue", "20.00").containsEntry("historyStatus", "DATABASE_REBUILT");
+        assertThat(alerts.countByTransfer_Id(transfer.getId())).isEqualTo(2);
+        assertThat(transfers.findById(unobserved.getId()).orElseThrow().getFdsStatus()).isEqualTo(FdsStatus.PENDING);
     }
 
     @Test void databaseCheckUsesTheSameHalfOpenWindowAsRedis() {
@@ -112,7 +168,10 @@ class FdsIntegrationTest {
         moveCompletedAt(other, time.minus(Duration.ofMinutes(10)).plusNanos(999_000)); // floors to t - 10m: outside (t - 10m, t]
         assertThat(history.verify(currentOnly).historyStatus()).isEqualTo(FdsWindowSnapshot.HistoryStatus.DATABASE_VERIFIED);
         moveCompletedAt(other, time.minus(Duration.ofMinutes(10)).plusMillis(1)); // inside, but Redis never observed it
-        assertThat(history.verify(currentOnly).historyStatus()).isEqualTo(FdsWindowSnapshot.HistoryStatus.WARMING_UP);
+        var rebuilt = history.verify(currentOnly);
+        assertThat(rebuilt.historyStatus()).isEqualTo(FdsWindowSnapshot.HistoryStatus.DATABASE_REBUILT);
+        assertThat(rebuilt.frequencyCount()).isOne();
+        assertThat(rebuilt.amountSum()).isEqualByComparingTo("20.00");
         var both = warming(current.getId(), time, java.util.Set.of(current.getId(), other.getId()));
         assertThat(history.verify(both).historyStatus()).isEqualTo(FdsWindowSnapshot.HistoryStatus.DATABASE_VERIFIED);
     }
@@ -201,6 +260,19 @@ class FdsIntegrationTest {
         assertThat(alerts.count()).isZero();
     }
 
+    @Test void matureRedisWindowAlsoDetectsAMissingCompletedTransfer() {
+        settlement.handle(new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(), BigDecimal.TEN));
+        redis.opsForHash().put("fds:{" + source.getId() + "}:meta", "started",
+                Long.toString(Instant.now().minusSeconds(1200).toEpochMilli()));
+        completed();
+        var request = UUID.randomUUID();
+        settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));
+        var transfer = transfers.findByRequestId(request).orElseThrow();
+        assertThat(alerts.findByTransfer_IdAndRuleCode(transfer.getId(), "HIGH_FREQUENCY").orElseThrow().getEvidence())
+                .containsEntry("observedValue", "3").containsEntry("historyStatus", "DATABASE_REBUILT");
+        assertThat(redis.opsForZSet().zCard("fds:{" + source.getId() + "}:transfers")).isEqualTo(2);
+    }
+
     @Test void listenerCompletesWhenHistoryFixtureCoversWindow() {
         settlement.handle(new TransferCommand(UUID.randomUUID(), source.getId(), target.getId(), BigDecimal.TEN));
         // Simulate an established observation history, not proof that every historical DB event arrived.
@@ -217,7 +289,7 @@ class FdsIntegrationTest {
 
     AccountTransfer completed() {
         var transfer = AccountTransfer.request(UUID.randomUUID(), source, target, BigDecimal.TEN);
-        transfer.complete();
+        transfer.complete(databaseTime());
         transfer = transfers.saveAndFlush(transfer);
         return transfers.findById(transfer.getId()).orElseThrow();
     }
@@ -233,7 +305,8 @@ class FdsIntegrationTest {
     }
     FdsWindowSnapshot warming(long transferId, Instant time, java.util.Set<Long> observed) {
         return new FdsWindowSnapshot(transferId, source.getId(), time, time, time, FdsWindowSnapshot.HistoryStatus.WARMING_UP,
-                observed.size(), BigDecimal.TEN, 1, Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(10), observed);
+                // The second fixture is inside the 10-minute amount window but outside 5-minute frequency.
+                1, BigDecimal.TEN.multiply(BigDecimal.valueOf(observed.size())), 1, Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(10), observed);
     }
     void moveCompletedAt(AccountTransfer transfer, Instant completedAt) {
         jdbc.update("UPDATE account_transfer SET completed_at=? WHERE id=?",

@@ -29,7 +29,7 @@ final class RestartingContainerStoppingErrorHandler extends CommonContainerStopp
     @Override
     public void handleRemaining(Exception thrownException, List<ConsumerRecord<?, ?>> records,
             Consumer<?, ?> consumer, MessageListenerContainer container) {
-        restarts.stopping(thrownException);
+        restarts.stopping(thrownException, records.isEmpty() ? null : records.getFirst());
         super.handleRemaining(thrownException, records, consumer, container);
     }
 

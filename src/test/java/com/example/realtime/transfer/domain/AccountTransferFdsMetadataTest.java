@@ -102,7 +102,7 @@ class AccountTransferFdsMetadataTest {
     AccountTransfer completed() {
         var transfer = AccountTransfer.request(UUID.randomUUID(), Account.create("source", BigDecimal.TEN),
                 Account.create("target", BigDecimal.ZERO), BigDecimal.ONE);
-        transfer.complete();
+        transfer.complete(now);
         return transfer;
     }
 }

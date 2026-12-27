@@ -53,6 +53,11 @@ class SlackMessageFormatterTest {
                 .contains("이력 상태: DATABASE_VERIFIED (DB 대조 확인)");
     }
 
+    @ParameterizedTest @ValueSource(strings = {"DATABASE_REBUILT", "INCOMPLETE"})
+    void showsTheActualHistoryCheck(String status) {
+        assertThat(formatter.format(alert(Map.of("historyStatus", status)))).contains(status);
+    }
+
     @Test void missingUnknownAndNonStringHistoryAreNeverAssumedAvailable() {
         for (var evidence : java.util.List.<Map<String, Object>>of(Map.of(),
                 Map.of("historyStatus", "<@everyone>secret"), Map.of("historyStatus", 123))) {

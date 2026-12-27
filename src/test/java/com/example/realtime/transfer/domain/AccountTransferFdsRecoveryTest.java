@@ -123,8 +123,7 @@ class AccountTransferFdsRecoveryTest {
     AccountTransfer completed() {
         var t = AccountTransfer.request(UUID.randomUUID(), Account.create("source", BigDecimal.TEN),
                 Account.create("target", BigDecimal.ZERO), BigDecimal.ONE);
-        t.complete();
-        ReflectionTestUtils.setField(t, "completedAt", now);
+        t.complete(now);
         return t;
     }
 }

@@ -133,6 +133,13 @@ class SettlementIntegrationTest {
                 .process(any(TransferCompletedEvent.class));
 
         TransferCompletedEvent event = eventCaptor.getValue();
+        var stored = accountTransferRepository.findByRequestId(command.requestId()).orElseThrow();
+        assertThat(stored.getStatus()).isEqualTo(TransferStatus.COMPLETED);
+        assertThat(stored.getFdsStatus()).isEqualTo(FdsStatus.PENDING);
+        assertThat(stored.getFdsAttemptCount()).isZero();
+        assertThat(stored.getCompletedAt()).isNotNull().isEqualTo(stored.getCreatedAt()).isEqualTo(stored.getUpdatedAt());
+        assertThat(event.transferId()).isEqualTo(stored.getId());
+        assertThat(event.completedAt()).isEqualTo(stored.getCompletedAt());
         assertThat(event.requestId()).isEqualTo(command.requestId());
         assertThat(event.sourceAccountId()).isEqualTo(source.getId());
         assertThat(event.targetAccountId()).isEqualTo(target.getId());

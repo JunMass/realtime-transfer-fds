@@ -42,7 +42,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(KafkaPublishException.class)
     public ResponseEntity<ErrorResponse> handleKafkaPublish(KafkaPublishException exception) {
-        log.error("Failed to publish transfer command", exception);
+        log.error("Failed to publish transfer command; errorType={}", exception.getClass().getSimpleName());
 
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(ErrorResponse.of(
@@ -104,7 +104,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleUnexpectedException(Exception exception) {
-        log.error("Unexpected API error", exception);
+        log.error("Unexpected API error; errorType={}", exception.getClass().getSimpleName());
 
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ErrorResponse.of(

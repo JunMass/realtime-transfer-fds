@@ -15,8 +15,17 @@ for i = 1, 4 do
 end
 if present ~= 0 and present ~= 4 then return fail('FDS_PARTIAL_HISTORY') end
 local start = now
+local skippedThrough = nil
 if present == 4 then
     start = tonumber(redis.call('HGET', KEYS[4], 'started'))
+    -- Optional on histories created before capacity gaps were tracked.
+    local skipped = redis.call('HGET', KEYS[4], 'skippedThrough')
+    if skipped then
+        skippedThrough = tonumber(skipped)
+        if not skippedThrough or skippedThrough < 0 or skippedThrough > now then
+            return fail('FDS_HISTORY_METADATA_MISMATCH')
+        end
+    end
     if not start or start > now or redis.call('HGET', KEYS[4], 'policy') ~= ARGV[10] then
         return fail('FDS_HISTORY_METADATA_MISMATCH')
     end
@@ -41,7 +50,14 @@ if eventTime > now then return fail('FDS_FUTURE_EVENT') end
 if now - eventTime > lateness then return fail('FDS_EVENT_TOO_OLD') end
 local cutoff = now - retention
 local stale = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', cutoff)
-if not oldTime and size - #stale >= cap then return fail('FDS_CAPACITY_EXCEEDED') end
+-- Valid full history: preserve existing members and let PostgreSQL supply the window.
+if not oldTime and size - #stale >= cap then
+    -- Remember the newest omitted event, without extending the existing keys' lifetime.
+    if not skippedThrough or eventTime > skippedThrough then
+        redis.call('HSET', KEYS[4], 'skippedThrough', ARGV[2])
+    end
+    return {string.format('%.0f', now), string.format('%.0f', start), 'FULL'}
+end
 for _, member in ipairs(stale) do
     redis.call('ZREM', KEYS[1], member)
     redis.call('HDEL', KEYS[2], member)
@@ -53,6 +69,12 @@ redis.call('HSET', KEYS[3], id, ARGV[4])
 redis.call('HSET', KEYS[4], 'started', string.format('%.0f', start), 'policy', ARGV[10])
 for i = 1, 4 do redis.call('PEXPIREAT', KEYS[i], now + ttl) end
 local result = {string.format('%.0f', now), string.format('%.0f', start)}
+-- Refilling freed slots cannot restore events omitted during saturation. Keep the
+-- observed rows as lower bounds if SQL cannot verify the window. A late delivery
+-- may need the marker again even after a newer event's window has moved past it.
+if skippedThrough and skippedThrough > eventTime - window then
+    table.insert(result, 'GAP')
+end
 local members = redis.call('ZRANGEBYSCORE', KEYS[1], '(' .. string.format('%.0f', eventTime - window), eventTime, 'WITHSCORES')
 for i = 1, #members, 2 do
     table.insert(result, members[i])

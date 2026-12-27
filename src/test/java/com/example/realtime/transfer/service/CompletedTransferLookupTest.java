@@ -30,12 +30,12 @@ class CompletedTransferLookupTest {
     }
 
     @Test void matchesCompletedPayloadIgnoringDecimalScale() {
-        transfer().complete();
+        transfer().complete(java.time.Instant.EPOCH);
         assertThat(lookup.find(command)).isEqualTo(CompletedTransferLookup.Result.MATCH);
     }
 
     @Test void changedAccountOrAmountIsConflict() {
-        transfer().complete();
+        transfer().complete(java.time.Instant.EPOCH);
         assertThat(lookup.find(new TransferCommand(command.requestId(), 3L, 2L, command.amount())))
                 .isEqualTo(CompletedTransferLookup.Result.CONFLICT);
         assertThat(lookup.find(new TransferCommand(command.requestId(), 1L, 3L, command.amount())))

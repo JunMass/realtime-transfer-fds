@@ -27,12 +27,14 @@ Timer는 COUNT와 TOTAL_TIME 등을 제공하므로 호출 건수를 별도 Coun
 - Timer는 processor 바깥의 Kafka ACK/offset commit을 포함하지 않는다. 동기 AFTER_COMMIT 후속 FDS가 실행되면 그 지연이 Consumer 호출 시간에도 포함될 수 있으므로 순수 이체 DB 시간으로 설명하지 않는다.
 - 내부 재시도는 최종 Consumer Timer를 여러 번 만들지 않는다. Kafka가 재전달해 processor를 다시 호출하면 호출당 새 표본을 기록한다. RETRY Counter는 다음 시도 전 interrupt가 발생해도 이미 증가할 수 있으므로 실제 재시도 실행 횟수와 구분한다.
 
+비동기 FDS를 켜면 Consumer 시간에는 이벤트 전달과 대기열 포화 시의 대기가 포함된다. 작업자의 FDS Timer는 대기열에서 꺼낸 뒤부터 기록한다. 두 실행이 겹치므로 시간을 단순 합산하지 않는다. 정산 후 FDS 완료까지의 지연 및 미처리 건수를 별도로 확인한다.
+
 ### FDS
 
 - source는 이벤트 처리/자동 복구/수동 복구 진입 경로다. 권한 검사·스케줄러 스캔 등 FdsProcessingService 밖의 시간은 포함하지 않는다.
 - SKIPPED는 선점을 얻지 못한 호출이다. 중복뿐 아니라 처리 중/기한 초과/정책 제한 등 다양한 이유가 있으므로 중복 건수라고 부르지 않는다.
 - FINISH_RETURNED는 상태 마무리 메서드가 정상 반환한 관측이다. 이력 충분/불충분 구분은 반환된 snapshot을 사용하며 성공 거래 수 또는 Alert 생성 건수가 아니다.
-- INSUFFICIENT_HISTORY는 DB 대조 뒤에도 WARMING_UP인 snapshot으로 finish가 정상 반환한 경우다. DATABASE_VERIFIED는 FINISH_RETURNED로 센다. 예외가 없어도 탐지 성공으로 집계하지 않는다.
+- INSUFFICIENT_HISTORY는 WARMING_UP 또는 INCOMPLETE로 finish가 정상 반환한 경우다. DATABASE_VERIFIED와 DATABASE_REBUILT는 FINISH_RETURNED로 센다. 예외가 없어도 탐지 성공으로 집계하지 않는다.
 - ERROR에는 선점/Redis/finish/실패 기록 관련 예외가 포함되며 DB 최종 상태를 추정하지 않는다. 수동 메서드의 boolean 반환(실행 여부), 원본 예외와 suppressed 예외, 실패 기록 순서는 유지한다.
 
 ## 기록 실패와 데이터 보호

@@ -1,5 +1,24 @@
 # 설계 결정
 
+## 정산 INSERT에서 완료 시각 확정 — 2026-12-26
+
+[신규 거래 저장](../src/main/java/com/example/realtime/transfer/repository/AccountTransferRepository.java)은 잠금과 중복 재확인 후 같은 정산 트랜잭션에서 실행한다. PostgreSQL의 `INSERT ... SELECT ... RETURNING *`가 하위 쿼리의 `clock_timestamp()` 한 값을 생성·완료·초기 수정 시각에 사용한다. 반환된 행을 AccountTransfer로 매핑해 DB가 정한 ID와 완료 시각을 이벤트에 담는다. 이전의 독립 시각 조회는 제거했다. 기존 행이나 컬럼 기본값을 바꾸는 마이그레이션은 없다.
+
+이 메서드는 활성 트랜잭션이 필요하며 결과 행을 받아야 하므로 변경 건수만 반환하는 @Modifying을 사용하지 않는다. 네이티브 INSERT는 @PrePersist를 거치지 않는다. 검증된 TransferCommand를 사용해 COMPLETED와 PENDING을 명시하고 시도 횟수 0과 수동 복구 미사용은 스키마 기본값으로 둔다. 새 필수 필드나 저장 전 검증을 추가할 때 이 경로도 검토한다. 충돌은 무시하지 않고 기존 UNIQUE 위반 분류와 롤백 경로에 맡긴다.
+
+## 이체 완료와 FDS 선점의 시계 통일 — 2026-12-26
+
+- 정산에서 JVM의 `Instant.now()`를 저장하면 앱이 DB보다 앞설 때 정상적으로 커밋한 거래도 FDS 선점 시 미래 거래로 거부될 수 있다. 앱만 30초 앞당긴 통합 테스트로 수정 전 실패를 재현했다. 이전 장애 당시의 정확한 시계 차이나 시계가 달라진 원인은 알 수 없다.
+- 신규 이체는 계좌 잠금과 중복 재확인, 출금·입금을 거친 뒤 같은 정산 트랜잭션의 PostgreSQL `clock_timestamp()`로 완료 시각을 결정한다. 트랜잭션 시작 시각을 반환하는 `CURRENT_TIMESTAMP`는 잠금 대기 시간을 반영하지 못한다. 이 값은 커밋 직전의 업무 시각이며 실제 WAL 커밋 시각과 다를 수 있다.
+- 처음에는 정상 신규 정산마다 시각 조회를 한 번 추가했고 이후 INSERT로 통합했다. DB 시각을 얻지 못하면 정산이 롤백된다. 완료 상태로 처음 저장할 때 생성·초기 수정 시각도 이 값으로 맞춘다. 기존 행을 갱신하거나 미래 이벤트 허용 구간을 추가하지 않는다. Redis의 별도 검증과 DB의 미래 시각 거부는 유지한다.
+
+## 재전송 결과, FDS 누락, Kafka 재시작 한도 보완 — 2026-12-26
+
+- **재전송** 같은 requestId에 대한 실패 감사에는 접수별 식별자가 없다. 세션에서 재전송을 시도한 뒤에는 기존 MESSAGE 실패를 이번 접수의 확정 결과로 표시하지 않고 GET만 제한적으로 반복한다. 페이지를 다시 열면 세션 정보는 사라진다. 시도별 접수 이력을 영속화하는 변경은 하지 않았다.
+- **집계** Redis의 관측 기간이 길어도 중간 거래가 지연될 수 있다. 한 번의 제한된 PostgreSQL 조회로 현재 거래와 창 안의 ID를 확인한다. 집합이 다르면 그 조회 결과에 기존 규칙별 창과 소수 연산을 적용한다. Redis를 덮어쓰거나 이미 완료된 과거 경고를 수정하지 않는다. 긴 이력에도 DB 읽기 비용이 생기며 커밋 전 거래는 볼 수 없다. 재시도 가능 시각은 허용 지연 기한 이내로만 저장한다.
+- **리스너** 다른 파티션이 먼저 성공해도 중단된 파티션이 해결되었다고 볼 수 없다. 현재 단일 리스너와 한 번에 한 레코드인 구성에서, 기록된 모든 토픽·파티션별 중단 offset까지 ACK가 돌아온 뒤 재시작 예산을 초기화한다. 메시지 자체를 보관하지 않는다. 특정 레코드가 없는 장애만 발생했다면 기존처럼 다음 ACK에서 초기화한다.
+- **입력과 로그** 금액·계좌번호·UUID의 자동 변환을 제한한다. 숫자 문자열을 보내던 클라이언트는 JSON 숫자를 보내야 한다. API와 커밋 후 리스너에서 예외 원문 대신 예외 유형을 남긴다. 라이브러리 전체에 적용되는 로그 필터는 아니다.
+
 ## FDS 이력 대조와 복구 조회의 인덱스를 쿼리 모양에 맞춘다 — 2026-12-19
 
 `account_transfer`를 읽는 FDS 조회 두 개가 데이터가 쌓일수록 느려지는 인덱스를 쓰고 있었다.
@@ -706,7 +725,7 @@ Account Service의 분기와 Repository 상호작용은 Mockito 단위 테스트
 
 ## AccountTransfer 완료 상태 전이
 
-새 AccountTransfer는 `REQUESTED`, FDS 상태 `PENDING`, FDS 시도 횟수 0으로 시작한다. 정상 Settlement가 출금과 입금을 반영한 뒤 `complete()`를 호출하면 이체 상태를 `COMPLETED`로 변경하고 완료 시각을 기록하며, FDS 상태는 이후 단계에서 처리할 수 있도록 `PENDING`으로 유지한다.
+새 AccountTransfer는 `REQUESTED`, FDS 상태 `PENDING`, FDS 시도 횟수 0으로 시작한다. 도메인 객체에서 `complete(databaseTime)`를 호출하면 이체 상태를 `COMPLETED`로 변경하고 완료 시각을 기록하며, FDS 상태는 이후 단계에서 처리할 수 있도록 `PENDING`으로 유지한다.
 
 Entity는 `REQUESTED → COMPLETED` 전이만 허용하고 이미 완료된 Entity의 반복 완료는 상태 전이 예외로 거절한다. Kafka 중복 명령에 대한 멱등성은 Entity 메서드를 반복 호출해서 처리하지 않고 Settlement Service가 requestId로 기존 완료 거래를 조회해 변경 없이 정상 반환하는 방식으로 분리한다.
 
@@ -714,13 +733,13 @@ Entity는 `REQUESTED → COMPLETED` 전이만 허용하고 이미 완료된 Enti
 
 SettlementService는 `TransferCommandHandler`를 구현하고 공개 `handle()` 메서드 전체를 하나의 Spring 쓰기 트랜잭션으로 실행한다. 두 계좌는 이체 방향과 무관하게 ID 오름차순으로 `findByIdForUpdate`를 호출해 잠금 순서를 통일하고 교착상태 가능성을 줄인 뒤, 명령의 ID를 기준으로 출금·입금 역할을 다시 매핑한다.
 
-잠긴 영속 Account에는 `withdraw()`와 `deposit()`만 호출하고 별도 `save()`를 사용하지 않으며, 새 AccountTransfer를 생성해 완료 전이한 뒤 `saveAndFlush()`한다. 잔액 변경이나 거래 저장 중 예외가 발생하면 같은 트랜잭션에서 모두 rollback된다. Testcontainers 통합 테스트에서는 실제 Consumer와 연결했으며, 로컬·운영 Consumer는 Retry·DLT가 추가되기 전까지 기본 비활성화 상태를 유지한다.
+잠긴 영속 Account에는 `withdraw()`와 `deposit()`만 호출하고 별도 `save()`를 사용하지 않으며, 신규 거래는 `insertCompleted()`로 완료 상태를 직접 저장한다. 잔액 변경이나 거래 저장 중 예외가 발생하면 같은 트랜잭션에서 모두 rollback된다. Testcontainers 통합 테스트에서는 실제 Consumer와 연결했으며, 로컬·운영 Consumer는 Retry·DLT가 추가되기 전까지 기본 비활성화 상태를 유지한다.
 
 잠금 대기나 비정상적으로 긴 DB 작업이 Consumer 스레드를 무기한 점유하지 않도록 Settlement 트랜잭션 timeout을 설정으로 관리하며 기본값은 10초다. timeout으로 실패한 처리도 정상 완료로 간주하지 않고 전체 rollback한 뒤 Consumer 오류 경계로 전파한다.
 
 ## TransferCompletedEvent 계약과 발행 경계
 
-완료 이벤트는 JPA Entity를 직접 전달하지 않고 `eventId`, `eventVersion=1`, `transferId`, `requestId`, 두 계좌 ID, 금액과 완료 시각만 담는 불변 record로 정의한다. 정상 신규 이체는 완료 거래를 `saveAndFlush()`한 뒤 같은 Settlement 트랜잭션 안에서 이벤트를 한 번 발행하며, 완료된 중복 명령과 발행 이전 실패에서는 이벤트를 발행하지 않는다.
+완료 이벤트는 JPA Entity를 직접 전달하지 않고 `eventId`, `eventVersion=1`, `transferId`, `requestId`, 두 계좌 ID, 금액과 완료 시각만 담는 불변 record로 정의한다. 정상 신규 이체는 INSERT에서 완료 행을 반환받은 뒤 같은 Settlement 트랜잭션 안에서 이벤트를 한 번 발행하며, 완료된 중복 명령과 발행 이전 실패에서는 이벤트를 발행하지 않는다.
 
 `ApplicationEventPublisher.publishEvent()` 호출 자체는 DB commit 완료를 의미하지 않는다. Listener는 `@TransactionalEventListener(phase = AFTER_COMMIT)`를 사용하고 트랜잭션 밖 발행에는 실행되지 않는 기본 `fallbackExecution=false`를 유지한다. 따라서 Settlement 트랜잭션 안에서는 실행되지 않고 commit 성공 후에만 실행되며 rollback 시에는 실행되지 않는다.
 

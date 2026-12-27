@@ -106,7 +106,7 @@ class TransferCommandConsumerRestartIntegrationTest {
             assertThat(restarts.observe()).isEqualTo(new TransferConsumerRestarts.Observation(
                     TransferConsumerRestarts.Status.IDLE, 0, 2, null));
         });
-        verify(restarts).stopping(any());
+        verify(restarts).stopping(any(), any(org.apache.kafka.clients.consumer.ConsumerRecord.class));
         // More than one call only if the stop was still finishing; each extra call just looks again.
         verify(restarts, atLeastOnce()).restart();
         verify(settlement, times(2)).handle(command);
@@ -133,7 +133,7 @@ class TransferCommandConsumerRestartIntegrationTest {
         });
         // The first delivery and one per restart; the offset never moves past the record.
         verify(settlement, times(3)).handle(command);
-        verify(restarts, times(3)).stopping(any());
+        verify(restarts, times(3)).stopping(any(), any(org.apache.kafka.clients.consumer.ConsumerRecord.class));
         assertThat(restarts.observe().used()).isEqualTo(2);
         assertThat(committedOffset()).isLessThan(1L);
         assertThat(transfers.count()).isZero();

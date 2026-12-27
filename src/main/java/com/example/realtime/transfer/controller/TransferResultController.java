@@ -1,6 +1,9 @@
 package com.example.realtime.transfer.controller;
 
 import com.example.realtime.common.web.ErrorResponse;
+import com.example.realtime.common.json.StrictJson;
+import jakarta.validation.constraints.Pattern;
+import org.springframework.validation.annotation.Validated;
 import com.example.realtime.transfer.dto.TransferResultResponse;
 import com.example.realtime.transfer.exception.TransferResultException;
 import com.example.realtime.transfer.service.TransferResultService;
@@ -11,6 +14,7 @@ import org.springframework.transaction.TransactionException;
 import org.springframework.web.bind.annotation.*;
 import java.util.UUID;
 
+@Validated
 @RestController
 @RequestMapping("/api/transfers/requests")
 public class TransferResultController {
@@ -18,8 +22,11 @@ public class TransferResultController {
     public TransferResultController(TransferResultService results) { this.results = results; }
 
     @GetMapping("/{requestId}")
-    public ResponseEntity<TransferResultResponse> find(@PathVariable UUID requestId) {
-        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(results.find(requestId));
+    public ResponseEntity<TransferResultResponse> find(
+            @PathVariable @Pattern(regexp = StrictJson.UUID_PATTERN,
+                    message = "요청 ID는 표준 UUID 형식이어야 합니다.") String requestId) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(results.find(UUID.fromString(requestId)));
     }
 
     @ExceptionHandler(TransferResultException.class)

@@ -1,5 +1,7 @@
 package com.example.realtime.transfer.messaging.consumer;
 
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
@@ -11,6 +13,8 @@ import org.springframework.kafka.listener.MessageListenerContainer;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Executors;
@@ -63,6 +67,10 @@ public class TransferConsumerRestarts implements ApplicationListener<ContextClos
     private final Clock clock;
     private final Runnable shutdown;
 
+    // A stopped listener can receive healthy partitions first on restart. Retain only coordinates,
+    // never payloads. Each partition is ordered, so a later ACK also proves progress past its stop.
+    private final Map<TopicPartition, Long> blocked = new HashMap<>();
+    private long generation;
     private int used;
     private boolean exhausted;
     private boolean closing;
@@ -101,10 +109,19 @@ public class TransferConsumerRestarts implements ApplicationListener<ContextClos
         }, Clock.systemUTC(), () -> { });
     }
 
-    /** Called by the error handler right before it stops the container. */
     void stopping(Throwable failure) {
+        stopping(failure, null);
+    }
+
+    /** Only the first remaining record failed. Other partitions must not reset this stop. */
+    void stopping(Throwable failure, ConsumerRecord<?, ?> failed) {
         synchronized (this) {
-            if (closing || pending != null) {
+            if (closing) return;
+            generation++;
+            if (failed != null && !delays.isEmpty()) {
+                blocked.merge(new TopicPartition(failed.topic(), failed.partition()), failed.offset(), Math::max);
+            }
+            if (pending != null) {
                 return;
             }
             if (delays.isEmpty()) {
@@ -126,15 +143,26 @@ public class TransferConsumerRestarts implements ApplicationListener<ContextClos
         }
     }
 
-    /** The listener acknowledged a record, so the cause of the last stop is gone. */
-    void processed() {
+    synchronized long generation() {
+        return generation;
+    }
+
+    /** Only an ACK from work begun in the current generation can prove progress. */
+    void processed(ConsumerRecord<?, ?> record, long startedIn) {
         synchronized (this) {
+            if (closing || pending != null || startedIn != generation) return;
             if (used == 0 && !exhausted) {
                 return;
             }
+            if (!blocked.isEmpty()) {
+                var partition = new TopicPartition(record.topic(), record.partition());
+                Long failedOffset = blocked.get(partition);
+                if (failedOffset == null || record.offset() < failedOffset) return;
+                blocked.remove(partition);
+                if (!blocked.isEmpty()) return;
+            }
             used = 0;
             exhausted = false;
-            cancelPending();
         }
     }
 
@@ -163,6 +191,7 @@ public class TransferConsumerRestarts implements ApplicationListener<ContextClos
 
     void restart() {
         synchronized (this) {
+            generation++;
             pending = null;
             nextAt = null;
             if (closing) {

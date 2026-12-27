@@ -1,7 +1,10 @@
 package com.example.realtime.fraud.service;
 
 import com.example.realtime.fraud.aggregation.FdsWindowSnapshot;
+import com.example.realtime.fraud.aggregation.FdsWindowCalculator;
+import com.example.realtime.fraud.aggregation.FdsWindowCalculator.Entry;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -11,22 +14,33 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
-/**
- * Tells "no earlier transfers" apart from "Redis lost them" when the Redis history is shorter than the window.
- * PostgreSQL is the source of completed transfers: if every completed transfer of the source account in the
- * largest window is already in the snapshot, the short history is complete (for example idle keys expired).
- * Any unobserved transfer, including one whose FDS has not run yet, keeps WARMING_UP.
- */
+/** Detect missing transfers even after Redis warmup. Never patch Redis or re-run settlement here. */
 public class FdsHistoryVerifier {
     /** Served by idx_account_transfer_source_completed_at (V8): source account, then a completed_at range. */
+    // All aggregates are order-independent. Reject the entire result above the cap.
     static final String SQL = """
-            SELECT id FROM account_transfer
+            SELECT id, completed_at, amount, target_account_id FROM account_transfer
             WHERE source_account_id = ? AND status = 'COMPLETED'
               AND completed_at >= ? AND completed_at < ?
-            ORDER BY id
             LIMIT ?
             """;
+    // During saturation and refill, Redis lacks a complete history. Aggregate the same bounded input
+    // in PostgreSQL. The outer aggregate must not hide truncation or a missing current row.
+    static final String SUMMARY_SQL = """
+            SELECT count(*) AS window_size,
+                   count(*) FILTER (WHERE id = ? AND completed_at >= ?) AS current_rows,
+                   count(*) FILTER (WHERE completed_at >= ?) AS frequency,
+                   sum(amount) FILTER (WHERE completed_at >= ?) AS total,
+                   count(DISTINCT target_account_id) FILTER (WHERE completed_at >= ?) AS recipients
+            FROM (
+            """ + SQL + ") AS bounded_history";
+
+    static final RowMapper<Entry> ROW = (rs, index) -> new Entry(rs.getLong("id"),
+            rs.getTimestamp("completed_at").toInstant().toEpochMilli(),
+            rs.getBigDecimal("amount"), rs.getLong("target_account_id"));
+    private final FdsWindowCalculator calculator = new FdsWindowCalculator();
     private final JdbcTemplate jdbc;
     private final int maxEntries;
 
@@ -36,20 +50,47 @@ public class FdsHistoryVerifier {
         this.maxEntries = maxEntries;
     }
 
-    /** Returns the same snapshot unless it is WARMING_UP and the database proves the window is fully observed. */
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED, readOnly = true, timeout = 5)
     public FdsWindowSnapshot verify(FdsWindowSnapshot snapshot) {
-        if (snapshot.historyStatus() != FdsWindowSnapshot.HistoryStatus.WARMING_UP) return snapshot;
         long end = snapshot.evaluatedAt().toEpochMilli();
         long start = end - snapshot.largestWindow().toMillis();
         // Redis keeps millisecond scores and uses (start, end]; floor(completed_at) in that range is
         // completed_at >= start + 1ms and completed_at < end + 1ms.
-        List<Long> ids = jdbc.queryForList(SQL, Long.class, snapshot.sourceAccountId(), utc(start + 1), utc(end + 1),
+        if (snapshot.historyStatus() == FdsWindowSnapshot.HistoryStatus.INCOMPLETE) {
+            return rebuildAtCapacity(snapshot, start, end);
+        }
+        List<Entry> rows = jdbc.query(SQL, ROW, snapshot.sourceAccountId(), utc(start + 1), utc(end + 1),
                 maxEntries + 1);
-        boolean complete = ids.size() <= maxEntries
-                && ids.contains(snapshot.transferId())
-                && snapshot.windowTransferIds().containsAll(ids);
-        return complete ? snapshot.databaseVerified() : snapshot;
+        if (rows.size() > maxEntries) return snapshot.incomplete();
+        if (rows.stream().noneMatch(row -> row.transferId() == snapshot.transferId()
+                && row.completedAtMillis() == end)) return snapshot.incomplete();
+        // Matching IDs alone cannot verify amounts, recipients or subwindow membership.
+        var authoritative = calculator.rebuild(snapshot, rows);
+        if (!authoritative.windowTransferIds().equals(snapshot.windowTransferIds())
+                || authoritative.frequencyCount() != snapshot.frequencyCount()
+                || authoritative.amountSum().compareTo(snapshot.amountSum()) != 0
+                || authoritative.distinctRecipients() != snapshot.distinctRecipients()) {
+            return authoritative;
+        }
+        return snapshot.historyStatus() == FdsWindowSnapshot.HistoryStatus.WARMING_UP
+                ? snapshot.databaseVerified() : snapshot;
+    }
+
+    private FdsWindowSnapshot rebuildAtCapacity(FdsWindowSnapshot snapshot, long start, long end) {
+        // The shared upper bound excludes end + 1ms. The current row must fall in the last millisecond.
+        return jdbc.queryForObject(SUMMARY_SQL, (rs, index) -> {
+            if (rs.getInt("window_size") > maxEntries || rs.getInt("current_rows") != 1) {
+                return snapshot.incomplete();
+            }
+            return new FdsWindowSnapshot(snapshot.transferId(), snapshot.sourceAccountId(), snapshot.evaluatedAt(),
+                    snapshot.observedAt(), snapshot.historyStartedAt(), FdsWindowSnapshot.HistoryStatus.DATABASE_REBUILT,
+                    rs.getInt("frequency"), rs.getBigDecimal("total"), rs.getInt("recipients"),
+                    snapshot.frequencyWindow(), snapshot.amountWindow(), snapshot.recipientWindow(), Set.of());
+        }, snapshot.transferId(), utc(end),
+                utc(end - snapshot.frequencyWindow().toMillis() + 1),
+                utc(end - snapshot.amountWindow().toMillis() + 1),
+                utc(end - snapshot.recipientWindow().toMillis() + 1),
+                snapshot.sourceAccountId(), utc(start + 1), utc(end + 1), maxEntries + 1);
     }
 
     private static OffsetDateTime utc(long epochMillis) {

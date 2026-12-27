@@ -18,8 +18,7 @@ class AccountTransferFdsManualTest {
     AccountTransfer exhausted() {
         var t = AccountTransfer.request(UUID.randomUUID(), Account.create("s", BigDecimal.TEN),
                 Account.create("t", BigDecimal.ZERO), BigDecimal.ONE);
-        t.complete();
-        ReflectionTestUtils.setField(t, "completedAt", now);
+        t.complete(now);
         t.beginFds(now, lease);
         ReflectionTestUtils.setField(t, "fdsAttemptCount", 3);
         t.finishFds(3, now.plusSeconds(1), "FDS_REDIS_UNAVAILABLE", null);

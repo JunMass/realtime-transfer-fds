@@ -21,6 +21,8 @@ class FakeElement {
 }
 
 function loadDemo() {
+  const ticks = new Set();
+  let now = 0;
   const elements = new Map();
   const byId = id => {
     if (!elements.has(id)) elements.set(id, new FakeElement());
@@ -28,11 +30,13 @@ function loadDemo() {
   };
   const pending = [];
   const context = {
-    console, setTimeout, clearTimeout, AbortController, crypto: globalThis.crypto,
+    console, Date: class extends Date { static now() { return now; } },
+    setTimeout(fn, delay) { if (delay === 2000) ticks.add(fn); return fn; },
+    clearTimeout(fn) { ticks.delete(fn); }, AbortController, crypto: globalThis.crypto,
     location: { protocol: 'http:', hostname: '127.0.0.1', host: '127.0.0.1:8080' },
     document: { getElementById: byId, querySelectorAll: () => [], createElement: () => new FakeElement() },
     // Each call waits until the test answers it, so the test decides the response order.
-    fetch: url => new Promise((resolve, reject) => pending.push({ url, resolve, reject })),
+    fetch: (url, options) => new Promise((resolve, reject) => pending.push({ url, options, resolve, reject })),
     addEventListener() {}
   };
   context.window = context;
@@ -46,7 +50,13 @@ function loadDemo() {
     assert.notEqual(index, -1, `expected a pending request to ${url}`);
     return pending.splice(index, 1)[0];
   };
-  return { byId, submit, take };
+  return { byId, submit, take, pending, ticks,
+    click: id => byId(id).listeners.get('click')(),
+    advance(ms) {
+      now += ms;
+      for (const fn of [...ticks]) { ticks.delete(fn); void fn(); }
+    }
+  };
 }
 
 function reply(call, status, body) {
@@ -62,13 +72,13 @@ function account(balance) {
   return { id: 1, accountNumber: 'DEMO-1', balance, createdAt: '2026-11-25T00:00:00Z', updatedAt: '2026-11-25T00:00:00Z' };
 }
 
-async function connected() {
+async function connected(state = 'RUNNING') {
   const ui = loadDemo();
   ui.byId('token').value = token;
   const connecting = ui.submit('connect-form');
   await settle();
   reply(ui.take('/actuator/info'), 200, {
-    operations: { transferConsumer: { state: 'RUNNING' }, fds: { aggregationEnabled: true } },
+    operations: { transferConsumer: { state }, fds: { aggregationEnabled: true } },
     backlog: { snapshot: { fds: { status: 'AVAILABLE', count: 0 } } }
   });
   reply(ui.take('/actuator/health/readiness'), 200, { status: 'UP' });
@@ -111,8 +121,10 @@ test('a late failure from an older lookup does not mark a newer balance as stale
   const lookups = await twoLookups(ui);
   reply(lookups.newer, 200, account(900));
   await settle();
+  const notice = ui.byId('notice').textContent;
   reply(lookups.older, 503, { code: 'SERVICE_UNAVAILABLE' });
   await lookups.done;
+  assert.equal(ui.byId('notice').textContent, notice);
   assert.deepEqual(shownAccount(ui), { balance: '900', stale: false });
 });
 
@@ -141,4 +153,107 @@ test('an insufficient balance result shows the reason, not an unconfirmed transf
   assert.equal(ui.byId('transfer-id').textContent, '—');
   assert.match(ui.byId('result-explanation').textContent, /^출금 계좌의 잔액이 부족해 이체하지 않았습니다\./);
   assert.equal(ui.byId('poll-label').textContent, '현재 결과 확인');
+});
+
+test('a late success cannot hide the newest account failure', async () => {
+  const ui = await connected();
+  const { older, newer, done } = await twoLookups(ui);
+  reply(newer, 404, { code: 'ACCOUNT_NOT_FOUND' });
+  await settle();
+  reply(older, 200, account(1000));
+  await done;
+  assert.match(ui.byId('notice').className, /error/);
+});
+
+test('a superseded refresh failure is not counted', async () => {
+  const ui = await connected();
+  ui.byId('account-id').value = '1';
+  ui.submit('lookup-form');
+  reply(ui.take('/api/accounts/1'), 200, account(1000));
+  await settle();
+  const refresh = ui.click('refresh-button');
+  reply(ui.take('/actuator/info'), 200, { operations: { transferConsumer: { state: 'RUNNING' } } });
+  reply(ui.take('/actuator/health/readiness'), 200, { status: 'UP' });
+  await settle();
+  const older = ui.take('/api/accounts/1');
+  ui.submit('lookup-form');
+  reply(ui.take('/api/accounts/1'), 200, account(900));
+  await settle();
+  reply(older, 503, {});
+  await refresh;
+  assert.match(ui.byId('notice').className, /success/);
+});
+
+function fill(ui) {
+  ui.byId('source-id').value = '1';
+  ui.byId('target-id').value = '2';
+  ui.byId('amount').value = '12345';
+}
+
+async function resubmitted() {
+  const ui = await connected();
+  fill(ui);
+  ui.submit('transfer-form');
+  const first = ui.take('/api/transfers');
+  const { requestId } = JSON.parse(first.options.body);
+  const url = '/api/transfers/requests/' + requestId;
+  const failure = { requestId, transferStatus: 'UNKNOWN', messageFailure: { scope: 'MESSAGE', code: 'INSUFFICIENT_BALANCE' } };
+  reply(first, 202, { requestId });
+  await settle();
+  reply(ui.take(url), 200, failure);
+  await settle();
+  ui.click('duplicate-button');
+  const next = ui.take('/api/transfers');
+  assert.equal(next.options.body, first.options.body);
+  reply(next, 202, { requestId });
+  await settle();
+  reply(ui.take(url), 200, failure);
+  await settle();
+  return { ui, url, failure, requestId };
+}
+
+test('a prior failure after resubmission keeps polling only GET until completion', async () => {
+  const { ui, url, requestId } = await resubmitted();
+  assert.match(ui.byId('transfer-status').textContent, /미확정/);
+  ui.advance(2000);
+  const query = ui.take(url);
+  assert.equal(query.options.method, 'GET');
+  reply(query, 200, { requestId, transferStatus: 'COMPLETED', transferId: 7, fds: { status: 'COMPLETED' } });
+  await settle();
+  assert.equal(ui.byId('transfer-status').textContent, '이체 완료');
+  assert.equal(ui.ticks.size + ui.pending.length, 0);
+  ui.click('disconnect-button');
+  assert.doesNotMatch(ui.byId('duplicate-help').textContent, /12,345/);
+  assert.equal(ui.byId('source-id').value, '');
+});
+
+test('resubmission timeout remains unresolved with no automatic POST', async () => {
+  const { ui, url, failure } = await resubmitted();
+  for (let i = 0; i < 30 && ui.ticks.size; i++) {
+    ui.advance(2000);
+    reply(ui.take(url), 200, failure);
+    await settle();
+  }
+  assert.equal(ui.byId('poll-label').textContent, '자동 조회 종료');
+  assert.match(ui.byId('transfer-status').textContent, /미확정/);
+  assert.equal(ui.ticks.size + ui.pending.length, 0);
+});
+
+test('the result identifies the submitted query while editing a different ID', async () => {
+  const ui = await connected();
+  const id = crypto.randomUUID();
+  ui.byId('request-id').value = id;
+  ui.submit('result-form');
+  ui.byId('request-id').value = crypto.randomUUID();
+  reply(ui.take('/api/transfers/requests/' + id), 200, { requestId: id, transferStatus: 'COMPLETED', fds: { status: 'COMPLETED' } });
+  await settle();
+  assert.equal(ui.byId('result-request-id').textContent, id);
+});
+
+test('disabled consumer prevents submission even from the form handler', async () => {
+  const ui = await connected('DISABLED');
+  fill(ui);
+  ui.submit('transfer-form');
+  assert.equal(ui.pending.length, 0);
+  assert.equal(ui.byId('transfer-submit').disabled, true);
 });

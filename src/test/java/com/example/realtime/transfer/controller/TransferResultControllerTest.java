@@ -54,8 +54,9 @@ class TransferResultControllerTest {
                 .andExpect(jsonPath("$.messageFailure.scope").value("MESSAGE"));
     }
 
-    @Test void invalidUuidDoesNotQuery() throws Exception {
-        mvc.perform(get("/api/transfers/requests/not-a-uuid")).andExpect(status().isBadRequest())
+    @ParameterizedTest @ValueSource(strings = {"not-a-uuid", "1-2-3-4-5", "AAAAAAAAAAAAAAAAAAAAAA"})
+    void invalidUuidDoesNotQuery(String input) throws Exception {
+        mvc.perform(get("/api/transfers/requests/{id}", input)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         verifyNoInteractions(results);
     }

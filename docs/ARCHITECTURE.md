@@ -32,8 +32,8 @@ flowchart TD
 1. 인증·입력 검증을 통과한 요청을 `transfer-command`에 발행한다. key는 출금 계좌 ID다. 발행 확인 후 202를 반환하므로 아직 잔액 변경 전일 수 있다.
 2. Consumer가 메시지 처리 상태를 확인하고 이체 처리를 호출한다. 동일 Kafka 메시지 식별과 업무 requestId는 서로 다른 중복 방어 단위다.
 3. 이체 서비스가 requestId 및 payload를 확인한다. 두 계좌는 ID가 작은 순서로 잠그고, 잠금을 획득한 뒤 다시 중복을 확인한다.
-4. 출금·입금·거래 저장은 DB 트랜잭션에 포함한다. 실패 시 이 트랜잭션의 변경은 함께 rollback된다. `request_id UNIQUE`는 최종 DB 방어선이다.
-5. 커밋 후 Spring 이벤트 리스너가 후속 처리/FDS를 호출한다. 이 과정의 실패로 이미 커밋한 잔액을 되돌리지 않는다. HTTP 비동기 이체와 이벤트 리스너의 실행 스레드는 별개 개념이며, 이벤트 자체를 독립 메시지 큐로 설명하지 않는다.
+4. 출금·입금·거래 저장은 DB 트랜잭션에 포함한다. PostgreSQL이 INSERT 안에서 완료 시각을 생성하고 RETURNING으로 ID와 저장된 시각을 돌려준다. 실패 시 이 트랜잭션의 변경은 함께 rollback된다. `request_id UNIQUE`는 최종 DB 방어선이다.
+5. 커밋 후 Spring 이벤트 리스너가 거래를 검증한다. 기본적으로 FDS를 동기 호출하며 [비동기 설정](FDS_RECOVERY.md)에서는 작업자에게 넘긴다. 이 경우 ACK가 FDS 완료보다 빠를 수 있고 미완료 건은 DB에서 복구한다. 이 과정의 실패로 이미 커밋한 잔액을 되돌리지 않는다. HTTP 비동기 이체와 이벤트 리스너의 실행 스레드는 별개 개념이며, 이벤트 자체를 독립 메시지 큐로 설명하지 않는다.
 6. Consumer는 처리/복구 경로가 반환된 뒤 ACK한다. 장애로 재전달되더라도 업무 상태를 재확인한다. 전체 시스템의 exactly-once 보장은 아니다.
 7. 클라이언트는 requestId 조회로 이체/FDS/메시지 실패 상태를 각각 확인한다. 202·조회 중 404·503을 임의로 완료나 영구 실패로 바꾸지 않는다.
 
@@ -53,7 +53,7 @@ flowchart TD
 
 ## 4. FDS가 별도 상태인 이유
 
-이체는 `COMPLETED`인데 FDS는 `FAILED/FDS_INSUFFICIENT_HISTORY`일 수 있다. 이는 돈이 이동하지 않았다는 뜻이 아니라 충분한 관측 이력이 없어 전체 평가를 완료할 수 없다는 뜻이다. Redis 이력이 짧아도 PostgreSQL 대조로 창 안의 완료 거래를 Redis가 모두 관측했음이 확인되면 `DATABASE_VERIFIED`로 평가를 완료한다([DB 대조 확인](FDS_AGGREGATION.md#짧은-이력의-db-대조-확인)). WARMING_UP 중에도 이미 관측한 빈도 등이 임계값을 넘으면 경고가 생길 수 있다.
+이체는 `COMPLETED`인데 FDS는 `FAILED/FDS_INSUFFICIENT_HISTORY`일 수 있다. 이는 돈이 이동하지 않았다는 뜻이 아니라 충분한 관측 이력이 없어 전체 평가를 완료할 수 없다는 뜻이다. Redis 이력이 짧아도 PostgreSQL 대조로 창 안의 완료 거래를 Redis가 모두 관측했음이 확인되면 `DATABASE_VERIFIED`로 평가를 완료한다([DB 대조 확인](FDS_AGGREGATION.md#짧은-이력의-db-대조-확인)). 관측 기간에 관계없이 최대 창의 거래 ID가 서로 다르면 PostgreSQL에서 현재 창을 다시 계산해 `DATABASE_REBUILT`로 표시한다. DB 조회 한도를 넘거나 현재 거래가 보이지 않으면 `INCOMPLETE`로 남기고 이미 관측한 임계값 초과 경고는 보존한다.
 
 - Redis는 시간 구간별 빈도·금액 합계·서로 다른 수취인을 집계한다.
 - 경고는 `UNIQUE (transfer_id, rule_code)`로 같은 거래/규칙 중복을 막는다. 서로 다른 거래의 같은 규칙 경고는 정상적으로 여러 개 생길 수 있다.

@@ -29,14 +29,18 @@
 
 ### 1-1. 터미널 위치와 Docker
 
-VS Code에서 PowerShell 터미널을 열고 아래 위치로 이동한다.
+저장소 안에서 PowerShell을 연다. 과거 실행 기록의 건수는 해당 PC에서만 관측한 값이다. 기존 Kafka의 로그가 컨테이너 내부에만 남아 있으면 재생성 전에 정상 종료 후 로그를 백업하고 이관한다. [Kafka 볼륨 이관 기록](DECISIONS.md#개발용-kafka-데이터는-버리지-않고-볼륨으로-옮긴다--2026-12-19)을 참고한다.
 
 ```powershell
-Set-Location 'D:\Project\realtime-transfer-fds'
+Set-Location -LiteralPath (git rev-parse --show-toplevel)
 docker ps -a --format 'table {{.Names}}\t{{.Status}}'
 ```
 
-Docker Desktop을 켠 상태여야 한다. 다음 **기존 로컬 컨테이너 3개**가 중지돼 있다면 시작한다. 이름이 다르거나 없으면 임의로 새 환경을 만들지 말고 먼저 확인한다.
+Docker Desktop을 켠 상태여야 한다. 아래 명령은 현재 Compose와 동일한 경로를 사용하는 기존 컨테이너에만 적용한다. Kafka 컨테이너의 저장 위치가 예전 경로라면 복사본 검증 후 최신 Compose로 전환하기 전까지 예전 브로커에서 새 이체를 처리하지 않는다. 이름이 다르거나 없으면 임의로 새 환경을 만들지 말고 먼저 확인한다.
+
+먼저 `docker inspect realtime-transfer-fds-kafka-1 --format '{{range .Mounts}}{{.Name}} {{.Destination}}{{println}}{{end}}'`로 `realtime-transfer-fds_kafka-data`의 경로를 확인한다. `/tmp/kraft-combined-logs`이면 예전 구성이다. 브로커를 중지한 채 실제 `/tmp/kafka-logs` 백업과 새 볼륨의 대조가 끝났고 이후 쓰기가 없을 때만 저장소 루트에서 `docker compose up -d --wait postgres redis kafka`로 전환한다. 기존 컨테이너가 교체될 수 있다. 이전 TopicId와 offset을 대조하고, V7 적용 전에는 구버전 Consumer가 중지되고 lag과 미확인 작업이 없는지 확인한다.
+
+이미 해당 볼륨이 `/var/lib/kafka/data`에 연결된 최신 구성이라면 다음처럼 시작한다.
 
 ```powershell
 docker start realtime-transfer-fds-postgres-1 realtime-transfer-fds-redis-1 realtime-transfer-fds-kafka-1
@@ -77,7 +81,7 @@ docker exec realtime-transfer-fds-kafka-1 /opt/kafka/bin/kafka-consumer-groups.s
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    Set-Location 'D:\Project\realtime-transfer-fds'
+    Set-Location -LiteralPath (git rev-parse --show-toplevel)
     if (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue) {
         throw '기존 8080 서버를 먼저 종료하세요.'
     }
@@ -88,7 +92,7 @@ docker exec realtime-transfer-fds-kafka-1 /opt/kafka/bin/kafka-consumer-groups.s
         foreach ($fdsRole in @('reader', 'operator')) {
             $fdsName = 'DEMO_' + $fdsRole.ToUpperInvariant() + '_TOKEN_SHA256'
             $fdsSaved[$fdsName] = [Environment]::GetEnvironmentVariable($fdsName, 'Process')
-            $fdsPath = Join-Path 'D:\Project\realtime-transfer-fds-cache\local-demo-credentials' ($fdsRole + '.token')
+            $fdsPath = Join-Path ((Get-Location).Path + '-cache/local-demo-credentials') ($fdsRole + '.token')
             $fdsToken = [IO.File]::ReadAllText($fdsPath).Trim()
             if ($fdsToken -cnotmatch '^[a-f0-9]{64}$') { throw '로컬 토큰 형식을 확인하세요.' }
             $fdsHash = [BitConverter]::ToString($fdsSha.ComputeHash([Text.Encoding]::ASCII.GetBytes($fdsToken))).Replace('-', '').ToLowerInvariant()
@@ -120,7 +124,8 @@ docker exec realtime-transfer-fds-kafka-1 /opt/kafka/bin/kafka-consumer-groups.s
 두 번째 PowerShell에서 OPERATOR 토큰을 복사한다.
 
 ```powershell
-Get-Content -Raw 'D:\Project\realtime-transfer-fds-cache\local-demo-credentials\operator.token' | Set-Clipboard
+$fdsRoot = git rev-parse --show-toplevel
+Get-Content -Raw -LiteralPath (Join-Path "$fdsRoot-cache" 'local-demo-credentials/operator.token') | Set-Clipboard
 ```
 
 화면 토큰 칸에 붙여넣고 **연결하기**를 누른다. 토큰은 AWS/Slack 토큰이 아닌 이 데모의 비밀번호 같은 값이다. 채팅·스크린샷·Git에는 넣지 않는다. 붙여넣은 뒤 클립보드를 비울 수 있다.
@@ -170,7 +175,7 @@ Consumer가 비활성이면 **이체를 보내지 않는다**. 새로고침/상�
 | A 잔액 | 99,000원 |
 | B 잔액 | 1,000원 |
 | A+B 합계 | 100,000원으로 유지 |
-| 첫 FDS | 보통 `COMPLETED`. Redis 관측 이력은 짧지만 PostgreSQL에 A의 다른 완료 거래가 없음을 확인했기 때문이다. Redis가 아직 못 본 A의 완료 거래가 10분 안에 있으면 `FAILED / FDS_INSUFFICIENT_HISTORY`일 수 있음 |
+| 첫 FDS | 보통 `COMPLETED`. Redis 관측 이력은 짧지만 PostgreSQL에 A의 다른 완료 거래가 없음을 확인했기 때문이다. 누락된 완료 거래가 있으면 DB에서 집계를 보완한다 |
 
 `FAILED / FDS_INSUFFICIENT_HISTORY`가 나와도 **이체 완료 + FDS 평가 실패는 모순이 아니다.** 이체는 완료됐고 후속 분석에 필요한 시간 이력이 아직 부족한 것이다. 전체 처리 실패나 잔액 rollback으로 해석하지 않는다.
 
@@ -239,7 +244,8 @@ Consumer가 비활성이면 **이체를 보내지 않는다**. 새로고침/상�
 3. 아래 명령으로 READER 토큰을 복사해 다시 연결한다.
 
 ```powershell
-Get-Content -Raw 'D:\Project\realtime-transfer-fds-cache\local-demo-credentials\reader.token' | Set-Clipboard
+$fdsRoot = git rev-parse --show-toplevel
+Get-Content -Raw -LiteralPath (Join-Path "$fdsRoot-cache" 'local-demo-credentials/reader.token') | Set-Clipboard
 ```
 
 4. A/B ID로 계좌 조회 → 성공해야 한다.
@@ -267,7 +273,7 @@ Get-Content -Raw 'D:\Project\realtime-transfer-fds-cache\local-demo-credentials\
 - C 95,000원 / D 5,000원
 - 다섯 번째 거래의 탐지 경고 **1건 이상**
 - 기본 빈도 규칙은 **5분 동안 5건 이상**, 코드명 `HIGH_FREQUENCY`
-- 직전 결과를 확인하고 보냈다면 다섯 번째 거래의 FDS도 보통 `COMPLETED`이고, 경고 evidence의 history_status는 `DATABASE_VERIFIED`다. 앞선 거래가 모두 Redis에 기록됐음을 PostgreSQL 대조로 확인했다는 뜻이다. 요청이 겹쳐 Redis가 아직 못 본 완료 거래가 있으면 `FAILED / FDS_INSUFFICIENT_HISTORY`와 `WARMING_UP`일 수 있다.
+- 직전 결과를 확인하고 보냈다면 다섯 번째 거래의 FDS도 보통 `COMPLETED`이고, 경고 evidence의 history_status는 `DATABASE_VERIFIED`다. 앞선 거래가 모두 Redis에 기록됐음을 PostgreSQL 대조로 확인했다는 뜻이다. Redis에 빠진 완료 거래가 있으면 `DATABASE_REBUILT`로 집계한다. 한도를 넘으면 `INCOMPLETE`로 남긴다.
 
 현재 화면은 경고 건수만 보여준다. 규칙 이름/evidence는 아래 선택 SQL로 확인한다. Alert를 임의로 추가/수정하지 않는다.
 
