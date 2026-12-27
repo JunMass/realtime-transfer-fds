@@ -33,6 +33,16 @@ class AccountControllerTest {
     @MockitoBean
     private AccountService accountService;
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "{\"accountNumber\":123,\"initialBalance\":10}",
+            "{\"accountNumber\":\"123\",\"initialBalance\":\"10\"}"})
+    void rejectsCoercedTypes(String json) throws Exception {
+        mockMvc.perform(post("/api/accounts").contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        org.mockito.Mockito.verifyNoInteractions(accountService);
+    }
+
     @Test
     void createsAccount() throws Exception {
         AccountResponse response = accountResponse();
@@ -142,7 +152,8 @@ class AccountControllerTest {
     }
 
     @Test
-    void hidesUnexpectedExceptionDetails() throws Exception {
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+    void hidesUnexpectedExceptionDetails(org.springframework.boot.test.system.CapturedOutput logs) throws Exception {
         when(accountService.getAccount(1L))
                 .thenThrow(new IllegalStateException("sensitive internal detail"));
 
@@ -153,6 +164,7 @@ class AccountControllerTest {
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("sensitive internal detail")
                 )));
+        org.assertj.core.api.Assertions.assertThat(logs.getAll()).doesNotContain("sensitive internal detail");
     }
 
     private AccountResponse accountResponse() {

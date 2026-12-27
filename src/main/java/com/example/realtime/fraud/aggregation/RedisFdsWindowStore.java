@@ -47,17 +47,28 @@ public class RedisFdsWindowStore {
                 amount, Long.toString(event.targetAccountId()), Long.toString(policy.allowedLateness().toMillis()),
                 Long.toString(policy.retention().toMillis()), Long.toString(policy.idleTtl().toMillis()),
                 Integer.toString(policy.maxEntries()), Long.toString(policy.largestWindowMillis()), signature);
-        if (result == null || result.size() < 2 || (result.size() - 2) % 4 != 0) {
+        if (result != null && result.size() == 3 && "FULL".equals(result.get(2))) {
+            // Never treat the current event alone as a verified window.
+            var current = new FdsWindowCalculator.Entry(event.transferId(), time, event.amount(), event.targetAccountId());
+            return calculator.calculate(event.transferId(), event.sourceAccountId(), time,
+                    Long.parseLong((String) result.get(0)), Long.parseLong((String) result.get(1)),
+                    List.of(current), policy).incomplete();
+        }
+        boolean gap = result != null && result.size() >= 3 && "GAP".equals(result.get(2));
+        int firstEntry = gap ? 3 : 2;
+        if (result == null || result.size() < firstEntry || (result.size() - firstEntry) % 4 != 0) {
             throw new IllegalStateException("Invalid Redis FDS snapshot");
         }
         long now = Long.parseLong((String) result.get(0));
         long historyStart = Long.parseLong((String) result.get(1));
         var entries = new ArrayList<FdsWindowCalculator.Entry>();
-        for (int i = 2; i < result.size(); i += 4) {
+        for (int i = firstEntry; i < result.size(); i += 4) {
             entries.add(new FdsWindowCalculator.Entry(Long.parseLong((String) result.get(i)),
                     Long.parseLong((String) result.get(i + 1)), new BigDecimal((String) result.get(i + 2)),
                     Long.parseLong((String) result.get(i + 3))));
         }
-        return calculator.calculate(event.transferId(), event.sourceAccountId(), time, now, historyStart, entries, policy);
+        var observed = calculator.calculate(event.transferId(), event.sourceAccountId(),
+                time, now, historyStart, entries, policy);
+        return gap ? observed.incomplete() : observed;
     }
 }

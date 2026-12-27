@@ -58,7 +58,7 @@ public class FdsProcessingService {
 
     private ProcessingMetrics.FdsOutcome execute(FdsStateService.Attempt attempt) {
         try {
-            // Redis first (records this transfer), then PostgreSQL only when the Redis history is short.
+            // Redis first (records this transfer), then check the bounded window for missing transfers.
             var snapshot = history.verify(windows.recordAndSnapshot(attempt.event()));
             states.finish(attempt, snapshot);
             return snapshot.historyStatus().complete() ? FINISH_RETURNED : INSUFFICIENT_HISTORY;

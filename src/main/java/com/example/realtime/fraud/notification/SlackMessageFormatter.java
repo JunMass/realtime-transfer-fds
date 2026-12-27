@@ -40,6 +40,8 @@ public final class SlackMessageFormatter {
         Object value = evidence == null ? null : evidence.get("historyStatus");
         if ("AVAILABLE".equals(value)) return "AVAILABLE";
         if ("WARMING_UP".equals(value)) return "WARMING_UP (이력 부족)";
+        if ("DATABASE_REBUILT".equals(value)) return "DATABASE_REBUILT (DB 집계 보완)";
+        if ("INCOMPLETE".equals(value)) return "INCOMPLETE (이력 확인 불가)";
         if ("DATABASE_VERIFIED".equals(value)) return "DATABASE_VERIFIED (DB 대조 확인)";
         return "UNKNOWN (이력 상태 확인 불가)";
     }

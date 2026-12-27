@@ -127,18 +127,18 @@ public class AccountTransfer {
         return new AccountTransfer(requestId, sourceAccount, targetAccount, amount);
     }
 
-    public void complete() {
+    public void complete(Instant databaseTime) {
         if (status != TransferStatus.REQUESTED) {
             throw new InvalidTransferStateException();
         }
 
+        completedAt = Objects.requireNonNull(databaseTime, "databaseTime");
         status = TransferStatus.COMPLETED;
-        completedAt = Instant.now();
     }
 
     @PrePersist
     private void onCreate() {
-        Instant now = Instant.now();
+        Instant now = completedAt != null ? completedAt : Instant.now();
         createdAt = now;
         updatedAt = now;
     }

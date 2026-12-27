@@ -36,7 +36,7 @@
 - [12단계 S6](STAGE_12_ACCEPTANCE.md): Redis pause 후 이체와 FDS 실패를 분리하고 복구/경고 중복을 확인했다. 이 검사는 Settlement 직접 호출→AFTER_COMMIT 경로이며 Kafka/HTTP 전체 경로 시험은 아니다. 관측 이력 metadata fixture도 사용했다.
 - [14단계 격리 인수](DEPLOYMENT_ACCEPTANCE.md): WARMING_UP 빈도 경고와 관측 시간이 지난 새 거래의 FDS COMPLETED를 각각 확인했다. 원본 EC2 최소 인수의 이력 부족 결과와 구분한다.
 
-**트레이드오프·한계**: 복구 지연과 eventual consistency가 있고, 이력 부족을 모든 규칙 정상으로 판단할 수 없다. 짧은 이력이라도 PostgreSQL 대조로 누락이 없음을 확인한 경우만 평가를 완료한다([사례 5](#사례-5-짧은-관측-이력의-db-대조-확인)). Redis/DB가 원자적으로 함께 commit되는 것은 아니다. Outbox는 향후 대안이지 현재 구현된 기능이 아니다.
+**트레이드오프·한계**: 복구 지연과 eventual consistency가 있고, 이력 부족을 모든 규칙 정상으로 판단할 수 없다. 짧은 이력도 PostgreSQL 대조나 해당 창 재집계로 보완한다([사례 5](#사례-5-짧은-관측-이력의-db-대조-확인)). Redis/DB가 원자적으로 함께 commit되는 것은 아니다. Outbox는 향후 대안이지 현재 구현된 기능이 아니다.
 
 **화면 재현**: 독립 계좌에서 짧은 시간에 5회 이체해 빈도 경고를 확인하고, 가이드의 관측 시간 이후 새 거래를 보낸다. 강제 Redis 장애 주입은 일반 사용자의 화면 시연에 포함하지 않는다.
 
@@ -72,13 +72,13 @@
 
 ## 사례 5. 짧은 관측 이력의 DB 대조 확인
 
-2026-12-16 구현, 2026-12-18 main 병합.
+2026-12-16 구현, 2026-12-18 main 병합. 2026-12-26에 긴 이력의 중간 누락도 보완했다.
 
 **문제**: Redis 관측 이력이 최대 창(10분)보다 짧으면 FDS는 항상 WARMING_UP이었다. 그래서 이전 거래가 없는 계좌의 첫 이체나 idle TTL(1시간)로 키가 만료된 뒤의 이체도 FAILED/FDS_INSUFFICIENT_HISTORY가 됐다. Redis만으로는 "이전 거래가 없다"와 "Redis가 이전 거래를 놓쳤다"를 구분할 근거가 없었다.
 
 **검토할 대안**: DB로 집계를 다시 계산하면 정확하지만 집계 경로가 Redis와 DB 두 개가 된다. Redis의 관측 시작 시각을 DB 최초 거래 시각으로 앞당기면 키 유실을 충분한 이력(AVAILABLE)으로 숨길 수 있다. 현행 유지는 안전하지만 정상적인 첫 거래도 평가 실패로 보인다.
 
-**선택**: 완료 거래의 정본인 PostgreSQL에서 같은 출금 계좌의 창 안 COMPLETED 거래 ID를 읽는다. 그 ID가 모두 Redis 스냅샷에 있을 때만 새 이력 상태 `DATABASE_VERIFIED`로 평가를 완료한다. 집계 값은 Redis 것을 그대로 쓰고, DB는 누락 여부만 확인한다. 조회는 WARMING_UP일 때만 독립 읽기 트랜잭션으로 한 번 한다. Redis score가 완료 시각을 밀리초로 내린 값이라 SQL 경계도 같은 반열린 구간으로 맞췄다. AVAILABLE과 합치지 않아 근거(Redis 관측 기간 vs DB 대조)를 evidence에서 구분할 수 있다.
+**선택** 매 평가에서 같은 출금 계좌의 최대 시간 창을 PostgreSQL과 대조한다. 완료 시각 경계는 Redis와 동일하게 밀리초로 맞춘다. 거래 ID가 일치하면 기존 집계를 유지하며 관측 기간이 짧은 경우 DATABASE_VERIFIED로 표시한다. ID가 다르면 해당 창을 DB 거래로 다시 계산해 DATABASE_REBUILT로 기록한다. 이전 집계에 금액을 더하지 않으므로 중복 집계하지 않는다.
 
 **근거**:
 
@@ -86,9 +86,9 @@
 - [검증기 단위 테스트](../src/test/java/com/example/realtime/fraud/service/FdsHistoryVerifierTest.java) 7개를 포함한 단위 89개와, [FDS 통합 테스트](../src/test/java/com/example/realtime/fraud/service/FdsIntegrationTest.java)의 첫 거래·미관측 거래·창 경계 시나리오를 포함한 FDS 통합 33개가 로컬에서 통과했다(2026-12-16).
 - 병합 전 PR CI(커밋 22634fb)에서 전체 `clean build`와 이미지 검사가 통과했다. 기록은 [진행 상태](PROGRESS.md)에 있다.
 
-**트레이드오프·한계**: WARMING_UP 경로에 DB 읽기가 한 번 늘어난다. 조회 시점에 commit되지 않은 거래는 보지 못한다. "Redis가 본 거래와 DB의 완료 거래가 같다"를 확인할 뿐, 집계나 탐지의 정확도를 증명하지 않는다. Redis가 놓친 거래가 창 안에 있으면 기존대로 이력 부족이다. 새 테스트가 수정 전 코드에서 실패하는지는 따로 실행하지 않았다.
+**트레이드오프·한계** 긴 이력에도 DB 조회가 한 번 필요해졌다. 조회 시점에 커밋되지 않은 거래와 ID가 같은 값 변조는 확인하지 못한다. 조회가 한도를 넘으면 INCOMPLETE로 처리한다. 부하가 클 때 추가 조회 비용은 아직 측정하지 않았다.
 
-**화면 재현**: 새 계좌의 첫 이체 결과에서 FDS `COMPLETED`, `failureCode=null`을 확인한다([수동 가이드](LOCAL_DEMO_TEST_GUIDE.md)). 이력 상태 `DATABASE_VERIFIED`는 결과 API와 화면에 없고, DB의 evidence와 Slack 문구에서 확인한다. 실제 웹 결과는 아직 기록 전이다.
+**화면 재현**: 새 계좌의 첫 이체 결과에서 FDS `COMPLETED`, `failureCode=null`을 확인한다([수동 가이드](LOCAL_DEMO_TEST_GUIDE.md)). 이력 상태 `DATABASE_VERIFIED`는 결과 API와 화면에 없고, DB의 evidence와 Slack 문구에서 확인한다. 2026-12-18의 [시연 결과](STAGE_15_MANUAL_TEST.md)는 중간 누락 보완 전 기록이다.
 
 ## 성능 결과를 말하는 방식
 

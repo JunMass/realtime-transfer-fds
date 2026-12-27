@@ -18,8 +18,9 @@ public class FdsProcessingConfiguration {
     }
 
     @Bean
-    FdsHistoryVerifier fdsHistoryVerifier(JdbcTemplate jdbc, FdsAggregationProperties aggregation) {
-        return new FdsHistoryVerifier(jdbc, aggregation.maxEntries());
+    FdsHistoryVerifier fdsHistoryVerifier(JdbcTemplate jdbc) {
+        // A full Redis account must still be verifiable. Bound DB work independently.
+        return new FdsHistoryVerifier(jdbc, 10_000);
     }
 
     @Bean

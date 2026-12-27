@@ -56,6 +56,14 @@ class FdsRecoverySchedulerTest {
                 Duration.ofSeconds(60), 3, List.of(Duration.ofSeconds(30), Duration.ofSeconds(60)));
     }
 
+    @Test void drainsBacklogAndStopsOnRepeatedPage() {
+        when(candidates.find()).thenReturn(List.of(1L, 2L)).thenReturn(List.of(2L, 3L));
+        new FdsRecoveryScheduler(candidates, processing, policy(true, 2)).scan();
+        verify(candidates, times(3)).find();
+        for (long id = 1; id <= 3; id++) verify(processing).recover(id);
+        verifyNoMoreInteractions(processing);
+    }
+
     @Test void disabledAndEmptyScanDoNotProcess() {
         new FdsRecoveryScheduler(candidates, processing, policy(false, 20)).scan();
         verifyNoInteractions(candidates, processing);

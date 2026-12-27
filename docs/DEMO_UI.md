@@ -8,18 +8,19 @@
 
 ### 이 PC에 준비한 로컬 토큰 사용 (2026-10-22)
 
-사용자 승인으로 READER/OPERATOR 난수 토큰을 `D:\Project\realtime-transfer-fds-cache\local-demo-credentials`에 만들었다. 파일은 현재 Windows 사용자와 SYSTEM에만 허용하고 Git 저장소 밖에 둔다. 기존 `.env`/EC2 자격 증명은 변경하지 않았다. 다음 실행부터는 프로젝트에서 아래 실행기를 사용한다.
+사용자 승인으로 READER/OPERATOR 난수 토큰을 저장소 옆 `<저장소명>-cache/local-demo-credentials`에 만들었다. 파일은 현재 Windows 사용자와 SYSTEM에만 허용하고 Git 저장소 밖에 둔다. 기존 `.env`/EC2 자격 증명은 변경하지 않았다. 다음 실행부터는 프로젝트에서 아래 실행기를 사용한다.
 
 ```powershell
 .\scripts\Start-LocalDemo.ps1
 ```
 
-실행기는 저장된 토큰을 재사용하고 해시만 자식 서버 환경변수로 전달하며 종료 시 기존 프로세스 환경값을 복원한다. Consumer/FDS/Slack/수동 작업은 명시적으로 비활성화한다. API 쓰기 자체를 차단하는 모드는 아니므로 **연결 확인 중에는 이체 버튼을 누르지 않는다**. 실제 이체 처리 활성화는 대기 메시지 확인 후 별도 진행한다. 기존 서버가 8080을 사용 중이면 중복 실행하지 않는다.
+실행기는 저장된 토큰을 재사용하고 해시만 자식 서버 환경변수로 전달하며 종료 시 기존 프로세스 환경값을 복원한다. Consumer/FDS/Slack/수동 작업은 명시적으로 비활성화한다. 화면은 비활성 상태에서 이체를 막는다. API 쓰기는 가능하므로 연결 확인 중에는 이체 POST를 보내지 않는다. 실제 이체 처리 활성화는 대기 메시지 확인 후 별도 진행한다. 기존 서버가 8080을 사용 중이면 중복 실행하지 않는다.
 
 화면 입력용 OPERATOR 토큰을 터미널에 노출하지 않고 복사하려면 본인 PowerShell에서 실행한다. 이후 데모 화면 토큰 칸에 붙여넣고 연결하기를 누른다. 채팅에 붙이지 않는다.
 
 ```powershell
-Get-Content -Raw 'D:\Project\realtime-transfer-fds-cache\local-demo-credentials\operator.token' | Set-Clipboard
+$fdsRoot = git rev-parse --show-toplevel
+Get-Content -Raw -LiteralPath (Join-Path "$fdsRoot-cache" 'local-demo-credentials/operator.token') | Set-Clipboard
 ```
 
 클립보드도 비밀을 포함하므로 공유/동기화에 주의하고 사용 후 비운다. 현재 사용자 계정의 다른 프로세스나 관리자에 대한 완전한 비밀 보호를 보장하지 않는다. 새 PC의 최초 생성은 `Start-LocalDemo.ps1 -CreateCredentials`, 서버를 띄우지 않는 준비는 추가 `-PrepareOnly`이며 기존 토큰을 덮어쓰지 않는다.
@@ -44,6 +45,11 @@ Get-Content -Raw 'D:\Project\realtime-transfer-fds-cache\local-demo-credentials\
 Consumer/FDS가 비활성이면 화면에 표시한다. 이 화면은 운영 설정을 켜거나 Kafka offset을 변경하지 않는다. 계좌 생성/이체는 연결된 서버에 실제 합성 데이터를 저장하므로 운영 데모 데이터를 임의로 초기화하거나 반복 생성하지 않는다.
 
 ## 응답 해석과 안전 경계
+
+- Consumer 상태가 RUNNING일 때에만 이체와 재전송 버튼을 켠다. 상태가 바뀌면 새로고침한다. API 접수 정책은 유지한다.
+- 결과 카드의 읽기 전용 요청 ID와 재전송 버튼 아래 고정 ID를 확인한다. 조회 입력란은 다음 검색에 쓸 값이다. 연결 해제는 계좌 입력값과 고정 요청 안내도 초기화한다.
+- 같은 세션에서 재전송한 요청의 MESSAGE 실패 기록은 이전 전송의 것일 수 있다. 완료를 확인할 때까지 최대 60초 동안 GET만 반복하고 이후 미확정으로 남긴다. 재연결 뒤에는 재전송 이력이 없으므로 거래별 실패 안내를 보고 새 UUID로 자동 재전송하지 않는다.
+- 같은 계좌의 오래된 성공과 실패는 잔액·안내·전체 갱신 실패 건수에 반영하지 않는다.
 
 - 202는 접수이며 이체 완료가 아니다. 결과는 2초 간격으로 순차 조회하고 약 60초 후 중단한다(진행 중인 개별 요청 제한 12초). POST는 자동 재시도하지 않는다.
 - POST 503/응답 유실은 실패 확정이 아니다. 동일 UUID로 GET만 진행한다. GET 404는 결과 미확인, 503은 조회 일시 불가이며 잔액 0이나 이체 실패로 표시하지 않는다.

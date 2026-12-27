@@ -3,6 +3,8 @@ package com.example.realtime.fraud.service;
 import com.example.realtime.audit.domain.AuditLog;
 import com.example.realtime.audit.repository.AuditLogRepository;
 import com.example.realtime.transfer.domain.*;
+import com.example.realtime.transfer.event.TransferCompletedEvent;
+import com.example.realtime.transfer.messaging.command.TransferCommand;
 import com.example.realtime.transfer.dto.TransferResultResponse.ResultStatus;
 import com.example.realtime.transfer.exception.TransferResultException;
 import com.example.realtime.transfer.service.TransferResultService;
@@ -13,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.*;
@@ -39,6 +42,48 @@ class FdsRecoveryIntegrationTest extends FdsIntegrationTest {
         audits.deleteAll();
     }
 
+    @Test void fullRedisHistoryPreservesSettlementAndKnownMatchesAtDatabaseLimit() {
+        // Synthetic committed history in this suite's own PostgreSQL and Redis containers.
+        jdbc.update("""
+                INSERT INTO account_transfer(request_id, source_account_id, target_account_id, amount,
+                                             status, fds_status, fds_attempt_count, completed_at)
+                SELECT gen_random_uuid(), ?, ?, 1.00, 'COMPLETED', 'COMPLETED', 1,
+                       statement_timestamp() - interval '1 minute'
+                FROM generate_series(1, 9999)
+                """, source.getId(), target.getId());
+        var cached = jdbc.query("""
+                SELECT id, request_id, amount, completed_at FROM account_transfer
+                WHERE source_account_id = ? ORDER BY id LIMIT 1000
+                """, (rs, index) -> new TransferCompletedEvent(UUID.randomUUID(), 1, rs.getLong("id"),
+                rs.getObject("request_id", UUID.class), source.getId(), target.getId(),
+                rs.getBigDecimal("amount"), rs.getTimestamp("completed_at").toInstant()), source.getId());
+        cached.forEach(windows::recordAndSnapshot);
+
+        var atLimit = settleTen();
+        assertThat(atLimit.getFdsStatus()).isEqualTo(FdsStatus.COMPLETED);
+        assertThat(alerts.findByTransfer_IdAndRuleCode(atLimit.getId(), "HIGH_FREQUENCY").orElseThrow().getEvidence())
+                .containsEntry("observedValue", "10000").containsEntry("historyStatus", "DATABASE_REBUILT");
+        assertThat(alerts.findByTransfer_IdAndRuleCode(atLimit.getId(), "HIGH_AMOUNT_SUM").orElseThrow().getEvidence())
+                .containsEntry("observedValue", "10009.00");
+
+        var overflow = settleTen();
+        assertThat(overflow.getStatus()).isEqualTo(TransferStatus.COMPLETED);
+        assertThat(overflow.getFdsStatus()).isEqualTo(FdsStatus.FAILED);
+        assertThat(overflow.getFdsFailureReason()).isEqualTo("FDS_INSUFFICIENT_HISTORY");
+        assertThat(alerts.findByTransfer_IdAndRuleCode(overflow.getId(), "HIGH_FREQUENCY")).isEmpty();
+        assertThat(alerts.findByTransfer_IdAndRuleCode(overflow.getId(), "HIGH_AMOUNT_SUM").orElseThrow().getEvidence())
+                .containsEntry("observedValue", "10.00").containsEntry("historyStatus", "INCOMPLETE");
+        assertThat(redis.opsForZSet().zCard("fds:{" + source.getId() + "}:transfers")).isEqualTo(1000);
+        assertThat(accounts.findById(source.getId()).orElseThrow().getBalance()).isEqualByComparingTo("80.00");
+        assertThat(accounts.findById(target.getId()).orElseThrow().getBalance()).isEqualByComparingTo("20.00");
+    }
+
+    private AccountTransfer settleTen() {
+        var request = UUID.randomUUID();
+        settlement.handle(new TransferCommand(request, source.getId(), target.getId(), BigDecimal.TEN));
+        return transfers.findByRequestId(request).orElseThrow();
+    }
+
     @Test void pendingCandidateScanUsesRealSqlAndExistingRedisPipeline() {
         var due = aged(45);
         var recent = completed();
@@ -46,10 +91,9 @@ class FdsRecoveryIntegrationTest extends FdsIntegrationTest {
         jdbc.update("UPDATE account_transfer SET fds_status='PROCESSING' WHERE id=?", legacy.getId());
         assertThat(candidates.find()).contains(due.getId()).doesNotContain(recent.getId(), legacy.getId());
         scheduler.scan();
-        // legacy completed 5 seconds before due and never reached Redis, so the database check keeps WARMING_UP.
-        assertThat(transfers.findById(due.getId()).orElseThrow().getFdsStatus()).isEqualTo(FdsStatus.FAILED);
-        assertThat(transfers.findById(due.getId()).orElseThrow().getFdsFailureReason()).isEqualTo("FDS_INSUFFICIENT_HISTORY");
-        assertThat(alerts.countByTransfer_Id(due.getId())).isEqualTo(1);
+        // Count the earlier legacy transaction in this evaluation without claiming its missing lease.
+        assertThat(transfers.findById(due.getId()).orElseThrow().getFdsStatus()).isEqualTo(FdsStatus.COMPLETED);
+        assertThat(alerts.countByTransfer_Id(due.getId())).isEqualTo(2);
         assertThat(transfers.findById(legacy.getId()).orElseThrow().getFdsStartedAt()).isNull();
         scheduler.scan();
         assertThat(transfers.findById(due.getId()).orElseThrow().getFdsAttemptCount()).isEqualTo(1);

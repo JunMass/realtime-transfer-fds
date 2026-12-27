@@ -42,9 +42,9 @@ public class TransferCommandConsumer {
             ConsumerRecord<byte[], byte[]> record,
             Acknowledgment acknowledgment
     ) {
+        long generation = restarts.generation();
         processor.process(record);
         acknowledgment.acknowledge();
-        // A record got through, so a later stop starts again with every restart available.
-        restarts.processed();
+        restarts.processed(record, generation);
     }
 }

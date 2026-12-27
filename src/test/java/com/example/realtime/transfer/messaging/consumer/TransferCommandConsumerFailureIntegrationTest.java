@@ -11,7 +11,6 @@ import com.example.realtime.transfer.messaging.producer.TransferDltPublisher;
 import com.example.realtime.transfer.service.SettlementService;
 import com.example.realtime.transfer.service.CompletedTransferLookup;
 import com.example.realtime.transfer.messaging.recovery.TransferFailureRecoveryService;
-import com.example.realtime.transfer.domain.AccountTransfer;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionSystemException;
@@ -228,9 +227,7 @@ class TransferCommandConsumerFailureIntegrationTest {
             debit.withdraw(received.amount());
             credit.deposit(received.amount());
             accounts.flush();
-            var duplicate = AccountTransfer.request(received.requestId(), debit, credit, received.amount());
-            duplicate.complete();
-            accountTransferRepository.saveAndFlush(duplicate);
+            accountTransferRepository.insertCompleted(received.requestId(), debit.getId(), credit.getId(), received.amount());
         }));
         producer.publish(incoming);
         await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(committedOffset()).isEqualTo(1L));

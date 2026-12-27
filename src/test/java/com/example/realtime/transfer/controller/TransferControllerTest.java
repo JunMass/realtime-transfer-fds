@@ -87,7 +87,19 @@ class TransferControllerTest {
     }
 
     @Test
-    void returnsServiceUnavailableWhenPublishingFails() throws Exception {
+    void rejectsStringMoneyAndNonCanonicalRequestIds() throws Exception {
+        for (String json : new String[] {validRequestJson().replace("50000.00", "\"50000.00\""),
+                validRequestJson().replace(REQUEST_ID.toString(), "1-2-3-4-5"),
+                validRequestJson().replace(REQUEST_ID.toString(), "AAAAAAAAAAAAAAAAAAAAAA")}) {
+            mockMvc.perform(post("/api/transfers").contentType(MediaType.APPLICATION_JSON).content(json))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        verifyNoInteractions(transferRequestService);
+    }
+
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+    void returnsServiceUnavailableWhenPublishingFails(org.springframework.boot.test.system.CapturedOutput logs) throws Exception {
         when(transferRequestService.requestTransfer(any(CreateTransferRequest.class)))
                 .thenThrow(new KafkaPublishException(
                         new IllegalStateException("sensitive broker detail")
@@ -103,6 +115,7 @@ class TransferControllerTest {
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("sensitive broker detail")
                 )));
+        org.assertj.core.api.Assertions.assertThat(logs.getAll()).doesNotContain("sensitive broker detail");
     }
 
     @ParameterizedTest

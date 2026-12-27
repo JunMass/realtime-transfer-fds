@@ -125,7 +125,10 @@ public class FdsStateService {
             if (failure == FdsFailure.FDS_OUTCOME_UNKNOWN) return;
             Instant retryAt = failure.retryable() && !transfer.isFdsManualUsed()
                     ? policy.nextRetryAt(attempt.number(), now).orElse(null) : null;
-            if (now.isAfter(transfer.getCompletedAt().plus(allowedLateness))) {
+            Instant deadline = transfer.getCompletedAt().plus(allowedLateness);
+            // Preserve the actual cause when only the next attempt would be too late.
+            if (retryAt != null && retryAt.isAfter(deadline)) retryAt = null;
+            if (now.isAfter(deadline)) {
                 failure = FdsFailure.FDS_EVENT_TOO_OLD;
                 retryAt = null;
             }

@@ -5,7 +5,6 @@ import com.example.realtime.account.exception.AccountNotFoundException;
 import com.example.realtime.account.exception.InsufficientBalanceException;
 import com.example.realtime.account.repository.AccountRepository;
 import com.example.realtime.transfer.domain.AccountTransfer;
-import com.example.realtime.transfer.domain.FdsStatus;
 import com.example.realtime.transfer.domain.TransferStatus;
 import com.example.realtime.transfer.event.TransferCompletedEvent;
 import com.example.realtime.transfer.exception.InvalidTransferStateException;
@@ -29,6 +28,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -72,7 +72,7 @@ class SettlementServiceTest {
                 .thenReturn(Optional.of(sourceAccount));
         when(accountRepository.findByIdForUpdate(2L))
                 .thenReturn(Optional.of(targetAccount));
-        stubSavedTransferId();
+        stubInsertedTransfer(command);
 
         settlementService.handle(command);
 
@@ -84,22 +84,13 @@ class SettlementServiceTest {
         verify(accountTransferRepository, times(2))
                 .findByRequestId(command.requestId());
 
-        ArgumentCaptor<AccountTransfer> transferCaptor = ArgumentCaptor.forClass(AccountTransfer.class);
         ArgumentCaptor<TransferCompletedEvent> eventCaptor =
                 ArgumentCaptor.forClass(TransferCompletedEvent.class);
         InOrder saveAndPublishOrder = inOrder(accountTransferRepository, eventPublisher);
         saveAndPublishOrder.verify(accountTransferRepository)
-                .saveAndFlush(transferCaptor.capture());
+                .insertCompleted(command.requestId(), command.sourceAccountId(), command.targetAccountId(), command.amount());
         saveAndPublishOrder.verify(eventPublisher).publishEvent(eventCaptor.capture());
 
-        AccountTransfer savedTransfer = transferCaptor.getValue();
-        assertThat(savedTransfer.getRequestId()).isEqualTo(command.requestId());
-        assertThat(savedTransfer.getSourceAccount()).isSameAs(sourceAccount);
-        assertThat(savedTransfer.getTargetAccount()).isSameAs(targetAccount);
-        assertThat(savedTransfer.getAmount()).isEqualByComparingTo(command.amount());
-        assertThat(savedTransfer.getStatus()).isEqualTo(TransferStatus.COMPLETED);
-        assertThat(savedTransfer.getFdsStatus()).isEqualTo(FdsStatus.PENDING);
-        assertThat(savedTransfer.getCompletedAt()).isNotNull();
 
         TransferCompletedEvent event = eventCaptor.getValue();
         assertThat(event.eventId()).isNotNull();
@@ -109,7 +100,7 @@ class SettlementServiceTest {
         assertThat(event.sourceAccountId()).isEqualTo(command.sourceAccountId());
         assertThat(event.targetAccountId()).isEqualTo(command.targetAccountId());
         assertThat(event.amount()).isEqualByComparingTo(command.amount());
-        assertThat(event.completedAt()).isEqualTo(savedTransfer.getCompletedAt());
+        assertThat(event.completedAt()).isEqualTo(java.time.Instant.EPOCH);
     }
 
     @Test
@@ -123,7 +114,7 @@ class SettlementServiceTest {
                 .thenReturn(Optional.of(targetAccount));
         when(accountRepository.findByIdForUpdate(20L))
                 .thenReturn(Optional.of(sourceAccount));
-        stubSavedTransferId();
+        stubInsertedTransfer(command);
 
         settlementService.handle(command);
 
@@ -153,7 +144,7 @@ class SettlementServiceTest {
         verifyNoInteractions(accountRepository);
         verify(sourceAccount, never()).withdraw(any(BigDecimal.class));
         verify(targetAccount, never()).deposit(any(BigDecimal.class));
-        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).insertCompleted(any(), anyLong(), anyLong(), any());
         verifyNoInteractions(eventPublisher);
     }
 
@@ -175,7 +166,7 @@ class SettlementServiceTest {
                 .hasMessage("동일한 요청 식별자에 다른 이체 정보가 존재합니다.");
 
         verifyNoInteractions(accountRepository);
-        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).insertCompleted(any(), anyLong(), anyLong(), any());
     }
 
     @Test
@@ -197,7 +188,7 @@ class SettlementServiceTest {
                 .isInstanceOf(TransferRequestConflictException.class);
 
         verifyNoInteractions(accountRepository);
-        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).insertCompleted(any(), anyLong(), anyLong(), any());
     }
 
     @Test
@@ -218,7 +209,7 @@ class SettlementServiceTest {
                 .isInstanceOf(InvalidTransferStateException.class);
 
         verifyNoInteractions(accountRepository);
-        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).insertCompleted(any(), anyLong(), anyLong(), any());
     }
 
     @Test
@@ -247,7 +238,7 @@ class SettlementServiceTest {
         lockOrder.verify(accountRepository).findByIdForUpdate(2L);
         verify(sourceAccount, never()).withdraw(any(BigDecimal.class));
         verify(targetAccount, never()).deposit(any(BigDecimal.class));
-        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).insertCompleted(any(), anyLong(), anyLong(), any());
         verifyNoInteractions(eventPublisher);
     }
 
@@ -265,7 +256,7 @@ class SettlementServiceTest {
 
         verify(accountRepository, never()).findByIdForUpdate(2L);
         verifyNoInteractions(sourceAccount, targetAccount);
-        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).insertCompleted(any(), anyLong(), anyLong(), any());
     }
 
     @Test
@@ -283,7 +274,7 @@ class SettlementServiceTest {
 
         verify(sourceAccount, never()).withdraw(any(BigDecimal.class));
         verify(targetAccount, never()).deposit(any(BigDecimal.class));
-        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).insertCompleted(any(), anyLong(), anyLong(), any());
     }
 
     @Test
@@ -298,7 +289,7 @@ class SettlementServiceTest {
                 .hasMessage("잔액이 부족합니다.");
 
         verify(targetAccount, never()).deposit(any(BigDecimal.class));
-        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).insertCompleted(any(), anyLong(), anyLong(), any());
     }
 
     @Test
@@ -313,17 +304,16 @@ class SettlementServiceTest {
                 .isSameAs(depositFailure);
 
         verify(sourceAccount).withdraw(command.amount());
-        verify(accountTransferRepository, never()).saveAndFlush(any(AccountTransfer.class));
+        verify(accountTransferRepository, never()).insertCompleted(any(), anyLong(), anyLong(), any());
         verifyNoInteractions(eventPublisher);
     }
 
-    private void stubSavedTransferId() {
-        when(accountTransferRepository.saveAndFlush(any(AccountTransfer.class)))
-                .thenAnswer(invocation -> {
-                    AccountTransfer transfer = invocation.getArgument(0);
-                    ReflectionTestUtils.setField(transfer, "id", TRANSFER_ID);
-                    return transfer;
-                });
+    private void stubInsertedTransfer(TransferCommand command) {
+        var transfer = AccountTransfer.request(command.requestId(), sourceAccount, targetAccount, command.amount());
+        transfer.complete(java.time.Instant.EPOCH);
+        ReflectionTestUtils.setField(transfer, "id", TRANSFER_ID);
+        when(accountTransferRepository.insertCompleted(command.requestId(), command.sourceAccountId(),
+                command.targetAccountId(), command.amount())).thenReturn(transfer);
     }
 
     private void prepareLockedAccounts(TransferCommand command) {

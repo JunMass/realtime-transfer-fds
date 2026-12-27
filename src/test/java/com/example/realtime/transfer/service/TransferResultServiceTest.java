@@ -111,7 +111,7 @@ class TransferResultServiceTest {
     AccountTransfer completed() {
         var t = AccountTransfer.request(id, Account.create("source-secret", BigDecimal.TEN),
                 Account.create("target-secret", BigDecimal.ZERO), BigDecimal.ONE);
-        t.complete();
+        t.complete(java.time.Instant.EPOCH);
         ReflectionTestUtils.setField(t, "id", 1L);
         return t;
     }

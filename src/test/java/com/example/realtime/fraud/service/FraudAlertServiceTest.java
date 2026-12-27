@@ -80,7 +80,7 @@ class FraudAlertServiceTest {
         verify(alerts).insertIfAbsent(eq(1L), eq(2L), eq("HIGH_FREQUENCY"), eq(40), json.capture());
         assertThat(mapper.readTree(json.getValue()).path("historyStatus").asString()).isEqualTo("WARMING_UP");
         verify(transfers, never()).save(any());
-        verify(transfer, never()).complete();
+        verify(transfer, never()).complete(org.mockito.ArgumentMatchers.any());
     }
 
     @Test void noMatchesDoesNotWrite() {

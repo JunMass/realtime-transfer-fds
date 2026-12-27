@@ -132,14 +132,44 @@ class RedisFdsWindowIntegrationTest {
         assertThat(redis.opsForHash().hasKey(prefix + "recipients", "3")).isFalse();
     }
 
-    @Test void capacityErrorDoesNotDropExistingTrades() {
+    @Test void fullHistoryRequiresDatabaseVerificationWithoutEvictingTrades() {
         store = new RedisFdsWindowStore(redis, new FdsAggregationProperties(POLICY.frequencyWindow(),
                 POLICY.amountWindow(), POLICY.recipientWindow(), POLICY.allowedLateness(), POLICY.retention(), POLICY.idleTtl(), 1));
         long t = now() - 10;
         store.recordAndSnapshot(event(1, t, "1", 3));
-        assertThatThrownBy(() -> store.recordAndSnapshot(event(2, t, "2", 4)))
-                .hasStackTraceContaining("FDS_CAPACITY_EXCEEDED");
+        var snapshot = store.recordAndSnapshot(event(2, t, "2", 4));
+        assertThat(snapshot.historyStatus()).isEqualTo(FdsWindowSnapshot.HistoryStatus.INCOMPLETE);
+        assertThat(redis.opsForHash().hasKey(prefix + "amounts", "1")).isTrue();
+        assertThat(redis.opsForHash().hasKey(prefix + "amounts", "2")).isFalse();
         assertThat(redis.opsForZSet().zCard(prefix + "transfers")).isEqualTo(1);
+    }
+
+    @Test void refillingAfterSaturationKeepsGapAndObservedLowerBoundsForLateEvents() {
+        store = new RedisFdsWindowStore(redis, new FdsAggregationProperties(POLICY.frequencyWindow(),
+                POLICY.amountWindow(), POLICY.recipientWindow(), POLICY.allowedLateness(),
+                POLICY.retention(), POLICY.idleTtl(), 2));
+        long t = now() - 100;
+        store.recordAndSnapshot(event(1, t - 10, "1", 3));
+        store.recordAndSnapshot(event(2, t - 9, "2", 4));
+        store.recordAndSnapshot(event(3, t, "3", 5));
+        store.recordAndSnapshot(event(4, t - 1, "4", 6));
+        assertThat(redis.opsForHash().get(prefix + "meta", "skippedThrough")).isEqualTo(Long.toString(t));
+
+        // Age one retained member in the isolated fixture to exercise pruning without a 20-minute wait.
+        redis.opsForZSet().add(prefix + "transfers", "1", t - POLICY.retention().toMillis() - 1);
+        var refill = store.recordAndSnapshot(event(5, t + 1, "5", 7));
+        assertThat(refill.historyStatus()).isEqualTo(FdsWindowSnapshot.HistoryStatus.INCOMPLETE);
+        assertThat(refill.windowTransferIds()).containsExactlyInAnyOrder(2L, 5L);
+        assertThat(refill.amountSum()).isEqualByComparingTo("7.00");
+        assertThat(redis.opsForZSet().zCard(prefix + "transfers")).isEqualTo(2);
+
+        // The lower bound is exclusive. A later retry for an older transfer still needs DB aggregation.
+        redis.opsForHash().put(prefix + "meta", "skippedThrough",
+                Long.toString(t + 1 - POLICY.largestWindowMillis()));
+        assertThat(store.recordAndSnapshot(event(5, t + 1, "5", 7)).historyStatus())
+                .isEqualTo(FdsWindowSnapshot.HistoryStatus.WARMING_UP);
+        assertThat(store.recordAndSnapshot(event(2, t - 9, "2", 4)).historyStatus())
+                .isEqualTo(FdsWindowSnapshot.HistoryStatus.INCOMPLETE);
     }
 
     @Test void keysExpireTogetherAndRestartWithWarmup() {

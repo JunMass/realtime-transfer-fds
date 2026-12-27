@@ -77,7 +77,7 @@ class TransferCommandConsumerTest {
         InOrder inOrder = inOrder(handler, acknowledgment, restarts);
         inOrder.verify(handler).process(command);
         inOrder.verify(acknowledgment).acknowledge();
-        inOrder.verify(restarts).processed();
+        inOrder.verify(restarts).processed(command, 0L);
     }
 
     @Test
@@ -90,7 +90,7 @@ class TransferCommandConsumerTest {
         assertThatThrownBy(() -> consumer.consume(command, acknowledgment))
                 .isInstanceOf(IllegalStateException.class);
 
-        verify(restarts, never()).processed();
+        verify(restarts, never()).processed(command, 0L);
     }
 
     private ConsumerRecord<byte[], byte[]> createCommand() {

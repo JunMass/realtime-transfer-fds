@@ -1,5 +1,213 @@
 # 진행 상태
 
+## 장시간 부하 및 PostgreSQL·Kafka·Redis 동시 장애 검증 — 2026-12-27
+
+기존 이력이 포화된 뒤 20분 보관 기한이 지나면 DB 행 전송이 급증했다. Redis meta에 생략된 최신 완료 밀리초를 기록하고 재충전 중에도 DB 집계를 유지했다. 늦은 중복 이벤트와 창 시작 경계, Redis 관측 하한 보존을 회귀 테스트에 추가했다. 관련 8개 클래스 107건이 통과했다.
+
+같은 계좌 20개, 200건 단위 집중·분산 교대, 동시 요청 8개, 소비자 3개로 전후 각 31분 실행했다. 수정 전 100,800건과 수정 후 123,200건에서 잔액·FDS 경보 불일치가 없었다. 중단된 첫 재시험 53,400건은 집계에서 제외했다. 20~25분의 거래당 DB 반환량은 1,982.97 → 1행, 이력 SQL은 2.529 → 1.931ms였다. 전체 거래당 SQL은 1.703 → 1.781ms로 증가했다. 발송 속도가 고정되지 않아 전체 TPS 차이는 코드 효과로 단정할 수 없다. 동일한 유입률에서 DB CPU와 지연을 추적하는 것이 다음 과제다.
+
+세 서비스의 응답을 격리 환경에서 12초간 동시에 멈춘 후 복원했다. 74.67초 안에 고유 거래 200건의 FDS가 자동 완료됐고 같은 200건을 재전송해도 정산과 경보 수가 유지됐다. Kafka 잔여 메시지와 DLT 0건. 개발 Compose는 사용하지 않았다. 별도 자료의 Run-Checks.ps1에서 steady 및 revised는 각각 수정 전후 소스에서 실행한다.
+
+```powershell
+.\scripts\Invoke-LocalGradle.ps1 test --tests "*FdsHistoryVerifierTest" --tests "*FdsLookupIndexIntegrationTest" --tests "*FdsIntegrationTest" --tests "*FdsRecoveryIntegrationTest" --tests "*FdsWindowCalculatorTest" --tests "*FdsRuleEvaluatorTest" --tests "*RedisFdsWindowIntegrationTest" --tests "*FdsProcessingServiceTest" --no-build-cache --console=plain
+.\Run-Checks.ps1 -Repository <수정전경로> -Mode steady
+.\Run-Checks.ps1 -Repository <수정후경로> -Mode combined
+.\Run-Checks.ps1 -Repository <수정후경로> -Mode revised
+```
+
+## 단일 계좌 상한과 최적화 후 전체 검증 — 2026-12-26
+
+전체 clean build가 6분 25초에 성공했다. Java 97개 클래스 947건과 Node 21건이 모두 통과했다. 격리 DB 이력 9,999건과 Redis 1,000건을 준비한 뒤 두 번 정산하는 회귀 테스트를 추가했다. 10,000번째는 DATABASE_REBUILT로 빈도 10,000건과 합계 10,009.00이 일치했다. 10,001번째는 정산과 잔액 변경은 완료됐고 FDS는 FAILED/FDS_INSUFFICIENT_HISTORY로 기록됐다. 현재 거래 10.00만으로 기준을 충족한 금액 경보는 INCOMPLETE 근거와 함께 보존됐다.
+
+별도 PostgreSQL 16.4 컨테이너에서 6만 건 중 같은 1만 건을 대상으로 행 조회와 DB 집계를 60회씩 6쌍 교차 측정했다. 이력 검증 메서드 평균은 13.026 → 5.419ms, 컨테이너 CPU는 호출당 10.030 → 5.077ms다. 예열한 실행 계획의 공유 버퍼 적중은 양쪽 244회였다. 두 쿼리는 동일한 V8 인덱스를 사용했다. 이전 장시간 시험의 적중 증가가 고정 데이터에서 재현되지 않았다. 쓰기와 복구가 겹치는 조건에서의 원인은 미확정이다. 한도 초과 시 판정이 불완전해지는 정책은 유지했다. 다음 운영 점검 항목은 한도 도달 빈도와 이력 부족 사유별 건수다.
+
+```powershell
+.\scripts\Invoke-LocalGradle.ps1 clean build --no-build-cache --console=plain
+node --test scripts/demo-core.test.cjs scripts/demo-ui.test.cjs
+# 교차 측정 자료 압축 해제 경로를 $dir에 지정
+.\scripts\Invoke-LocalGradle.ps1 fdsBench --no-build-cache --console=plain --init-script "$dir/fds.gradle" "-PfdsBenchDir=$dir" -Pmode=paired -Pconsumers=3 -Pminutes=10
+```
+
+## 단일 계좌 Redis 포화 구간 이력 조회 최적화 — 2026-12-26
+
+Redis 포화 시 PostgreSQL이 제한된 완료 거래를 직접 집계해 한 행을 반환한다. 10,001번째 행 감지와 현재 거래 완료 밀리초 대조를 유지했다. 일반 이력 대조, V8 인덱스와 스키마는 그대로다. 관련 8개 클래스 105건 통과. 5만 건에서 V8 인덱스와 집계 전 LIMIT을 확인했다.
+
+격리 환경에서 수정 전후 각 1회, 단일 계좌 200건 × 50회, 시작 간격 12.25초, 비동기 FDS 소비자 3개와 동시 요청 8개로 측정했다. 전후 각 1만 건의 잔액, 정산, FDS 완료와 세 규칙의 경보 근거가 일치했다. 이력 SQL 누적 41.831 → 21.018초, 반환량 49,993,731 → 509,500행, 회차별 FDS 지연 p95 평균 119.905 → 97.314ms였다. 발송 대기 제외 처리 구간 48.14 → 56.89 TPS, 전체 시간 605.00 → 604.05초다. DB 공유 버퍼 적중은 16.90% 증가했다. 운영 환경에서 버퍼·CPU와 이력 상한 도달 빈도를 관측하는 것이 다음 과제다. 전체 clean build는 반복하지 않았다.
+
+```powershell
+.\scripts\Invoke-LocalGradle.ps1 test --tests "*FdsHistoryVerifierTest" --tests "*FdsLookupIndexIntegrationTest" --tests "*FdsIntegrationTest" --tests "*FdsRecoveryIntegrationTest" --tests "*FdsWindowCalculatorTest" --tests "*FdsRuleEvaluatorTest" --tests "*RedisFdsWindowIntegrationTest" --tests "*FdsProcessingServiceTest" --no-build-cache --console=plain
+# 부하 자료의 스크립트를 각 버전에서 실행
+.\Run-HotCost.ps1 -Repository <수정전경로> -Mode old
+.\Run-HotCost.ps1 -Repository <수정후경로> -Mode new
+```
+
+## 이력 대조·재시작·복구 적체·계좌 상한 보완 — 2026-12-26
+
+DB 조회 결과로 세 집계까지 대조하고 Kafka 중단 전 ACK를 세대로 구분했다. 복구는 16배치까지 이어서 처리하며 정상 Redis 포화 시 DB 이력으로 최대 10,000건까지 재구성한다. 첫 실행에서 모의 이력의 시간 경계 입력이 틀린 상속 테스트 2건을 확인하고 입력을 바로잡았다. 원본과 별도 Git 인덱스에서 체크아웃한 소스의 전체 빌드가 각 945건 통과했다. Node 21건과 표준 부하 6개 시나리오도 통과했다. 표준 본측정 2,400건의 잔액과 정산 건수가 일치했다.
+
+별도 테스트 소스를 Gradle 초기화 스크립트로 주입해 실제 Kafka 두 파티션의 재시작, 작업자 포화 후 합성 PENDING 240건의 1회 복구(5.86초), 단일 계좌 1,200건의 DB 재구성, 비동기 소비자 3개와 동시 요청 8개의 3분 혼합 부하 16,400건을 확인했다. 회차별 FDS 완료 확인 시간 합 기준 초당 92.01건이다. 별도 시험은 스캔 간격을 1시간으로 두고 직접 복구를 호출했다. 단일 계좌 조회 비용은 이력에 따라 증가한다. 개발 Compose 데이터는 사용하지 않았고 배포하지 않았다.
+
+```powershell
+.\scripts\Invoke-LocalGradle.ps1 clean build --no-build-cache --console=plain
+.\scripts\Invoke-LocalGradle.ps1 stage12Load --no-build-cache --console=plain
+node --test scripts/demo-core.test.cjs scripts/demo-ui.test.cjs
+# 별도 검증 압축 파일을 푼 폴더에서 실행
+.\Run-Probes.ps1 -Repository <저장소경로>
+```
+
+## INSERT RETURNING 반영 후 전체 빌드 및 최종 점검 — 2026-12-26
+
+기존 개발용 PostgreSQL·Kafka·Redis를 중지한 채 이전 빌드 산출물과 검증 자료를 저장소 옆 캐시로 복사하고 해시를 대조했다. Java 21의 전체 빌드는 4분 40초, 97개 클래스 938건 통과, 실패·오류·건너뜀 0건이다. JS 21건과 구문 검사, 변경 공백 검사, 문서 상대 파일 경로 검사가 통과했다. 실행 JAR에서 변경 클래스와 V1~V8, 화면·설정·Lua 리소스를 확인했다. 이번에는 별도 부하 태스크와 이미지 스캔, 브라우저, 외부 알림·배포를 실행하지 않았다.
+
+```powershell
+.\scripts\Invoke-LocalGradle.ps1 clean build --no-build-cache --console=plain
+node --check src/main/resources/static/demo/demo.js
+node --check src/main/resources/static/demo/demo-core.js
+node --test scripts/demo-core.test.cjs scripts/demo-ui.test.cjs
+git diff --check
+```
+
+별도 임시 복사본에서만 테스트 4건을 추가해 아래 필터로 실행했다. 기존 빌드 결과와 분리한다. 대조군 2건 통과, 경계 사례 2건 실패였다. 저장소 코드에는 수정하지 않았다.
+
+```powershell
+.\scripts\Invoke-LocalGradle.ps1 test --tests '*FdsIntegrationTest.historicalAmountMismatch' --tests '*FdsIntegrationTest.sameAmountUntouched' --tests '*TransferConsumerRestartsTest.lateAckDuring*' --no-build-cache --console=plain
+```
+
+- PostgreSQL·Redis Testcontainers에서 동일 ID의 과거 금액만 불일치시켰다. DB 합계 6.00이 임계값 5.00을 넘었지만 금액 경고가 없었고 DATABASE_VERIFIED와 COMPLETED가 기록됐다. DB 집계값과 Redis 집계값을 함께 대조할 필요가 있다.
+- 레코드 좌표 없이 중단을 예약한 직후 ACK를 전달한 모의 스케줄러에서 대기 예약이 1개에서 0개로 바뀌었다. 재시작 전후의 ACK를 구별하고 실제 다중 Consumer 환경에서 순서와 복구를 검증하는 것이 다음 과제다.
+
+## PostgreSQL INSERT RETURNING 전환과 교차 부하 검증 — 2026-12-26
+
+기존 DB와 볼륨은 중지 상태로 유지했다. 신규 거래의 시각을 생성하는 별도 SELECT를 제거하고 INSERT에서 생성한 시각과 ID를 이벤트에 사용한다. [설계 결정](DECISIONS.md)에 트랜잭션 조건과 네이티브 저장의 제약을 기록했다. 마이그레이션과 기존 행 변경은 없다.
+
+- 총 36쌍 중 29쌍에서 정산 처리량이 증가했다. 전체 정산 처리량은 초당 67.71건에서 69.93건으로 3.28% 증가했다. 거래별 평균 저장 시간은 2.078ms에서 1.681ms로 19.1% 감소했다. 거래당 독립 시각 조회는 4회에서 FDS용 3회로 줄었다. 워밍업 960건을 제외한 14,400건 모두 HTTP 202, 거래 내역, 잔액, FDS 완료를 확인했다.
+- 격리된 Java 21과 Testcontainers에서 관련 7개 클래스 62건이 모두 통과했다. 실제 충돌·롤백과 반환 시각 일치도 검증했다. 부하는 동시 요청 8개, 1쌍 집중·10쌍 분산, 방식별 200건씩 각 6회다. 매 쌍마다 순서를 바꿨다. 정산 관측은 50ms 간격이다. 전체 clean build와 장기 부하는 이번에 실행하지 않았다.
+- 측정 복사본에서 별도 제공한 Gradle 초기화 스크립트로 control 1, async 1, async 3을 각각 실행했다. 아래 $dir은 복사본 절대 경로다. 배포 소스에는 이전 저장 경로 전환 코드가 없다.
+
+```powershell
+.\scripts\Invoke-LocalGradle.ps1 test --tests '*Settlement*Test' --tests '*TransferCommandConsumerFailureIntegrationTest' --tests '*FdsIntegrationTest' --tests '*DatabaseIntegrationTest' --no-build-cache --console=plain
+$opts = @('--project-dir',$dir,'fdsBench','--no-build-cache','--console=plain','--init-script',"$dir/fds.gradle","-PfdsBenchDir=$dir","-Pmode=$mode","-Pconsumers=$c",'-Pminutes=0')
+& .\scripts\Invoke-LocalGradle.ps1 @opts
+git diff --check
+```
+
+## DB 완료 시각 조회 부하 비교 — 2026-12-26
+
+같은 소스의 격리 복사본에서 정산 완료 시각을 가져오는 호출만 Instant.now()와 저장소의 completionTime()으로 바꿨다. 기존 개발 DB와 토픽, Redis는 기동하지 않았다. 실제 프로젝트 코드와 기본 설정을 유지했다.
+
+- 각 구성에서 동시 HTTP 요청 8개, 집중 1쌍과 분산 10쌍 각각 200건씩 6쌍, JVM과 DB 우선 순서를 교대했다. Testcontainers와 Java 21, FDS 및 자동 복구를 켜고 알림을 껐다. 정산 관측 주기는 50ms다. 워밍업 960건 제외 14,400건 모두 HTTP 202, 고유 정산 내역, 잔액, FDS 완료를 검증했다. 실행 3회 모두 성공했다.
+- DB 방식의 시각 호출은 평균 1.245ms, p95 1.673ms였다. PostgreSQL에서 시각 SQL이 거래당 3회에서 4회로 늘었다. JPA 처리와 DB 왕복을 포함하므로 이 시간 전체를 순수 정산 지연 증가로 보지 않는다.
+- 집중과 분산을 같은 건수로 합쳐 정산 건수를 측정 시간 합계로 나누면 JVM 대비 DB 처리량 변화는 동기 1개 -0.93%, 비동기 1개 -3.18%, 비동기 3개 -1.00%였다. 거래 시각 오판을 피하기 위해 현재 DB 기준을 유지한다. 원격 DB와 장기 부하는 미검증이다.
+- 실제 비교는 별도 자료에 동봉한 Gradle 초기화 파일과 계측 복사본을 사용했다. 아래 명령에서 $dir은 복사본 절대 경로다. control 1, async 1, async 3으로 각각 실행했다. 이번에는 부하 검증만 수행했고 전체 빌드는 재실행하지 않았다.
+
+```powershell
+$opts = @('--project-dir',$dir,'fdsBench','--no-build-cache','--console=plain','--init-script',"$dir/fds.gradle","-PfdsBenchDir=$dir","-Pmode=$mode","-Pconsumers=$c",'-Pminutes=0')
+& .\scripts\Invoke-LocalGradle.ps1 @opts
+git diff --check
+```
+
+## 신규 이체의 미래 시각 오판 수정 — 2026-12-26
+
+앱이 PostgreSQL보다 앞서면 JVM 기준 완료 시각이 DB 선점 시각보다 늦어질 수 있다. 신규 정산과 FDS 선점의 기준을 PostgreSQL `clock_timestamp()`로 통일했다. [설계 결정](DECISIONS.md)과 [운영 확인](FDS_RECOVERY.md)에 비용 및 한계를 기록했다. 기존 거래, 개발 DB와 Redis·Kafka 데이터, 미래 판정 및 재시도 기준은 변경하지 않았다.
+
+Java 21, 격리 Testcontainers에서 다음 순서로 실행했다.
+
+```powershell
+.\scripts\Invoke-LocalGradle.ps1 test --tests '*FdsIntegrationTest.applicationClockAhead*' --tests '*FdsIntegrationTest.genuinelyFuture*' --no-build-cache --console=plain
+.\scripts\Invoke-LocalGradle.ps1 test --tests '*FdsIntegrationTest' --tests '*AccountTransferTest' --tests '*SettlementServiceTest' --tests '*FdsStateServiceTest' --no-build-cache --console=plain
+.\scripts\Invoke-LocalGradle.ps1 clean build --no-build-cache --console=plain
+git diff --check
+```
+
+- 수정 전 두 사례 중 앱 시각만 30초 앞당긴 정상 이체가 FDS_EVENT_IN_FUTURE로 실패했다. 실제 DB 완료 시각을 60초 뒤로 설정한 사례는 의도대로 거부됐다. 과거 장애 시점의 시계 차이 자체는 확인할 수 없었다.
+- 수정 후 선별 테스트 52건 통과. 전체 clean build는 4분 48초, 97개 클래스 938건 통과, 실패·오류·건너뜀 0건이다. 앱 시각이 앞선 정상 이체가 평가됐고 실제 미래 거래는 Redis 기록과 시도 횟수 증가 전에 차단됐다.
+- 기존 부하 자료와 테스트 결과 및 JAR은 clean 전 저장소 옆 캐시에 복사해 파일별로 대조했다. 별도 부하 태스크는 재실행하지 않았다. 신규 정산당 DB 조회 1회가 추가돼 다음 성능 비교에서 비용 확인이 필요하다. PostgreSQL과 Redis의 시계 동기화도 계속 필요하다.
+
+## FDS 병목 개선과 부하 비교 — 2026-12-26
+
+기존 개발 컨테이너는 중지 상태로 두고 Testcontainers만 사용했다. 커밋 후 검증을 유지하면서 [선택형 비동기 FDS](FDS_RECOVERY.md)를 추가했다. 기본값은 동기다. 비동기는 자동 복구가 필요하며 ACK 시점에 평가가 끝나지 않을 수 있다. DB 대조는 순서가 필요 없는 ID 정렬만 제거했다. Consumer 기본 동시성과 커넥션 풀은 유지했다.
+
+- 단기 각 2,400건에서 거래당 Consumer 처리 시간은 동기 1개 21.29ms, 비동기 1개 11.23ms였다. FDS 자체는 10.58ms에서 11.27ms로 늘었다. 이력 SQL의 PostgreSQL 실행은 평균 0.0992ms에서 0.0875ms였다. 단기 동시 요청 8개 분산 정산 처리량 중앙값은 변경 전 48.6건/초, 비동기 1·2·3개에서 77.8·97.3·128.9건/초였다.
+- 3분씩 반복한 변경 후 동기 1개 8,000건과 비동기 3개 15,200건에서 정산·FDS 확인까지 포함한 회차별 측정 시간 합계 기준 43.9건/초와 85.7건/초였다. 분산 회차의 정산 후 FDS 지연 p95 중앙값은 13.2ms에서 56.4ms로 늘었다. 10ms 간격 표본에서 연결 사용은 최대 8개, 대기 0개였다. 우선 비동기 1개로 평가하고 분산 부하에서는 지연 허용치와 연결 여유를 확인한 뒤 늘린다.
+- 워밍업 960건 제외 32,800건의 HTTP 접수, 정산 내역, 잔액, FDS 완료 검증을 통과했다. DB 조회는 500ms 간격이다. 매 회차 새 계좌를 썼으며 단일 계좌 상한 도달과 장시간 연속 유입, 운영 배포는 검증하지 않았다. 다음 검증은 장기 적체와 장애 중 복구 속도다.
+- 새 리스너 테스트가 처음에 Mockito의 인자 불일치로 실패했다. 정상 입력도 명시했다. 작업 재개 후 FDS 통합 테스트 9건이 한 차례 실패했고 FDS_EVENT_IN_FUTURE가 관측됐다. Docker Desktop 재시작 뒤 같은 테스트를 수정 없이 다시 실행해 56건 모두 통과했다. 시각 차이가 원인인지는 확정하지 못했다. 최종 결과는 변경 경로 7개 클래스 56건 통과, 실패·오류·건너뜀 0건이다. 전체 clean build는 이번 변경 후 재실행하지 않았다.
+
+부하 측정은 별도 제공한 측정 자료의 Gradle 초기화 스크립트로 실행했다. `$bench`는 압축을 푼 절대 경로다. before는 수정 전, control은 수정 후 동기, after와 soak은 비동기다. 마지막 두 인자는 Consumer 수와 반복 시간(분)이며 0은 단기 시나리오다.
+
+```powershell
+function Invoke-FdsMeasurement([string]$mode, [int]$consumers, [int]$minutes) {
+    & .\scripts\Invoke-LocalGradle.ps1 fdsBench --no-build-cache --console=plain --init-script "$bench/fds.gradle" "-PfdsBenchDir=$bench" "-Pmode=$mode" "-Pconsumers=$consumers" "-Pminutes=$minutes"
+}
+Invoke-FdsMeasurement before 1 0
+Invoke-FdsMeasurement after 1 0
+Invoke-FdsMeasurement after 2 0
+Invoke-FdsMeasurement after 3 0
+Invoke-FdsMeasurement control 1 3
+Invoke-FdsMeasurement soak 3 3
+.\scripts\Invoke-LocalGradle.ps1 test --tests '*FdsEventDispatcherTest' --tests '*TransferCompletedEventListenerTest' --tests '*FdsHistoryVerifierTest' --tests '*FdsLookupIndexIntegrationTest' --tests '*FdsIntegrationTest' --tests '*FdsRecoveryIntegrationTest' --tests '*TransferCommandConsumerRestartIntegrationTest' --no-build-cache --console=plain
+git diff --check
+```
+
+## 개발 DB V8 전환과 부하 검증 — 2026-12-26
+
+`fc4c585` 기반 로컬 수정본에서 개발 PostgreSQL 16.4를 V6에서 V8로 전환했다. `pg_dump -Fc`로 V6을 보관하고 `pg_restore -f /dev/null`로 백업을 읽었다. 기존 Kafka 로그와 볼륨을 대조하고 최신 Compose로 Kafka를 교체했다. 원본과 DLT의 TopicId는 유지됐고 각 3개 파티션의 끝 offset은 모두 0이었다. 소비 그룹과 다른 DB 접속이 없는 상태에서 Kafka를 중지했다.
+
+빌드 JAR의 Flyway와 마이그레이션을 사용해 target 8, group true, cleanDisabled true로 migrate와 validate를 실행했다. V1~V8 성공, 두 source_topic_id 열과 V8 인덱스 2개를 확인했다. 적용 전후 7개 테이블의 기존 열과 행 수가 일치했다. notification_destination 1행이 유지됐고 나머지 6개 테이블은 비어 있었다. 개발 DB에서는 기존 메시지 행의 변환 사례가 없었다.
+
+### 실행 결과
+
+Java 21.0.12.1과 Docker Desktop, 별도 Testcontainers를 사용했다. 마지막 명령은 저장소 밖의 추가 측정용 초기화 스크립트를 사용한다. `$bench`는 별도 제공한 측정 자료의 압축을 푼 절대 경로다.
+
+```powershell
+.\scripts\Invoke-LocalGradle.ps1 clean build --no-build-cache --console=plain
+.\scripts\Invoke-LocalGradle.ps1 stage12Load --no-build-cache --console=plain
+.\scripts\Invoke-LocalGradle.ps1 fdsBench --no-build-cache --console=plain --init-script "$bench/fds.gradle" "-PfdsBenchDir=$bench"
+git diff --check
+```
+
+- 전체 빌드 4분 44초, 96개 클래스 928건 통과. 기본 부하·장애 검증 2분 11초, 6건 통과. FDS 활성화 추가 검증 1분 34초, 1건 통과. 실패·오류·건너뜀 0건.
+- HTTP로 1쌍 집중 또는 10쌍 분산, 동시 요청 1개 또는 8개, 각 조건 200건씩 3회 측정했다. 워밍업 480건을 제외한 총 4,800건 모두 HTTP 202와 정산 완료를 확인했다. 요청 내용과 잔액이 일치했고 미확정 및 관측 오류가 없었다. FDS 활성화 2,400건 모두 FDS 완료를 확인했다.
+
+| FDS | 유형 | 동시 요청 | 정산 건/초 | HTTP p95 ms | 정산 관측 p95 ms | 정산 후 FDS p95 ms |
+|---|---|---:|---:|---:|---:|---:|
+| 꺼짐 | 집중 | 1 | 55.2 | 16.5 | 519.6 | – |
+| 꺼짐 | 분산 | 1 | 55.6 | 16.7 | 515.8 | – |
+| 꺼짐 | 집중 | 8 | 78.1 | 21.9 | 1786.9 | – |
+| 꺼짐 | 분산 | 8 | 78.1 | 21.6 | 1910.0 | – |
+| 켜짐 | 집중 | 1 | 48.5 | 16.5 | 1149.5 | 13.8 |
+| 켜짐 | 분산 | 1 | 48.7 | 16.6 | 1280.8 | 14.1 |
+| 켜짐 | 집중 | 8 | 48.5 | 22.2 | 3788.8 | 15.2 |
+| 켜짐 | 분산 | 8 | 55.4 | 21.9 | 3311.8 | 12.0 |
+
+각 수치는 회차별 측정값의 중앙값이다. 정산 관측은 요청 시작부터 DB에서 처음 확인할 때까지로 500ms 폴링 지연을 포함한다. FDS 시간은 완료된 거래의 updated_at과 completed_at 차이로 근사했다. Consumer 1개, 파티션 3개, 알림과 자동 복구를 끈 로컬 단기 측정이다. 동시 요청 8개에서 FDS를 켜면 정산 처리량이 약 29~38% 감소했다. FDS 전체 경로를 켠 효과이며 새 DB 대조만의 비용은 분리하지 않았다. 운영 최대 처리량이나 장기 안정성은 검증하지 않았다.
+
+## 15단계 이후 유지보수 · 이체 결과와 FDS 복구 점검 — 2026-12-26
+
+- 기존 작업 브랜치를 보존하고 로컬 main을 origin/main의 `fc4c585`까지 fast-forward했다. 점검 후 수정은 `fix/transfer-review-followup`에서 진행했다.
+- 개발 환경의 Flyway 이력은 V6였다. 확인한 업무 테이블과 Redis 키는 비어 있었고 원본·DLT의 모든 파티션 끝 offset은 0이었다. 이전 Kafka는 볼륨 밖에 실제 로그를 기록했다. 정상 종료 후 로그를 별도 tar로 백업하고 비어 있던 개발용 Kafka 볼륨에 복사한 뒤 파일을 대조했다. 기존 컨테이너를 보존하고 개발 DB에 V7·V8을 적용하지 않았다. 다음 기동은 [로컬 가이드](LOCAL_DEMO_TEST_GUIDE.md)를 따른다.
+- 같은 화면에서 재전송한 요청의 이전 실패를 새 전송 결과로 단정하지 않는다. 결과와 재전송 대상 ID를 고정 표시하고 늦은 계좌 응답을 알림과 실패 집계에서 제외한다. Consumer 상태에 따라 전송을 제한하고 연결 해제 시 입력값을 지운다.
+- FDS는 기한을 넘길 재시도를 예약하지 않는다. 평가마다 완료 거래 ID를 DB와 대조하고 누락 시 조회 한도 안에서 해당 평가의 집계를 다시 계산한다. Kafka는 실패한 파티션의 진행을 확인한 뒤 재시작 횟수를 초기화한다. API와 메시지의 필드 타입 검사를 강화하고 예외 원문이 로그에 남는 두 경로를 수정했다.
+
+### 검증
+
+사용자가 격리 통합 테스트에 사전 동의했다. 아래 명령은 저장소 루트의 별도 PowerShell에서 Java 21과 Docker Desktop으로 실행했다. 개발 Compose와 분리된 Testcontainers를 사용했다.
+
+```powershell
+$env:JAVA_HOME=(Resolve-Path .gradle/verification-jdk/jdk-21.0.12.1+1).Path
+$testArgs=@('test','--no-build-cache','--console=plain')
+$isolated=@('FdsIntegrationTest','FdsRecoveryIntegrationTest','FdsLookupIndexIntegrationTest','RedisFdsWindowIntegrationTest','TransferCommandConsumerRestartIntegrationTest','TransferCommandConsumerFailureIntegrationTest','TransferCommandConsumerIntegrationTest')
+foreach ($sourceTest in (Get-ChildItem src/test/java -Recurse -Filter '*Test.java' | Where-Object { $_.BaseName -in $isolated -or $_.Name -notmatch 'IntegrationTest|RealtimeTransferApplicationTest|ProducerUnavailableBrokerTest|SlackHttp|OperationsConfigurationTest|TransferConsumerHealthIndicatorTest' })) { $testArgs += @('--tests', $sourceTest.BaseName) }
+& .\scripts\Invoke-LocalGradle.ps1 @testArgs
+node --check src/main/resources/static/demo/demo.js
+node --check src/main/resources/static/demo/demo-core.js
+node --test scripts/demo-core.test.cjs scripts/demo-ui.test.cjs
+git diff --check
+```
+
+- Java 81개 클래스 846건 통과, 실패·오류·건너뜀 0건. FDS 집계 누락과 복구, 조회 인덱스, Kafka 소비 실패 및 재시작을 포함한다. 다중 파티션 ACK 순서별 검증은 단위 테스트로 수행했다.
+- JS 구문 검사 및 21건 통과. 별도로 이전 브랜치의 화면 회귀 테스트 6건도 수정본에서 모두 통과했다. 수정 전에는 이 중 3건이 실패했다. 변경 공백 및 문서 상대 경로 검사도 통과했다.
+- 전체 clean build, 실제 브라우저·Slack·EC2, 이미지 검사, 부하 측정은 실행하지 않았다. 화면 세션 밖에서는 전송별 실패를 식별할 수 없다. DB 대조는 조회 시점에 커밋된 거래까지만 반영한다. 추가 조회에 따른 부하와 지연은 별도 측정이 필요하다.
+
 ## 주간 점검 시각을 일요일 19:00으로 변경 — 2026-12-20
 
 사용자 요청("시간을 오늘 오후 7시로 바꾸자")으로, 주간 점검 예약을 월요일 03:00 KST(`0 18 * * 0`)에서 일요일 19:00 KST(`0 10 * * 0`, 일요일 10:00 UTC)로 옮겼다. 매주 한 번이라는 점은 같다. 이 변경이 그 전에 main에 들어가면 첫 예약 실행은 2026-12-20 19:00 KST다.

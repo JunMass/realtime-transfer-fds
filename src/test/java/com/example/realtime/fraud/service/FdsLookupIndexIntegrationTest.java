@@ -1,5 +1,6 @@
 package com.example.realtime.fraud.service;
 
+import com.example.realtime.fraud.aggregation.FdsWindowSnapshot;
 import com.example.realtime.support.PostgreSqlTestcontainersConfiguration;
 import com.example.realtime.transfer.domain.FdsFailure;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,9 +14,12 @@ import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import javax.sql.DataSource;
+import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -118,18 +122,66 @@ class FdsLookupIndexIntegrationTest {
     void historyCheckReadsOnlyTheWindowOfTheBusyAccount() {
         Object[] arguments = {1L, WINDOW_END.minusMinutes(10).plusNanos(1_000_000), WINDOW_END.plusNanos(1_000_000), 1001};
 
+        String summaryPlan = explain(FdsHistoryVerifier.SUMMARY_SQL, 1L, WINDOW_END,
+                WINDOW_END.minusMinutes(5), WINDOW_END.minusMinutes(10), WINDOW_END.minusMinutes(10),
+                arguments[0], arguments[1], arguments[2], 10001);
+        assertThat(summaryPlan).contains("idx_account_transfer_source_completed_at", "Limit", "Aggregate")
+                .doesNotContain("Seq Scan");
+
         String plan = explain(FdsHistoryVerifier.SQL, arguments);
-        List<Long> found = jdbc.queryForList(FdsHistoryVerifier.SQL, Long.class, arguments);
+        List<Long> found = jdbc.query(FdsHistoryVerifier.SQL, FdsHistoryVerifier.ROW, arguments).stream()
+                .map(row -> row.transferId()).toList();
 
         assertThat(plan).contains("idx_account_transfer_source_completed_at").doesNotContain("Seq Scan");
         assertThat(plan).containsPattern("Index Cond: .*completed_at >=");
         // 10 minutes hold 60 transfers, account 1 sends 9 of every 10: g = 0..59 without the multiples of 10.
         assertThat(found).hasSize(54);
-        assertThat(found).isEqualTo(jdbc.queryForList("""
+        assertThat(found).containsExactlyInAnyOrderElementsOf(jdbc.queryForList("""
                 SELECT id FROM account_transfer
                 WHERE source_account_id = 1 AND completed_at > ? - interval '10 minutes' AND completed_at <= ?
                 ORDER BY id
                 """, Long.class, WINDOW_END, WINDOW_END));
+    }
+
+    @Test
+    void saturatedSummaryMatchesRowRebuildAndHonoursSubmillisecondBoundaries() {
+        jdbc.update("INSERT INTO account(id, account_number, balance) VALUES (4, 'saturated', 1)");
+        jdbc.update("""
+                INSERT INTO account_transfer(request_id, source_account_id, target_account_id, amount, status,
+                                             fds_status, fds_attempt_count, completed_at)
+                SELECT gen_random_uuid(), 4, recipient, amount, 'COMPLETED', 'COMPLETED', 1,
+                       ?::timestamptz + delta * interval '1 microsecond'
+                FROM (VALUES
+                    (1,  8.00, -599999001),  -- floor to -10m, outside all windows
+                    (3,  0.01, -599999000),  -- amount only
+                    (2,  2.02, -299999001),  -- outside frequency, inside recipient
+                    (1,  3.03, -299999000),
+                    (1,  4.04,        999),  -- current, same millisecond
+                    (3, 16.00,       1000)   -- future
+                ) AS sample(recipient, amount, delta)
+                """, WINDOW_END);
+        long current = jdbc.queryForObject(
+                "SELECT id FROM account_transfer WHERE source_account_id=4 AND amount=4.04", Long.class);
+        var end = WINDOW_END.toInstant();
+        var sample = new FdsWindowSnapshot(current, 4, end, end, end, FdsWindowSnapshot.HistoryStatus.WARMING_UP,
+                1, new BigDecimal("4.04"), 1, Duration.ofMinutes(5), Duration.ofMinutes(10),
+                Duration.ofMinutes(7), Set.of(current));
+        var verifier = new FdsHistoryVerifier(jdbc, 4);
+        var summary = verifier.verify(sample.incomplete());
+        assertThat(summary.historyStatus()).isEqualTo(FdsWindowSnapshot.HistoryStatus.DATABASE_REBUILT);
+        assertThat(summary.frequencyCount()).isEqualTo(2);
+        assertThat(summary.amountSum()).isEqualByComparingTo("9.10");
+        assertThat(summary.distinctRecipients()).isEqualTo(2);
+        assertThat(summary.windowTransferIds()).isEmpty();
+        assertThat(summary).usingRecursiveComparison().ignoringFields("windowTransferIds")
+                .isEqualTo(verifier.verify(sample));
+
+        // The extra row must be detected before aggregation, even if the current row is in the limit.
+        assertThat(new FdsHistoryVerifier(jdbc, 3).verify(sample.incomplete())).isEqualTo(sample.incomplete());
+        jdbc.update("UPDATE account_transfer SET completed_at = ? WHERE id = ?", WINDOW_END.minusSeconds(1), current);
+        assertThat(verifier.verify(sample.incomplete())).isEqualTo(sample.incomplete());
+        jdbc.update("UPDATE account_transfer SET completed_at = ? WHERE id = ?", WINDOW_END.plusSeconds(1), current);
+        assertThat(verifier.verify(sample.incomplete())).isEqualTo(sample.incomplete());
     }
 
     private long unfinished(String assignments, long id) {
